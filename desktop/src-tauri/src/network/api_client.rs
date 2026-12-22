@@ -109,6 +109,33 @@ pub struct AdoptedSubtitle {
     pub content: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DanmakuComment {
+    pub time: f64,
+    pub mode: i64,
+    pub color: i64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DanmakuLoadResult {
+    pub enabled: bool,
+    pub configured: bool,
+    pub matched: bool,
+    #[serde(default)]
+    pub anime_title: String,
+    #[serde(default)]
+    pub episode_title: String,
+    #[serde(default)]
+    pub episode_id: i64,
+    #[serde(default)]
+    pub count: i64,
+    #[serde(default)]
+    pub comments: Vec<DanmakuComment>,
+    #[serde(default)]
+    pub message: String,
+}
+
 pub fn save_subtitle_to_temp(name: &str, ext: &str, content: &str) -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("mooncast-subs");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建字幕缓存目录失败: {e}"))?;
@@ -522,6 +549,70 @@ impl MoonCastApiClient {
             provider: json_str(&o, "provider"),
             offset_sec: o.get("offset_sec").and_then(|v| v.as_f64()).unwrap_or(0.0),
             content: json_str(&o, "content"),
+        })
+    }
+
+    /// Overlay comments come from MoonCast. The danmu_api URL is configured only
+    /// on the web admin; this player never fetches ASS.
+    pub async fn load_danmaku(
+        &self,
+        title: &str,
+        file_name: &str,
+        override_origin: Option<&str>,
+        override_token: Option<&str>,
+    ) -> Result<DanmakuLoadResult, String> {
+        let base = self.effective_base_url(override_origin);
+        let body = json!({
+            "title": title,
+            "file_name": file_name,
+        });
+        let o = self
+            .request_json(
+                "POST",
+                &base,
+                "/api/v1/danmaku/load",
+                Some(body),
+                override_token,
+            )
+            .await?;
+        self.diag.info(
+            "danmaku",
+            &format!(
+                "json comments={} matched={} file={} episode_id={} (not ASS)",
+                o.get("count").and_then(|v| v.as_i64()).unwrap_or(0),
+                o.get("matched").and_then(|v| v.as_bool()).unwrap_or(false),
+                file_name,
+                o.get("episode_id").and_then(|v| v.as_i64()).unwrap_or(0)
+            ),
+        );
+        Ok(DanmakuLoadResult {
+            enabled: o.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false),
+            configured: o
+                .get("configured")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            matched: o.get("matched").and_then(|v| v.as_bool()).unwrap_or(false),
+            anime_title: json_str(&o, "anime_title"),
+            episode_title: json_str(&o, "episode_title"),
+            episode_id: o.get("episode_id").and_then(|v| v.as_i64()).unwrap_or(0),
+            count: o.get("count").and_then(|v| v.as_i64()).unwrap_or(0),
+            comments: o
+                .get("comments")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|c| {
+                            Some(DanmakuComment {
+                                time: c.get("time")?.as_f64().unwrap_or(0.0),
+                                mode: c.get("mode")?.as_i64().unwrap_or(1),
+                                color: c.get("color")?.as_i64().unwrap_or(0xffffff),
+                                text: c.get("text")?.as_str()?.to_string(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            message: json_str(&o, "message"),
         })
     }
 

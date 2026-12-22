@@ -408,6 +408,49 @@ class MoonCastApiClient(
         info
     }
 
+    /**
+     * Players always load overlay comments from MoonCast. The danmu_api URL lives
+     * only in web admin settings; this client never talks to it directly, and never
+     * requests ASS.
+     */
+    suspend fun loadDanmaku(title: String, fileName: String): DanmakuLoadResult = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("title", title)
+            put("file_name", fileName)
+        }
+        val obj = requestJson("POST", "/api/v1/danmaku/load", body) as? JSONObject ?: JSONObject()
+        val arr = obj.optJSONArray("comments") ?: JSONArray()
+        val comments = buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    DanmakuComment(
+                        time = o.optDouble("time", 0.0),
+                        mode = o.optInt("mode", 1),
+                        color = o.optInt("color", 0xffffff),
+                        text = o.optString("text", "")
+                    )
+                )
+            }
+        }
+        DiagnosticLog.i(
+            "api",
+            "danmaku json comments=${comments.size} matched=${obj.optBoolean("matched")} " +
+                "file=$fileName episode_id=${obj.optLong("episode_id")} (not ASS)"
+        )
+        DanmakuLoadResult(
+            enabled = obj.optBoolean("enabled", false),
+            configured = obj.optBoolean("configured", false),
+            matched = obj.optBoolean("matched", false),
+            animeTitle = obj.optString("anime_title", ""),
+            episodeTitle = obj.optString("episode_title", ""),
+            episodeId = obj.optLong("episode_id", 0),
+            count = obj.optInt("count", comments.size),
+            comments = comments,
+            message = obj.optString("message", "")
+        )
+    }
+
     suspend fun searchOnlineSubtitles(
         kw: String = "",
         filename: String = "",

@@ -86,6 +86,8 @@ import {
   type SubtitleStylePrefs,
 } from './SubtitleToolsPanel';
 import { MacSegmented } from './MacControls';
+import { DanmakuOverlay } from '../danmaku/DanmakuOverlay';
+import { useDanmaku } from '../danmaku/useDanmaku';
 
 export interface TheaterInput {
   mode: 'preview' | 'library';
@@ -299,6 +301,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [sleepEndAt, setSleepEndAt] = useState<number>(0);
   const [sleepAfterEp, setSleepAfterEp] = useState(false);
   const [sleepLeftMin, setSleepLeftMin] = useState(0);
+  const danmaku = useDanmaku(input.title, playData.file_name || '');
 
   // Collect drawer state
   const [showCollect, setShowCollect] = useState(false);
@@ -2197,6 +2200,13 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               }}
               className="w-full h-full mooncast-video"
             />
+            <DanmakuOverlay
+              comments={danmaku.comments}
+              currentTime={displayCurrentTime}
+              paused={paused}
+              enabled={danmaku.enabled && danmaku.serverEnabled}
+              opacity={danmaku.opacity}
+            />
             <SubtitleOverlay
               videoRef={videoRef}
               rawVtt={activeRawVtt}
@@ -3146,6 +3156,16 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => danmaku.setEnabled(!danmaku.enabled)}
+                        title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/15 text-white/70'
+                        }`}
+                      >
+                        弹幕
+                      </button>
+                      <button
+                        type="button"
                         onClick={toggleNativeFullscreen}
                         title="全屏"
                         className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"
@@ -3321,6 +3341,16 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         </button>
                         <button
                           type="button"
+                          onClick={() => danmaku.setEnabled(!danmaku.enabled)}
+                          title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                          className={`px-2 py-0.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/10 hover:bg-white/20 text-white/70'
+                          }`}
+                        >
+                          弹幕
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             if (document.fullscreenElement) {
                               document.exitFullscreen().catch(() => {});
@@ -3468,6 +3498,16 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         {showSubBlueDot && (
                           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#38BDF8] ring-2 ring-black/60 pointer-events-none" />
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => danmaku.setEnabled(!danmaku.enabled)}
+                        title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                          danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/10 hover:bg-white/20 text-white/70'
+                        }`}
+                      >
+                        弹幕{danmaku.count > 0 ? `(${danmaku.count})` : ''}
                       </button>
 
                       {/* Aspect Fit */}

@@ -120,6 +120,12 @@ pub struct PlaybackState {
     pub audio_tracks: Vec<TrackInfo>,
     pub subtitle_tracks: Vec<TrackInfo>,
     pub proxy_speed_bps: u64,
+    #[serde(default)]
+    pub danmaku_on: bool,
+    #[serde(default)]
+    pub danmaku_matched: bool,
+    #[serde(default)]
+    pub danmaku_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

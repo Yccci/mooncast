@@ -137,6 +137,7 @@
         <option value="2">2.0x</option>
       </select>
       <button id="closePlayerBtn" class="danger">退出播放</button>
+      <button id="danmakuBtn">弹幕开</button>
     </div>
   </div>
 
@@ -287,6 +288,11 @@
             bar.value = Math.floor(lastState.positionSec);
           }
           document.getElementById('playPauseBtn').textContent = lastState.paused ? '继续播放' : '暂停';
+          const dm = document.getElementById('danmakuBtn');
+          if (dm) {
+            const on = lastState.danmakuOn !== false;
+            dm.textContent = on ? ('弹幕开' + (lastState.danmakuCount ? ' · ' + lastState.danmakuCount : '')) : '弹幕关';
+          }
         }
         if (currentTab !== 'onlineSubs') renderPanel();
       } catch (_) {}
@@ -314,6 +320,7 @@
       invoke('hud_set_speed', { speed: Number(e.target.value) }).then(refresh);
     });
     document.getElementById('closePlayerBtn').addEventListener('click', () => invoke('hud_close_player').then(refresh));
+    document.getElementById('danmakuBtn').addEventListener('click', () => invoke('hud_toggle_danmaku').then(refresh));
     const seekBar = document.getElementById('seekBar');
     seekBar.addEventListener('mousedown', () => { seeking = true; });
     seekBar.addEventListener('change', (e) => {

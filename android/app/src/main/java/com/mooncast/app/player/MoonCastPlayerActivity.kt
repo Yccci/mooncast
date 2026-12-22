@@ -61,6 +61,7 @@ import com.mooncast.player.ui.EpisodeItem
 import com.mooncast.player.ui.EpisodeSheet
 import com.mooncast.player.ui.MobileVodController
 import com.mooncast.player.ui.TrackBottomSheet
+import com.mooncast.player.danmaku.DanmakuOverlayView
 import com.mooncast.player.ui.TvVodController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +141,18 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var activeSessionId: String = ""
     private var previewDestroyedSent: Boolean = false
     private var exitInProgress: Boolean = false
+    private var danmakuOverlay: DanmakuOverlayView? = null
+    private var danmakuJob: Job? = null
+    private val danmakuTick = object : Runnable {
+        override fun run() {
+            val overlay = danmakuOverlay ?: return
+            val eng = engine
+            if (eng != null) {
+                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !eng.isPlaying())
+            }
+            uiHandler.postDelayed(this, 80)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -177,6 +190,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         setContentView(R.layout.activity_mooncast_player)
         videoContainer = findViewById(R.id.video_container)
         hudContainer = findViewById(R.id.hud_container)
+        danmakuOverlay = findViewById(R.id.danmaku_overlay)
+        danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
 
         inflateHud()
         attachRoomHudIfNeeded()
@@ -194,6 +209,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         backfillShareEpisodesIfNeeded()
         loadEpisodeAt(currentIndex, pendingSeekMs, isExplicitSwitch = false)
         startBackgroundJobs()
+        uiHandler.post(danmakuTick)
     }
 
     private fun enterImmersiveMode() {
@@ -214,6 +230,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
         hud?.setTitle(displayTitle())
         hud?.setHasPrevNext(hasPrev(), hasNext())
+        hud?.setDanmakuLabel(prefs.danmakuEnabled)
     }
 
     private fun applyWindowColorMode(kernel: PlayerKernel) {
@@ -684,6 +701,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
         }
 
+        loadDanmakuForEpisode(launchArgs.title.ifBlank { currentTitle }, epFileName)
+
         DiagnosticLog.i(
             "play",
             "loadEpisodeAt gen=$gen mode=${launchArgs.mode} explicit=$isExplicitSwitch " +
@@ -1136,6 +1155,33 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     override fun onKernelToggle(current: PlayerKernel) {
         dvAutoSwitched = false
         initEngine(current.toggle())
+    }
+
+    private fun loadDanmakuForEpisode(title: String, fileName: String) {
+        danmakuJob?.cancel()
+        danmakuJob = lifecycleScope.launch {
+            val res = runCatching { api.loadDanmaku(title, fileName) }.getOrNull() ?: return@launch
+            val items = res.comments.map {
+                com.mooncast.player.danmaku.DanmakuComment(
+                    time = it.time,
+                    mode = it.mode,
+                    color = it.color,
+                    text = it.text
+                )
+            }
+            danmakuOverlay?.setComments(items)
+        }
+    }
+
+    override fun onDanmakuToggle() {
+        prefs.danmakuEnabled = !prefs.danmakuEnabled
+        danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
+        hud?.setDanmakuLabel(prefs.danmakuEnabled)
+        Toast.makeText(
+            this,
+            if (prefs.danmakuEnabled) "弹幕开" else "弹幕关",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     override fun onQuality() = showQualityPicker()

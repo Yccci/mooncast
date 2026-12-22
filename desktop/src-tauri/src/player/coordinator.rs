@@ -11,8 +11,8 @@ use tokio::task::JoinHandle;
 use crate::config::{ColorToneMode, DecoderMode, DolbyVisionPolicy, PrefsStore};
 use crate::debug::DiagnosticLog;
 use crate::network::{
-    save_subtitle_to_temp, CachedSubtitleRec, HistoryReportRequest, MoonCastApiClient,
-    OnlineSubtitleItem, PlayInfoResponse,
+    save_subtitle_to_temp, CachedSubtitleRec, DanmakuLoadResult, HistoryReportRequest,
+    MoonCastApiClient, OnlineSubtitleItem, PlayInfoResponse,
 };
 use crate::player::local_proxy::{LocalMultiThreadProxy, ProxyTarget, RefreshTargetFn};
 use crate::player::models::{
@@ -22,7 +22,7 @@ use crate::player::mpv_ipc::{MpvEvent, MpvIpcClient};
 use crate::player::mpv_process::{MpvLaunchOptions, MpvProcessManager};
 use crate::player::redirect_resolver::StreamRedirectResolver;
 use crate::room::{RoomSyncManager, RoomSyncOptions};
-use crate::ui::{MainWindowController, SubtitleSearchWindow};
+use crate::ui::{DanmakuOverlayWindow, MainWindowController, SubtitleSearchWindow};
 
 const PREWARM_DELAY_SECS: u64 = 3;
 const PREWARM_TTL_SECS: u64 = 180;
@@ -69,6 +69,7 @@ struct EpisodeSwitchCtx {
     settled_episode: Arc<Mutex<SettledEpisode>>,
     room_sync: Arc<RwLock<Option<Arc<RoomSyncManager>>>>,
     remote_switching: Arc<AtomicBool>,
+    danmaku: Arc<RwLock<DanmakuLoadResult>>,
 }
 
 struct ActiveSession {
@@ -84,6 +85,7 @@ struct ActiveSession {
     state: Arc<RwLock<PlaybackState>>,
     switch_ctx: EpisodeSwitchCtx,
     closed_by_us: Arc<AtomicBool>,
+    danmaku: Arc<RwLock<DanmakuLoadResult>>,
 }
 
 pub struct PlaybackSessionCoordinator {
@@ -292,6 +294,9 @@ impl PlaybackSessionCoordinator {
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
             proxy_speed_bps: 0,
+            danmaku_on: true,
+            danmaku_matched: false,
+            danmaku_count: 0,
         }));
 
         let episodes_arc = Arc::new(RwLock::new(args.episodes.clone()));
@@ -311,6 +316,7 @@ impl PlaybackSessionCoordinator {
         let room_sync_holder: Arc<RwLock<Option<Arc<RoomSyncManager>>>> =
             Arc::new(RwLock::new(None));
         let remote_switching = Arc::new(AtomicBool::new(false));
+        let danmaku_store = Arc::new(RwLock::new(DanmakuLoadResult::default()));
         let switch_ctx = EpisodeSwitchCtx {
             api: self.api.clone(),
             redirect_resolver: self.redirect_resolver.clone(),
@@ -331,6 +337,7 @@ impl PlaybackSessionCoordinator {
             settled_episode,
             room_sync: room_sync_holder.clone(),
             remote_switching: remote_switching.clone(),
+            danmaku: danmaku_store.clone(),
         };
 
         let closed_by_us = Arc::new(AtomicBool::new(false));
@@ -932,12 +939,15 @@ impl PlaybackSessionCoordinator {
                 );
             }
             SubtitleSearchWindow::close_if_open(&app_exit);
+            DanmakuOverlayWindow::close_if_open(&app_exit);
         });
 
+        let origin_for_danmaku = args.server_origin.clone();
+        let token_for_danmaku = args.auth_token.clone();
         args.fid = fid;
         let mut guard = self.active.lock().await;
         *guard = Some(ActiveSession {
-            app,
+            app: app.clone(),
             args,
             session_id: session_id_arc,
             stream_id: stream_id_arc,
@@ -946,11 +956,15 @@ impl PlaybackSessionCoordinator {
             ipc,
             room_sync,
             bg_tasks,
-            state: pb_state,
+            state: pb_state.clone(),
             switch_ctx,
             closed_by_us,
+            danmaku: danmaku_store.clone(),
         });
-
+        drop(guard);
+        let _ = DanmakuOverlayWindow::open(&app);
+        self.spawn_load_danmaku(danmaku_store, pb_state, origin_for_danmaku, token_for_danmaku)
+            .await;
         Ok(())
     }
 
@@ -1177,6 +1191,93 @@ impl PlaybackSessionCoordinator {
         Ok((sess.ipc.clone(), sess.state.clone()))
     }
 
+    async fn spawn_load_danmaku(
+        &self,
+        store: Arc<RwLock<DanmakuLoadResult>>,
+        state: Arc<RwLock<PlaybackState>>,
+        origin: String,
+        token: Option<String>,
+    ) {
+        let api = self.api.clone();
+        let diag = self.diag.clone();
+        tokio::spawn(async move {
+            let (title, file_name) = {
+                let st = state.read().await;
+                (st.title.clone(), st.file_name.clone())
+            };
+            let origin_ref = if origin.trim().is_empty() {
+                None
+            } else {
+                Some(origin.as_str())
+            };
+            match api
+                .load_danmaku(&title, &file_name, origin_ref, token.as_deref())
+                .await
+            {
+                Ok(payload) => {
+                    {
+                        let mut st = state.write().await;
+                        st.danmaku_matched = payload.matched;
+                        st.danmaku_count = payload.count;
+                    }
+                    *store.write().await = payload;
+                }
+                Err(err) => {
+                    diag.warn("danmaku", &format!("load json failed: {err}"));
+                }
+            }
+        });
+    }
+
+    pub async fn get_danmaku(&self) -> DanmakuLoadResult {
+        let guard = self.active.lock().await;
+        if let Some(sess) = guard.as_ref() {
+            return sess.danmaku.read().await.clone();
+        }
+        DanmakuLoadResult::default()
+    }
+
+    pub async fn toggle_danmaku(&self) -> bool {
+        let guard = self.active.lock().await;
+        if let Some(sess) = guard.as_ref() {
+            let mut st = sess.state.write().await;
+            st.danmaku_on = !st.danmaku_on;
+            return st.danmaku_on;
+        }
+        true
+    }
+
+    pub async fn reload_danmaku(&self) -> Result<DanmakuLoadResult, String> {
+        let (api, title, file_name, origin, token, store, state) = {
+            let guard = self.active.lock().await;
+            let Some(sess) = guard.as_ref() else {
+                return Err("当前没有活动播放会话".to_string());
+            };
+            (
+                sess.switch_ctx.api.clone(),
+                sess.args.title.clone(),
+                {
+                    let st = sess.state.read().await;
+                    st.file_name.clone()
+                },
+                sess.args.server_origin.clone(),
+                sess.args.auth_token.clone(),
+                sess.danmaku.clone(),
+                sess.state.clone(),
+            )
+        };
+        let payload = api
+            .load_danmaku(&title, &file_name, Some(&origin), token.as_deref())
+            .await?;
+        {
+            let mut st = state.write().await;
+            st.danmaku_matched = payload.matched;
+            st.danmaku_count = payload.count;
+        }
+        *store.write().await = payload.clone();
+        Ok(payload)
+    }
+
     pub async fn get_state(&self) -> PlaybackState {
         let guard = self.active.lock().await;
         if let Some(sess) = guard.as_ref() {
@@ -1271,6 +1372,7 @@ impl PlaybackSessionCoordinator {
 
         let _ = sess.ipc.quit().await;
         SubtitleSearchWindow::close_if_open(&sess.app);
+        DanmakuOverlayWindow::close_if_open(&sess.app);
         let sid = sess.stream_id.lock().await.clone();
         self.local_proxy.unregister_stream(&sid);
         let _ = sess.source_302_url;
@@ -1835,6 +1937,32 @@ async fn perform_episode_switch(
     })
     .to_string();
     let _ = ctx.ipc.send_script_message("mc-sync", &sync_payload).await;
+
+    let api_danmaku = ctx.api.clone();
+    let origin_danmaku = ctx.args.server_origin.clone();
+    let token_danmaku = ctx.args.auth_token.clone();
+    let title_danmaku = ctx.args.title.clone();
+    let file_danmaku = effective_file_name.clone();
+    let state_danmaku = ctx.state.clone();
+    let store_danmaku = ctx.danmaku.clone();
+    tokio::spawn(async move {
+        if let Ok(payload) = api_danmaku
+            .load_danmaku(
+                &title_danmaku,
+                &file_danmaku,
+                Some(&origin_danmaku),
+                token_danmaku.as_deref(),
+            )
+            .await
+        {
+            {
+                let mut st = state_danmaku.write().await;
+                st.danmaku_matched = payload.matched;
+                st.danmaku_count = payload.count;
+            }
+            *store_danmaku.write().await = payload;
+        }
+    });
 
     // Async refresh cached subtitle recommendations for the newly switched episode
     let api_sub = ctx.api.clone();

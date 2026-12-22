@@ -452,6 +452,34 @@ export interface SettingsResponse {
   pansou_enabled_plugins: string[];
   pansou_all_plugins: string[];
   pansou_channels_count: number;
+  danmu_enabled?: boolean;
+  danmu_api_base?: string;
+  has_danmu_token?: boolean;
+  danmu_token_preview?: string;
+}
+
+export interface DanmakuComment {
+  time: number;
+  mode: number;
+  color: number;
+  text: string;
+}
+
+export interface DanmakuLoadResult {
+  enabled: boolean;
+  configured: boolean;
+  matched: boolean;
+  anime_title?: string;
+  episode_title?: string;
+  episode_id?: number;
+  count: number;
+  comments: DanmakuComment[];
+  message?: string;
+}
+
+export interface DanmakuStatus {
+  enabled: boolean;
+  configured: boolean;
 }
 
 

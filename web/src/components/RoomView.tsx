@@ -69,6 +69,8 @@ import {
   type SubtitleStylePrefs,
 } from './SubtitleToolsPanel';
 import { MacButton, MacSegmented } from './MacControls';
+import { DanmakuOverlay } from '../danmaku/DanmakuOverlay';
+import { useDanmaku } from '../danmaku/useDanmaku';
 import { isNativePlayerAvailable, openNativePlayer, subscribeNativeCallbacks } from '../utils/nativeBridge';
 
 interface RoomViewProps {
@@ -988,6 +990,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
   }, [snapshot?.episodes, snapshot?.state.episode_id, roomState?.episode_id]);
   const roomFileNameHint =
     currentRoomEpisode?.file_name || roomState?.episode_name || playData?.file_name || '';
+  const danmaku = useDanmaku(roomTitleHint, roomFileNameHint);
 
   const hasCloudSubs = cloudSubs.length > 0;
   const hasRoomSubActive = Boolean(activeLocalOnlineSub || activeSubKey !== '');
@@ -1731,6 +1734,13 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
               className={`mooncast-video w-full h-full ${
                 fitMode === 'cover' ? 'object-cover' : fitMode === 'fill' ? 'object-fill' : 'object-contain'
               }`}
+            />
+            <DanmakuOverlay
+              comments={danmaku.comments}
+              currentTime={currentTime}
+              paused={!isPlaying}
+              enabled={danmaku.enabled && danmaku.serverEnabled}
+              opacity={danmaku.opacity}
             />
             <SubtitleOverlay
               videoRef={videoRef}
@@ -2508,6 +2518,16 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                       </button>
                       <button
                         type="button"
+                        onClick={() => danmaku.setEnabled(!danmaku.enabled)}
+                        title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/15 text-white/70'
+                        }`}
+                      >
+                        弹幕
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleToggleFullscreen}
                         title="全屏"
                         className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"
@@ -2662,6 +2682,16 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                         </button>
                         <button
                           type="button"
+                          onClick={() => danmaku.setEnabled(!danmaku.enabled)}
+                          title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                          className={`px-2 py-0.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/10 hover:bg-white/20 text-white/70'
+                          }`}
+                        >
+                          弹幕
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             if (document.fullscreenElement) {
                               document.exitFullscreen().catch(() => {});
@@ -2793,6 +2823,16 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                         {showSubBlueDot && (
                           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#38BDF8] ring-2 ring-black/60 pointer-events-none" />
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => danmaku.setEnabled(!danmaku.enabled)}
+                        title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                          danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/10 hover:bg-white/20 text-white/70'
+                        }`}
+                      >
+                        弹幕{danmaku.count > 0 ? `(${danmaku.count})` : ''}
                       </button>
 
                       {/* Aspect Fit */}
