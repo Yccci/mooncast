@@ -495,15 +495,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [job,setJob] = useState<UpdateJob|null>(null);
   const [showRemoteNotes,setShowRemoteNotes] = useState(false);
   const [checkFailed,setCheckFailed] = useState(false);
-  const localNotes = updateInfo?.current_notes || bundledCurrent?.notes;
-  const remoteNotes = updateInfo?.notes || (!updateInfo || updateInfo.latest_version===bundledPrevious?.version ? bundledPrevious?.notes : '');
+  const [runningVersion, setRunningVersion] = useState('');
+  const displayCurrent = updateInfo?.current_version || runningVersion;
+  const localNotes = updateInfo?.current_notes || (checkFailed ? bundledCurrent?.notes : '');
+  const remoteNotes = updateInfo?.notes
+    || (updateInfo && updateInfo.latest_version === bundledPrevious?.version ? bundledPrevious?.notes : '')
+    || (checkFailed ? bundledPrevious?.notes : '');
   const visibleNotes = showRemoteNotes ? remoteNotes : localNotes;
   const sequence = React.useRef(0);
+  useEffect(() => {
+    let cancelled = false;
+    void api.health().then((h) => {
+      if (!cancelled && h.version) setRunningVersion(h.version);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
   const checkVersion = async (node:string) => {
     const seq = ++sequence.current;
     setUpdateChecking(true);
     setCheckFailed(false);
-    setUpdateInfo(null);
     setShowRemoteNotes(true);
     try {
       const info = await api.checkSystemUpdate(node);
@@ -1961,7 +1971,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 <div>
                   <h3 className="text-[16px] font-bold">系统更新</h3>
                   <p className="text-[12px] text-[var(--text-tertiary)]">
-                    当前版本：{updateInfo?.current_version ? `v${updateInfo.current_version}` : `v${bundledCurrent.version}`} · 最新正式版：{updateInfo?.latest_version ? `v${updateInfo.latest_version}` : checkFailed ? '暂不可用' : '检测中…'}
+                    当前版本：{displayCurrent ? `v${displayCurrent}` : checkFailed ? '暂不可用' : '检测中…'} · 最新正式版：{updateInfo?.latest_version ? `v${updateInfo.latest_version}` : checkFailed ? '暂不可用' : '检测中…'}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2015,8 +2025,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-3 text-xs font-semibold pb-1">
                       {localNotes ? <>
-                        <button className={!showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(false)}>当前版本 · {updateInfo?.current_version || bundledCurrent.version}</button>
-                        <button className={showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(true)}>{updateInfo?.notes?'线上版本':'内置记录'} · {updateInfo?.notes?updateInfo.latest_version:bundledPrevious?.version}</button>
+                        <button className={!showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(false)}>当前版本 · {displayCurrent || (checkFailed ? bundledCurrent.version : '…')}</button>
+                        <button className={showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(true)}>{updateInfo?.notes?'线上版本':'内置记录'} · {updateInfo?.notes ? updateInfo.latest_version : (checkFailed ? bundledPrevious?.version : '…')}</button>
                       </> : '更新说明'}
                     </div>
                     {visibleNotes ? <React.Suspense fallback={<div>正在排版…</div>}>
