@@ -1467,6 +1467,10 @@ func (s *SearchService) searchTG(keyword string, channels []string, forceRefresh
 
 	var results []model.SearchResult
 
+	if len(channels) > 0 {
+		fmt.Printf("[searchTG] %s：查询 %d 个频道 -> %s\n", keyword, len(channels), strings.Join(channels, " "))
+	}
+
 	// 使用工作池并行搜索多个频道
 	tasks := make([]pool.Task, 0, len(channels))
 

@@ -97,6 +97,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [tmdbProxy, setTmdbProxy] = useState('');
   const [testingProxy, setTestingProxy] = useState(false);
   const [pansouProxy, setPansouProxy] = useState('');
+  const [pansouChannelsText, setPansouChannelsText] = useState('');
   const [danmuEnabled, setDanmuEnabled] = useState(true);
   const [danmuApiBase, setDanmuApiBase] = useState('');
   const [danmuApiToken, setDanmuApiToken] = useState('');
@@ -234,6 +235,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       setTmdbLanguage(s.tmdb_language || 'zh-CN');
       setTmdbProxy(s.tmdb_proxy_url || '');
       setPansouProxy(s.pansou_proxy || '');
+      setPansouChannelsText((s.pansou_channels || []).join('\n'));
       setDanmuEnabled(s.danmu_enabled !== false);
       setDanmuApiBase(s.danmu_api_base || '');
       setDanmuApiToken('');
@@ -615,6 +617,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         tmdb_language: tmdbLanguage,
         tmdb_proxy_url: tmdbProxy,
         pansou_proxy: pansouProxy,
+        pansou_channels: pansouChannelsText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0),
         danmu_enabled: danmuEnabled,
         danmu_api_base: danmuApiBase.trim(),
         danmu_api_token: danmuApiToken.trim() || undefined,
@@ -1555,7 +1561,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <div className="min-w-0 flex-1">
                     <h3 className="text-[15px] font-semibold">搜索引擎与日志设置</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
-                      内置搜索引擎已加载 {settings.pansou_stats.plugin_count} 个插件 · {settings.pansou_channels_count} 个频道
+                      内置搜索引擎已加载 {settings.pansou_stats.plugin_count} 个插件 ·{' '}
+                      {pansouChannelsText.split('\n').filter((line) => line.trim()).length} 个 Telegram 频道
                     </p>
                   </div>
                 </div>
@@ -1590,6 +1597,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
                     {savingSys ? '保存中...' : '保存搜索与日志'}
                   </MacButton>
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">
+                    Telegram 频道（每行一个用户名，保存后立即用于搜片）
+                  </label>
+                  <textarea
+                    value={pansouChannelsText}
+                    onChange={(e) => setPansouChannelsText(e.target.value)}
+                    rows={6}
+                    placeholder={'tgsearchers7\nhttps://t.me/s/example_channel'}
+                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none font-mono leading-6 resize-y min-h-[8rem]"
+                  />
+                  <p className="text-[11px] text-[var(--text-tertiary)] mt-1.5">
+                    填写公开频道用户名，或粘贴 t.me 链接。留空则搜片不查 Telegram。
+                  </p>
                 </div>
               </form>
             </section>
