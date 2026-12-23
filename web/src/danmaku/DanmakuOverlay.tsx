@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'react';
 import type { DanmakuComment } from '../types';
 import { colorToCss } from './useDanmaku';
+import { DEFAULT_DANMAKU_STYLE, type DanmakuStylePrefs } from './style';
 
 interface DanmakuOverlayProps {
   comments: DanmakuComment[];
   currentTime: number;
   paused: boolean;
   enabled: boolean;
-  opacity: number;
+  style?: DanmakuStylePrefs;
+  opacity?: number;
 }
 
 interface LiveItem {
@@ -17,7 +19,7 @@ interface LiveItem {
   x: number;
   y: number;
   w: number;
-  speed: number;
+  baseSpeed: number;
   born: number;
   expire: number;
 }
@@ -33,6 +35,7 @@ export function DanmakuOverlay({
   currentTime,
   paused,
   enabled,
+  style,
   opacity,
 }: DanmakuOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -43,12 +46,20 @@ export function DanmakuOverlay({
   const timeRef = useRef(currentTime);
   const pausedRef = useRef(paused);
   const enabledRef = useRef(enabled);
-  const opacityRef = useRef(opacity);
+  const styleRef = useRef<DanmakuStylePrefs>({
+    ...DEFAULT_DANMAKU_STYLE,
+    ...(style || {}),
+    opacity: opacity ?? style?.opacity ?? DEFAULT_DANMAKU_STYLE.opacity,
+  });
 
   timeRef.current = currentTime;
   pausedRef.current = paused;
   enabledRef.current = enabled;
-  opacityRef.current = opacity;
+  styleRef.current = {
+    ...DEFAULT_DANMAKU_STYLE,
+    ...(style || {}),
+    opacity: opacity ?? style?.opacity ?? DEFAULT_DANMAKU_STYLE.opacity,
+  };
 
   useEffect(() => {
     sortedRef.current = [...comments].sort((a, b) => a.time - b.time);
@@ -89,12 +100,15 @@ export function DanmakuOverlay({
       }
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
-      const rowH = 28;
-      const rows = Math.max(3, Math.floor((h * 0.72) / rowH));
+      const st = styleRef.current;
+      const fontPx = Math.max(12, 20 * st.fontScale);
+      const rowH = fontPx + 8;
+      const band = Math.max(rowH * 3, h * st.area);
+      const rows = Math.max(3, Math.floor(band / rowH));
+      ctx.font = `bold ${fontPx}px "PingFang SC","Microsoft YaHei",sans-serif`;
       while (cursorRef.current < list.length && list[cursorRef.current].time <= nowSec) {
         const c = list[cursorRef.current++];
         if (c.time < lastSec - 0.15) continue;
-        ctx.font = 'bold 20px "PingFang SC","Microsoft YaHei",sans-serif';
         const textW = Math.ceil(ctx.measureText(c.text).width) + 8;
         const mode = modeOf(c.mode);
         const row = Math.floor(Math.random() * rows);
@@ -105,7 +119,7 @@ export function DanmakuOverlay({
           x: w + 8,
           y: 8 + row * rowH,
           w: textW,
-          speed: 90 + Math.min(140, textW * 0.12),
+          baseSpeed: 90 + Math.min(140, textW * 0.12),
           born: performance.now(),
           expire: performance.now() + 4200,
         };
@@ -137,17 +151,22 @@ export function DanmakuOverlay({
       } else {
         lastTimeRef.current = nowSec;
       }
-      ctx.globalAlpha = opacityRef.current;
-      ctx.font = 'bold 20px "PingFang SC","Microsoft YaHei",sans-serif';
+      const st = styleRef.current;
+      const fontPx = Math.max(12, 20 * st.fontScale);
+      const rowH = fontPx + 8;
+      const band = Math.max(rowH * 2, h * st.area);
+      ctx.globalAlpha = st.opacity;
+      ctx.font = `bold ${fontPx}px "PingFang SC","Microsoft YaHei",sans-serif`;
       ctx.textBaseline = 'top';
       const next: LiveItem[] = [];
       for (const it of itemsRef.current) {
         if (!pausedRef.current && it.mode === 'scroll') {
-          it.x -= it.speed * dt;
+          it.x -= it.baseSpeed * st.speed * dt;
         }
         const live = it.mode === 'scroll' ? it.x + it.w > -20 : ts < it.expire;
         if (!live) continue;
-        ctx.lineWidth = 3;
+        if (it.mode === 'scroll' && it.y > band - 4) continue;
+        ctx.lineWidth = Math.max(2, fontPx * 0.12);
         ctx.strokeStyle = 'rgba(0,0,0,0.65)';
         ctx.fillStyle = it.color;
         ctx.strokeText(it.text, it.x, it.y);

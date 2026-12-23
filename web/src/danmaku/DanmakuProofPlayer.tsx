@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { DanmakuOverlay } from './DanmakuOverlay';
+import { DanmakuStylePane } from './DanmakuStylePane';
+import { DEFAULT_DANMAKU_STYLE, type DanmakuStylePrefs } from './style';
 import type { DanmakuLoadResult } from '../types';
 
 const PROOF_TITLE = '庆余年';
@@ -13,6 +15,8 @@ export function DanmakuProofPlayer() {
   const [currentTime, setCurrentTime] = useState(0);
   const [paused, setPaused] = useState(true);
   const [ready, setReady] = useState(false);
+  const [enabled, setEnabled] = useState(true);
+  const [style, setStyle] = useState<DanmakuStylePrefs>({ ...DEFAULT_DANMAKU_STYLE });
 
   useEffect(() => {
     let cancelled = false;
@@ -107,9 +111,20 @@ export function DanmakuProofPlayer() {
           comments={comments}
           currentTime={currentTime}
           paused={paused || !ready}
-          enabled
-          opacity={0.95}
+          enabled={enabled}
+          style={style}
         />
+        <div className="absolute right-3 top-3 z-20 w-[260px] rounded-2xl border border-white/15 bg-black/82 backdrop-blur-xl shadow-2xl">
+          <div className="px-3 py-2 border-b border-white/10 text-[12px] text-white/70">弹幕设置</div>
+          <DanmakuStylePane
+            enabled={enabled}
+            onEnabledChange={setEnabled}
+            style={style}
+            onStyleChange={setStyle}
+            count={result?.count}
+            matchedLabel={result?.matched ? `${result.count} 条` : undefined}
+          />
+        </div>
       </div>
     </div>
   );

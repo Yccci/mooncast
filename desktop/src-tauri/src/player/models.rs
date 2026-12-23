@@ -120,12 +120,33 @@ pub struct PlaybackState {
     pub audio_tracks: Vec<TrackInfo>,
     pub subtitle_tracks: Vec<TrackInfo>,
     pub proxy_speed_bps: u64,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub danmaku_on: bool,
     #[serde(default)]
     pub danmaku_matched: bool,
     #[serde(default)]
     pub danmaku_count: i64,
+    #[serde(default = "default_one")]
+    pub danmaku_font_scale: f64,
+    #[serde(default = "default_half")]
+    pub danmaku_area: f64,
+    #[serde(default = "default_one")]
+    pub danmaku_speed: f64,
+    #[serde(default = "default_opacity")]
+    pub danmaku_opacity: f64,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_one() -> f64 {
+    1.0
+}
+fn default_half() -> f64 {
+    0.5
+}
+fn default_opacity() -> f64 {
+    0.9
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

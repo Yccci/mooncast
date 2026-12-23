@@ -138,6 +138,8 @@ pub fn run() {
             bridge::hud_get_danmaku,
             bridge::hud_reload_danmaku,
             bridge::hud_toggle_danmaku,
+            bridge::hud_set_danmaku_on,
+            bridge::hud_set_danmaku_style,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MoonCast Desktop");

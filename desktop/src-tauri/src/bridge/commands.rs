@@ -759,3 +759,29 @@ pub async fn hud_toggle_danmaku(
     ensure_local_shell(&window)?;
     Ok(state.coordinator.toggle_danmaku().await)
 }
+
+#[tauri::command]
+pub async fn hud_set_danmaku_on(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<bool, String> {
+    ensure_local_shell(&window)?;
+    Ok(state.coordinator.set_danmaku_on(on).await)
+}
+
+#[tauri::command]
+pub async fn hud_set_danmaku_style(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    font_scale: f64,
+    area: f64,
+    speed: f64,
+    opacity: f64,
+) -> Result<(), String> {
+    ensure_local_shell(&window)?;
+    state
+        .coordinator
+        .set_danmaku_style(font_scale, area, speed, opacity)
+        .await
+}

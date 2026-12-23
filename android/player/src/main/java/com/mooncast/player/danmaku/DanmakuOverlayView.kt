@@ -17,6 +17,13 @@ data class DanmakuComment(
     val text: String
 )
 
+data class DanmakuStyle(
+    val fontScale: Float = 1f,
+    val area: Float = 0.5f,
+    val speed: Float = 1f,
+    val opacity: Float = 0.9f
+)
+
 /**
  * Canvas overlay drawn above the video surface. Not a subtitle track.
  */
@@ -44,6 +51,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var playbackTime = 0.0
     private var paused = true
     private var overlayEnabled = true
+    private var style = DanmakuStyle()
     private val live = ArrayList<Live>()
     private var lastFrameNs = 0L
 
@@ -54,7 +62,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         var x: Float,
         var y: Float,
         val width: Float,
-        val speed: Float,
+        val baseSpeed: Float,
         val expireAtMs: Long
     )
 
@@ -84,6 +92,29 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setStyle(fontScale: Float, area: Float, speed: Float, opacity: Float) {
+        style = DanmakuStyle(
+            fontScale = fontScale.coerceIn(0.6f, 2f),
+            area = area.coerceIn(0.25f, 1f),
+            speed = speed.coerceIn(0.5f, 2f),
+            opacity = opacity.coerceIn(0.2f, 1f)
+        )
+        applyPaintStyle()
+        invalidate()
+    }
+
+    private fun applyPaintStyle() {
+        val px = 36f * style.fontScale
+        textPaint.textSize = px
+        strokePaint.textSize = px
+        strokePaint.strokeWidth = max(3f, px * 0.12f)
+        val alpha = (style.opacity * 255f).toInt().coerceIn(50, 255)
+        textPaint.alpha = alpha
+        strokePaint.alpha = (alpha * 0.7f).toInt().coerceIn(30, 255)
+    }
+
+    private fun rowH(): Float = 42f * style.fontScale
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!overlayEnabled || width <= 0 || height <= 0) return
@@ -92,21 +123,27 @@ class DanmakuOverlayView @JvmOverloads constructor(
         lastFrameNs = nowNs
         spawn()
         val nowMs = System.currentTimeMillis()
-        val rowH = 42f
+        val rowH = rowH()
+        val band = max(rowH * 2f, height * style.area)
         if (!paused) {
             val iter = live.iterator()
             while (iter.hasNext()) {
                 val it = iter.next()
                 if (it.mode == 1 || it.mode == 2 || it.mode == 3 || it.mode == 6) {
-                    it.x -= it.speed * dt
+                    it.x -= it.baseSpeed * style.speed * dt
                     if (it.x + it.width < -8f) iter.remove()
                 } else if (nowMs > it.expireAtMs) {
                     iter.remove()
                 }
             }
         }
+        applyPaintStyle()
         for (it in live) {
+            if ((it.mode == 1 || it.mode == 2 || it.mode == 3 || it.mode == 6) && it.y > band - 4f) {
+                continue
+            }
             textPaint.color = it.color or Color.BLACK
+            textPaint.alpha = (style.opacity * 255f).toInt().coerceIn(50, 255)
             strokePaint.textSize = textPaint.textSize
             canvas.drawText(it.text, it.x, it.y + rowH, strokePaint)
             canvas.drawText(it.text, it.x, it.y + rowH, textPaint)
@@ -123,7 +160,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
             cursor = 0
             live.clear()
         }
-        val rows = max(3, (height * 0.7f / 42f).toInt())
+        val rowH = rowH()
+        val band = max(rowH * 3f, height * style.area)
+        val rows = max(3, (band / rowH).toInt())
         while (cursor < comments.size && comments[cursor].time <= playbackTime) {
             val c = comments[cursor++]
             if (c.time < lastTime - 0.2) continue
@@ -135,16 +174,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 color = rgb(c.color),
                 mode = mode,
                 x = width.toFloat() + 8f,
-                y = 8f + row * 42f,
+                y = 8f + row * rowH,
                 width = textW,
-                speed = 180f + min(240f, textW * 0.15f),
+                baseSpeed = 180f + min(240f, textW * 0.15f),
                 expireAtMs = System.currentTimeMillis() + 4200L
             )
             if (mode == 4) {
-                item.y = height - 24f - ((row % min(4, rows)) + 1) * 42f
+                item.y = height - 24f - ((row % min(4, rows)) + 1) * rowH
                 item.x = (width - textW) / 2f
             } else if (mode == 5) {
-                item.y = 8f + (row % min(4, rows)) * 42f
+                item.y = 8f + (row % min(4, rows)) * rowH
                 item.x = (width - textW) / 2f
             }
             live.add(item)

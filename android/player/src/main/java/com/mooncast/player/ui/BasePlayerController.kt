@@ -47,6 +47,7 @@ abstract class BasePlayerController(
         fun onNeedMpv(track: TrackItem)
         fun onSubtitleSearch() {}
         fun onDanmakuToggle() {}
+        fun onDanmakuSettings() {}
         fun onPrev() {}
         fun onNext() {}
     }

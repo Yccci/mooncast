@@ -20,6 +20,10 @@
     let live = [];
     let enabled = true;
     let lastFile = '';
+    let fontScale = 1;
+    let area = 0.5;
+    let speedMul = 1;
+    let opacity = 0.9;
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -35,18 +39,25 @@
       return '#' + c.toString(16).padStart(6, '0');
     }
 
+    function fontPx() {
+      return Math.max(12, 22 * fontScale);
+    }
+
     function spawn(now) {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      const rows = Math.max(3, Math.floor(h * 0.7 / 28));
+      const px = fontPx();
+      const rowH = px + 8;
+      const band = Math.max(rowH * 3, h * area);
+      const rows = Math.max(3, Math.floor(band / rowH));
       if (now + 0.08 < lastTime) {
         cursor = 0;
         live = [];
       }
+      ctx.font = 'bold ' + px + 'px "PingFang SC","Microsoft YaHei",sans-serif';
       while (cursor < comments.length && comments[cursor].time <= now) {
         const c = comments[cursor++];
         if (c.time < lastTime - 0.2) continue;
-        ctx.font = 'bold 22px "PingFang SC","Microsoft YaHei",sans-serif';
         const tw = ctx.measureText(c.text).width + 8;
         const row = Math.floor(Math.random() * rows);
         const item = {
@@ -54,16 +65,16 @@
           color: colorCss(c.color),
           mode: c.mode,
           x: w + 8,
-          y: 10 + row * 28,
+          y: 10 + row * rowH,
           w: tw,
-          speed: 100 + Math.min(160, tw * 0.12),
+          baseSpeed: 100 + Math.min(160, tw * 0.12),
           expire: performance.now() + 4200,
         };
         if (c.mode === 4) {
-          item.y = h - 20 - ((row % Math.min(4, rows)) + 1) * 28;
+          item.y = h - 20 - ((row % Math.min(4, rows)) + 1) * rowH;
           item.x = (w - tw) / 2;
         } else if (c.mode === 5) {
-          item.y = 10 + (row % Math.min(4, rows)) * 28;
+          item.y = 10 + (row % Math.min(4, rows)) * rowH;
           item.x = (w - tw) / 2;
         }
         live.push(item);
@@ -80,15 +91,20 @@
       ctx.clearRect(0, 0, w, h);
       if (enabled) {
         const next = [];
-        ctx.font = 'bold 22px "PingFang SC","Microsoft YaHei",sans-serif';
+        const px = fontPx();
+        const rowH = px + 8;
+        const band = Math.max(rowH * 2, h * area);
+        ctx.globalAlpha = opacity;
+        ctx.font = 'bold ' + px + 'px "PingFang SC","Microsoft YaHei",sans-serif';
         ctx.textBaseline = 'top';
         for (const it of live) {
           if (!paused && (it.mode === 1 || it.mode === 2 || it.mode === 3 || it.mode === 6 || !it.mode)) {
-            it.x -= it.speed * dt;
+            it.x -= it.baseSpeed * speedMul * dt;
           }
           const keep = (it.mode === 4 || it.mode === 5) ? ts < it.expire : it.x + it.w > -20;
           if (!keep) continue;
-          ctx.lineWidth = 3;
+          if ((it.mode === 1 || it.mode === 2 || it.mode === 3 || it.mode === 6 || !it.mode) && it.y > band - 4) continue;
+          ctx.lineWidth = Math.max(2, px * 0.12);
           ctx.strokeStyle = 'rgba(0,0,0,0.65)';
           ctx.fillStyle = it.color;
           ctx.strokeText(it.text, it.x, it.y);
@@ -96,6 +112,7 @@
           next.push(it);
         }
         live = next;
+        ctx.globalAlpha = 1;
       }
       requestAnimationFrame(loop);
     }
@@ -107,6 +124,10 @@
         if (!st || !st.active) return;
         paused = !!st.paused;
         enabled = st.danmakuOn !== false;
+        fontScale = Number(st.danmakuFontScale) > 0 ? Number(st.danmakuFontScale) : 1;
+        area = Number(st.danmakuArea) > 0 ? Number(st.danmakuArea) : 0.5;
+        speedMul = Number(st.danmakuSpeed) > 0 ? Number(st.danmakuSpeed) : 1;
+        opacity = Number(st.danmakuOpacity) > 0 ? Number(st.danmakuOpacity) : 0.9;
         if (st.fileName && st.fileName !== lastFile) {
           lastFile = st.fileName;
           const d = await invoke('hud_reload_danmaku');

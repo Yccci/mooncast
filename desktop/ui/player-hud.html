@@ -110,6 +110,10 @@
     .sub-search-row { display: flex; gap: 6px; margin-bottom: 10px; }
     .sub-search-row input { flex: 1; }
     .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .dm-row { margin: 8px 0 12px; }
+    .dm-row label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+    .dm-row input[type=range] { width: 100%; }
+    .dm-toggle { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -145,6 +149,7 @@
     <button class="tab active" data-tab="episodes">选集</button>
     <button class="tab" data-tab="qualities">画质</button>
     <button class="tab" data-tab="tracks">音轨与字幕</button>
+    <button class="tab" data-tab="danmaku">弹幕</button>
     <button class="tab" data-tab="onlineSubs">在线字幕</button>
   </div>
 
@@ -236,6 +241,42 @@
         panel.querySelectorAll('[data-sid]').forEach((el) => {
           el.addEventListener('click', () => invoke('hud_select_subtitle', { id: Number(el.dataset.sid) }).then(refresh));
         });
+      } else if (currentTab === 'danmaku') {
+        const on = lastState.danmakuOn !== false;
+        const font = Number(lastState.danmakuFontScale) > 0 ? Number(lastState.danmakuFontScale) : 1;
+        const area = Number(lastState.danmakuArea) > 0 ? Number(lastState.danmakuArea) : 0.5;
+        const speed = Number(lastState.danmakuSpeed) > 0 ? Number(lastState.danmakuSpeed) : 1;
+        const opacity = Number(lastState.danmakuOpacity) > 0 ? Number(lastState.danmakuOpacity) : 0.9;
+        const pct = (v) => Math.round(v * 100) + '%';
+        panel.innerHTML =
+          '<label class="dm-toggle"><input id="dmOn" type="checkbox" ' + (on ? 'checked' : '') + ' /> 显示弹幕' +
+          (lastState.danmakuCount ? ' · ' + lastState.danmakuCount + ' 条' : '') + '</label>' +
+          '<div class="dm-row"><label>字体大小<span id="dmFontVal">' + pct(font) + '</span></label>' +
+          '<input id="dmFont" type="range" min="0.6" max="2" step="0.05" value="' + font + '" /></div>' +
+          '<div class="dm-row"><label>显示区域<span id="dmAreaVal">' + pct(area) + '</span></label>' +
+          '<input id="dmArea" type="range" min="0.25" max="1" step="0.05" value="' + area + '" /></div>' +
+          '<div class="dm-row"><label>滚动速度<span id="dmSpeedVal">' + speed.toFixed(2) + 'x</span></label>' +
+          '<input id="dmSpeed" type="range" min="0.5" max="2" step="0.05" value="' + speed + '" /></div>' +
+          '<div class="dm-row"><label>不透明度<span id="dmOpacityVal">' + pct(opacity) + '</span></label>' +
+          '<input id="dmOpacity" type="range" min="0.2" max="1" step="0.05" value="' + opacity + '" /></div>' +
+          '<div class="hint">样式仅本机生效。弹幕 API 在网页管理端配置。</div>';
+        const pushStyle = () => {
+          const fontScale = Number(document.getElementById('dmFont').value);
+          const areaV = Number(document.getElementById('dmArea').value);
+          const speedV = Number(document.getElementById('dmSpeed').value);
+          const opacityV = Number(document.getElementById('dmOpacity').value);
+          document.getElementById('dmFontVal').textContent = pct(fontScale);
+          document.getElementById('dmAreaVal').textContent = pct(areaV);
+          document.getElementById('dmSpeedVal').textContent = speedV.toFixed(2) + 'x';
+          document.getElementById('dmOpacityVal').textContent = pct(opacityV);
+          invoke('hud_set_danmaku_style', { fontScale, area: areaV, speed: speedV, opacity: opacityV });
+        };
+        document.getElementById('dmOn').addEventListener('change', (e) => {
+          invoke('hud_set_danmaku_on', { on: e.target.checked }).then(refresh);
+        });
+        ['dmFont', 'dmArea', 'dmSpeed', 'dmOpacity'].forEach((id) => {
+          document.getElementById(id).addEventListener('input', pushStyle);
+        });
       } else if (currentTab === 'onlineSubs') {
         panel.innerHTML =
           '<div class="sub-search-row">' +
@@ -294,7 +335,7 @@
             dm.textContent = on ? ('弹幕开' + (lastState.danmakuCount ? ' · ' + lastState.danmakuCount : '')) : '弹幕关';
           }
         }
-        if (currentTab !== 'onlineSubs') renderPanel();
+        if (currentTab !== 'onlineSubs' && currentTab !== 'danmaku') renderPanel();
       } catch (_) {}
     }
 

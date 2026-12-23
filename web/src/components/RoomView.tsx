@@ -70,6 +70,7 @@ import {
 } from './SubtitleToolsPanel';
 import { MacButton, MacSegmented } from './MacControls';
 import { DanmakuOverlay } from '../danmaku/DanmakuOverlay';
+import { DanmakuStylePane } from '../danmaku/DanmakuStylePane';
 import { useDanmaku } from '../danmaku/useDanmaku';
 import { isNativePlayerAvailable, openNativePlayer, subscribeNativeCallbacks } from '../utils/nativeBridge';
 
@@ -119,7 +120,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sideTab, setSideTab] = useState<'episodes' | 'members' | 'controls'>('episodes');
-  const [openMenu, setOpenMenu] = useState<null | 'quality' | 'rate' | 'episodes' | 'sub'>(null);
+  const [openMenu, setOpenMenu] = useState<null | 'quality' | 'rate' | 'episodes' | 'sub' | 'danmaku'>(null);
   const [webFullscreen, setWebFullscreen] = useState(false);
   const [fitMode, setFitMode] = useState<'contain' | 'cover' | 'fill'>('contain');
   const [telemetryOpen, setTelemetryOpen] = useState(false);
@@ -176,8 +177,8 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
   const latestRoomStateRef = useRef<RoomState | null>(null);
   const snapshotRef = useRef<RoomSnapshot | null>(null);
   const scrubPctRef = useRef<number | null>(null);
-  const openMenuRef = useRef<null | 'quality' | 'rate' | 'episodes' | 'sub'>(null);
-  const prevOpenMenuRef = useRef<null | 'quality' | 'rate' | 'episodes' | 'sub'>(null);
+  const openMenuRef = useRef<null | 'quality' | 'rate' | 'episodes' | 'sub' | 'danmaku'>(null);
+  const prevOpenMenuRef = useRef<null | 'quality' | 'rate' | 'episodes' | 'sub' | 'danmaku'>(null);
   const telemetryOpenRef = useRef(false);
 
   localQualityOverrideRef.current = localQualityOverride;
@@ -227,7 +228,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
     };
   }, [showBottomControls, openMenu, isPlaying]);
 
-  const toggleMenu = useCallback((next: 'quality' | 'rate' | 'episodes' | 'sub') => {
+  const toggleMenu = useCallback((next: 'quality' | 'rate' | 'episodes' | 'sub' | 'danmaku') => {
     setOpenMenu((prev) => {
       const target = prev === next ? null : next;
       if (target !== null) setTelemetryOpen(false);
@@ -1740,7 +1741,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
               currentTime={currentTime}
               paused={!isPlaying}
               enabled={danmaku.enabled && danmaku.serverEnabled}
-              opacity={danmaku.opacity}
+              style={danmaku.style}
             />
             <SubtitleOverlay
               videoRef={videoRef}
@@ -2428,6 +2429,35 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                       )}
                     </div>
                   )}
+
+                  {openMenu === 'danmaku' && (
+                    <div className={isDrawerPopover ? 'w-full flex-1 min-h-0 flex flex-col' : 'w-64'}>
+                      <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between text-[11px] text-white/60 shrink-0">
+                        <span className="font-medium text-white/85">弹幕设置</span>
+                        <button
+                          type="button"
+                          onClick={() => setOpenMenu(null)}
+                          className="text-white/60 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <DanmakuStylePane
+                        enabled={danmaku.enabled}
+                        onEnabledChange={danmaku.setEnabled}
+                        style={danmaku.style}
+                        onStyleChange={danmaku.setStyle}
+                        count={danmaku.count}
+                        matchedLabel={
+                          danmaku.matched
+                            ? `已匹配 ${danmaku.count} 条`
+                            : danmaku.configured
+                              ? '未匹配'
+                              : '未配置 API'
+                        }
+                      />
+                    </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -2518,10 +2548,12 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                       </button>
                       <button
                         type="button"
-                        onClick={() => danmaku.setEnabled(!danmaku.enabled)}
-                        title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                        onClick={() => toggleMenu('danmaku')}
+                        title="弹幕设置"
                         className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                          danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/15 text-white/70'
+                          openMenu === 'danmaku' || danmaku.enabled
+                            ? 'bg-[#0A84FF] text-white'
+                            : 'bg-white/15 text-white/70'
                         }`}
                       >
                         弹幕
@@ -2682,10 +2714,12 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                         </button>
                         <button
                           type="button"
-                          onClick={() => danmaku.setEnabled(!danmaku.enabled)}
-                          title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                          onClick={() => toggleMenu('danmaku')}
+                          title="弹幕设置"
                           className={`px-2 py-0.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                            danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/10 hover:bg-white/20 text-white/70'
+                            openMenu === 'danmaku' || danmaku.enabled
+                              ? 'bg-[#0A84FF] text-white'
+                              : 'bg-white/10 hover:bg-white/20 text-white/70'
                           }`}
                         >
                           弹幕
@@ -2826,10 +2860,12 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                       </button>
                       <button
                         type="button"
-                        onClick={() => danmaku.setEnabled(!danmaku.enabled)}
-                        title={danmaku.enabled ? '关闭弹幕' : '开启弹幕'}
+                        onClick={() => toggleMenu('danmaku')}
+                        title="弹幕设置"
                         className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                          danmaku.enabled ? 'bg-[#0A84FF] text-white' : 'bg-white/10 hover:bg-white/20 text-white/70'
+                          openMenu === 'danmaku' || danmaku.enabled
+                            ? 'bg-[#0A84FF] text-white'
+                            : 'bg-white/10 hover:bg-white/20 text-white/70'
                         }`}
                       >
                         弹幕{danmaku.count > 0 ? `(${danmaku.count})` : ''}

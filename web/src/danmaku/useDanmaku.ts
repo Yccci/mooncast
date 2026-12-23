@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import type { DanmakuComment, DanmakuLoadResult } from '../types';
+import {
+  clampDanmakuStyle,
+  loadDanmakuStyle,
+  persistDanmakuStyle,
+  type DanmakuStylePrefs,
+} from './style';
 
 const ENABLED_KEY = 'mooncast.danmaku.enabled';
-const OPACITY_KEY = 'mooncast.danmaku.opacity';
 
 export function colorToCss(color: number): string {
   const n = (color >>> 0) & 0xffffff;
@@ -18,14 +23,7 @@ export function useDanmaku(title: string, fileName: string) {
       return true;
     }
   });
-  const [opacity, setOpacityState] = useState(() => {
-    try {
-      const n = Number(localStorage.getItem(OPACITY_KEY));
-      return Number.isFinite(n) && n >= 0.2 && n <= 1 ? n : 0.9;
-    } catch {
-      return 0.9;
-    }
-  });
+  const [style, setStyleState] = useState<DanmakuStylePrefs>(() => loadDanmakuStyle());
   const [result, setResult] = useState<DanmakuLoadResult | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -38,14 +36,12 @@ export function useDanmaku(title: string, fileName: string) {
     }
   }, []);
 
+  const setStyle = useCallback((next: DanmakuStylePrefs) => {
+    setStyleState(persistDanmakuStyle(next));
+  }, []);
+
   const setOpacity = useCallback((next: number) => {
-    const v = Math.max(0.2, Math.min(1, next));
-    setOpacityState(v);
-    try {
-      localStorage.setItem(OPACITY_KEY, String(v));
-    } catch {
-      /* ignore */
-    }
+    setStyleState((prev) => persistDanmakuStyle(clampDanmakuStyle({ ...prev, opacity: next })));
   }, []);
 
   useEffect(() => {
@@ -87,7 +83,9 @@ export function useDanmaku(title: string, fileName: string) {
   return {
     enabled,
     setEnabled,
-    opacity,
+    style,
+    setStyle,
+    opacity: style.opacity,
     setOpacity,
     result,
     loading,

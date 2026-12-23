@@ -294,9 +294,13 @@ impl PlaybackSessionCoordinator {
             audio_tracks: Vec::new(),
             subtitle_tracks: Vec::new(),
             proxy_speed_bps: 0,
-            danmaku_on: true,
+            danmaku_on: snap.danmaku_on,
             danmaku_matched: false,
             danmaku_count: 0,
+            danmaku_font_scale: snap.danmaku_font_scale,
+            danmaku_area: snap.danmaku_area,
+            danmaku_speed: snap.danmaku_speed,
+            danmaku_opacity: snap.danmaku_opacity,
         }));
 
         let episodes_arc = Arc::new(RwLock::new(args.episodes.clone()));
@@ -1238,13 +1242,64 @@ impl PlaybackSessionCoordinator {
     }
 
     pub async fn toggle_danmaku(&self) -> bool {
-        let guard = self.active.lock().await;
-        if let Some(sess) = guard.as_ref() {
-            let mut st = sess.state.write().await;
-            st.danmaku_on = !st.danmaku_on;
-            return st.danmaku_on;
+        let on = {
+            let guard = self.active.lock().await;
+            if let Some(sess) = guard.as_ref() {
+                let mut st = sess.state.write().await;
+                st.danmaku_on = !st.danmaku_on;
+                st.danmaku_on
+            } else {
+                true
+            }
+        };
+        let _ = self.prefs.update(|p| {
+            p.danmaku_on = on;
+        });
+        on
+    }
+
+    pub async fn set_danmaku_on(&self, on: bool) -> bool {
+        {
+            let guard = self.active.lock().await;
+            if let Some(sess) = guard.as_ref() {
+                sess.state.write().await.danmaku_on = on;
+            }
         }
-        true
+        let _ = self.prefs.update(|p| {
+            p.danmaku_on = on;
+        });
+        on
+    }
+
+    pub async fn set_danmaku_style(
+        &self,
+        font_scale: f64,
+        area: f64,
+        speed: f64,
+        opacity: f64,
+    ) -> Result<(), String> {
+        let font_scale = font_scale.clamp(0.6, 2.0);
+        let area = area.clamp(0.25, 1.0);
+        let speed = speed.clamp(0.5, 2.0);
+        let opacity = opacity.clamp(0.2, 1.0);
+        {
+            let guard = self.active.lock().await;
+            if let Some(sess) = guard.as_ref() {
+                let mut st = sess.state.write().await;
+                st.danmaku_font_scale = font_scale;
+                st.danmaku_area = area;
+                st.danmaku_speed = speed;
+                st.danmaku_opacity = opacity;
+            }
+        }
+        self.prefs
+            .update(|p| {
+                p.danmaku_font_scale = font_scale;
+                p.danmaku_area = area;
+                p.danmaku_speed = speed;
+                p.danmaku_opacity = opacity;
+            })
+            .map_err(|e| e.to_string())
     }
 
     pub async fn reload_danmaku(&self) -> Result<DanmakuLoadResult, String> {

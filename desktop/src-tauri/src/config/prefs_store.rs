@@ -40,6 +40,10 @@ impl PrefsStore {
         prefs.proxy_threads = prefs.proxy_threads.clamp(4, 16);
         prefs.volume = prefs.volume.clamp(0.0, 130.0);
         prefs.subtitle_scale = prefs.subtitle_scale.clamp(0.5, 2.5);
+        prefs.danmaku_font_scale = prefs.danmaku_font_scale.clamp(0.6, 2.0);
+        prefs.danmaku_area = prefs.danmaku_area.clamp(0.25, 1.0);
+        prefs.danmaku_speed = prefs.danmaku_speed.clamp(0.5, 2.0);
+        prefs.danmaku_opacity = prefs.danmaku_opacity.clamp(0.2, 1.0);
         prefs.default_quality = normalize_default_quality(&prefs.default_quality);
 
         let store = Self {
@@ -73,6 +77,10 @@ impl PrefsStore {
         guard.proxy_threads = guard.proxy_threads.clamp(4, 16);
         guard.volume = guard.volume.clamp(0.0, 130.0);
         guard.subtitle_scale = guard.subtitle_scale.clamp(0.5, 2.5);
+        guard.danmaku_font_scale = guard.danmaku_font_scale.clamp(0.6, 2.0);
+        guard.danmaku_area = guard.danmaku_area.clamp(0.25, 1.0);
+        guard.danmaku_speed = guard.danmaku_speed.clamp(0.5, 2.0);
+        guard.danmaku_opacity = guard.danmaku_opacity.clamp(0.2, 1.0);
         guard.default_quality = normalize_default_quality(&guard.default_quality);
         Self::write_atomic(&self.file_path, &guard)
     }

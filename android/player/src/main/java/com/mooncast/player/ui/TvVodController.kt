@@ -254,6 +254,10 @@ class TvVodController(
         btnQuality.setOnClickListener { callbacks?.onQuality() }
         btnSubtitle.setOnClickListener { showTracks(TrackKind.TEXT) }
         btnDanmaku?.setOnClickListener { callbacks?.onDanmakuToggle() }
+        btnDanmaku?.setOnLongClickListener {
+            callbacks?.onDanmakuSettings()
+            true
+        }
         btnAudio.setOnClickListener { showTracks(TrackKind.AUDIO) }
         btnVideo.setOnClickListener { showTracks(TrackKind.VIDEO) }
         btnEpisode.setOnClickListener { callbacks?.onEpisode() }
