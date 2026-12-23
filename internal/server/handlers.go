@@ -2949,6 +2949,8 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"guest_search_enabled":  strings.TrimSpace(all["guest_search_enabled"]) != "0" && !strings.EqualFold(strings.TrimSpace(all["guest_search_enabled"]), "false"),
 		"tmp_quark_path":        all["tmp_quark_path"],
 		"library_quark_path":    all["library_quark_path"],
+		"quark_enabled":         pansou.SettingEnabled(all["quark_enabled"]),
+		"pan115_enabled":        pansou.SettingEnabled(all["pan115_enabled"]),
 		"has_115_cookie":        p115ck != "",
 		"pan115_cookie_preview": p115preview,
 		"pan115_cookie_status":  p115status,
@@ -3037,6 +3039,8 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		AllowRegister        *bool     `json:"allow_register"`
 		RequireLogin         *bool     `json:"require_login"`
 		GuestSearchEnabled   *bool     `json:"guest_search_enabled"`
+		QuarkEnabled         *bool     `json:"quark_enabled"`
+		Pan115Enabled        *bool     `json:"pan115_enabled"`
 		TmpQuarkPath         *string   `json:"tmp_quark_path"`
 		LibraryQuarkPath     *string   `json:"library_quark_path"`
 		GuestHourlyLimit     *string   `json:"guest_hourly_limit"`
@@ -3169,6 +3173,20 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		} else {
 			kv["guest_search_enabled"] = "0"
 			securityChanges = append(securityChanges, "guest_search_enabled=off")
+		}
+	}
+	if body.QuarkEnabled != nil {
+		if *body.QuarkEnabled {
+			kv["quark_enabled"] = "1"
+		} else {
+			kv["quark_enabled"] = "0"
+		}
+	}
+	if body.Pan115Enabled != nil {
+		if *body.Pan115Enabled {
+			kv["pan115_enabled"] = "1"
+		} else {
+			kv["pan115_enabled"] = "0"
 		}
 	}
 	needPanSouReload := false

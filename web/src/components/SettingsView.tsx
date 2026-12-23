@@ -36,6 +36,61 @@ function formatPoolGB(bytes: number): string {
   return `${gb.toFixed(gb >= 10 ? 1 : 2)} GB`;
 }
 
+function CredentialQrPanel({
+  img,
+  alt,
+  status,
+  spinning,
+  title,
+  spinClass,
+  onRefresh,
+  onClose,
+  refreshing,
+}: {
+  img: string;
+  alt: string;
+  status: string;
+  spinning: boolean;
+  title: string;
+  spinClass: string;
+  onRefresh: () => void;
+  onClose: () => void;
+  refreshing: boolean;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, height: 0, scale: 0.98 }}
+      animate={{ opacity: 1, height: 'auto', scale: 1 }}
+      exit={{ opacity: 0, height: 0, scale: 0.98 }}
+      transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+      className="overflow-hidden"
+    >
+      <div className="rounded-xl bg-black/[0.03] dark:bg-white/[0.04] p-3 flex flex-col items-center gap-3">
+        {img && (
+          <img src={img} alt={alt} className="w-32 h-32 rounded-xl bg-white p-1.5 shadow-sm shrink-0" />
+        )}
+        <div className="w-full text-center space-y-1.5">
+          <div className={`text-[12px] font-semibold flex items-center justify-center gap-2`}>
+            {spinning && <Loader2 className={`w-3.5 h-3.5 animate-spin ${spinClass}`} />}
+            {title}
+          </div>
+          {status && <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">{status}</p>}
+          <div className="flex items-center justify-center gap-2 pt-0.5">
+            <MacButton size="sm" onClick={onRefresh} disabled={refreshing}>
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              刷新
+            </MacButton>
+            <MacButton size="sm" onClick={onClose}>
+              <X className="w-3.5 h-3.5" />
+              关闭
+            </MacButton>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
 function formatCacheUpdatedAt(ts?: number): string {
   if (!ts || ts <= 0) return '';
   const ms = ts > 1e12 ? ts : ts * 1000;
@@ -61,11 +116,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [subTab, setSubTab] = useState<'system' | 'users' | 'logs'>('system');
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [profile, setProfile] = useState<QuarkProfile | null>(null);
-  const [cookieInput, setCookieInput] = useState('');
-  const [savingCookie, setSavingCookie] = useState(false);
   const [profile115, setProfile115] = useState<QuarkProfile | null>(null);
-  const [cookie115Input, setCookie115Input] = useState('');
-  const [saving115Cookie, setSaving115Cookie] = useState(false);
 
   const [sourceOrder, setSourceOrder] = useState<string[]>([]);
   const [sourceStatus, setSourceStatus] = useState<ScraperSources | null>(null);
@@ -471,20 +522,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
     };
   }, [qrToken]);
 
-  const handleSaveCookie = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cookieInput.trim() || savingCookie) return;
-    setSavingCookie(true);
+  const handleDriveEnabled = async (field: 'quark_enabled' | 'pan115_enabled', next: boolean) => {
+    const prev = settings;
+    setSettings((s) => (s ? { ...s, [field]: next } : s));
     try {
-      const p = await api.updateCookie(cookieInput.trim());
-      setProfile(p);
-      setCookieInput('');
-      onNotify(`唯一夸克 Cookie 已验证生效（${p.nickname} · ${p.membership}）`);
-      load();
+      await api.updateSettings({ [field]: next });
+      onNotify(
+        next
+          ? field === 'quark_enabled'
+            ? '已启用夸克搜片与转存'
+            : '已启用 115 搜片与转存'
+          : field === 'quark_enabled'
+            ? '已关闭夸克搜片与转存'
+            : '已关闭 115 搜片与转存'
+      );
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Cookie 验证失败', 'error');
-    } finally {
-      setSavingCookie(false);
+      setSettings(prev);
+      onNotify(err instanceof Error ? err.message : '更新网盘开关失败', 'error');
     }
   };
 
@@ -505,28 +559,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       const res = await api.startCookieQR();
       setCookieQrToken(res.token);
       setCookieQrImg(res.qr_image);
-      setCookieQrStatus('请使用夸克 App 扫码并确认网页登录，成功后将自动写入并校验 Cookie');
+      setCookieQrStatus('请使用夸克 App 扫码并确认网页登录');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '获取 Cookie 登录二维码失败', 'error');
     } finally {
       setCookieQrLoading(false);
-    }
-  };
-
-  const handleSave115Cookie = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cookie115Input.trim() || saving115Cookie) return;
-    setSaving115Cookie(true);
-    try {
-      const p = await api.update115Cookie(cookie115Input.trim());
-      setProfile115(p);
-      setCookie115Input('');
-      onNotify(`115 Cookie 已验证生效（${p.nickname} · ${p.membership}）`);
-      load();
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '115 Cookie 验证失败', 'error');
-    } finally {
-      setSaving115Cookie(false);
     }
   };
 
@@ -537,7 +574,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       const res = await api.start115CookieQR();
       setCookie115QrToken(res.token);
       setCookie115QrImg(res.qr_image);
-      setCookie115QrStatus('请使用 115 App 扫码并确认网页登录，成功后将自动写入并校验 Cookie');
+      setCookie115QrStatus('请使用 115 App 扫码并确认网页登录');
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '获取 115 登录二维码失败', 'error');
     } finally {
@@ -859,348 +896,234 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             transition={{ type: 'spring', stiffness: 380, damping: 32 }}
             className="space-y-4"
           >
-            {(!settings.has_quark_cookie || settings.quark_cookie_status === 'expired') && (
+            {settings.quark_enabled !== false && (!settings.has_quark_cookie || settings.quark_cookie_status === 'expired') && (
               <div className="rounded-[20px] border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="text-[13px] text-rose-700 dark:text-rose-300 leading-relaxed">
-                  <strong>{settings.has_quark_cookie ? '夸克 PC Cookie 已失效或即将过期' : '尚未配置夸克 PC Cookie'}</strong>
-                  ：{settings.quark_cookie_reason || '请尽快重新扫码更新，否则搜片转存、收藏追更与原生 4K 直连将无法使用。'}
+                  <strong>{settings.has_quark_cookie ? '夸克 Cookie 已失效或即将过期' : '尚未登录夸克'}</strong>
+                  ：{settings.quark_cookie_reason || '请扫码登录，否则搜片转存、收藏追更与原生 4K 直连将无法使用。'}
                 </div>
                 <MacButton size="sm" variant="primary" onClick={handleStartCookieQR} disabled={cookieQrLoading} className="shrink-0 self-start sm:self-auto">
                   <QrCode className="w-3.5 h-3.5" />
-                  一键扫码更新
+                  一键扫码登录
                 </MacButton>
               </div>
             )}
 
             <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="w-10 h-10 rounded-2xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
-                    <Key className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-[15px] font-semibold">统一夸克凭证中心</h3>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#2563EB]/12 text-[#2563EB]">必选 · 网盘管家</span>
-                    </div>
-                    <p className="text-[12px] text-[var(--text-secondary)]">
-                      负责搜片转存、临时缓存自动清理、影库收藏追更及原生客户端 4K 原画直连（系统自动定期保活续期）
-                    </p>
-                  </div>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
+                  <Key className="w-5 h-5" />
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {profile && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[12px] font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
+                <div className="min-w-0">
+                  <h3 className="text-[15px] font-semibold">网盘凭证</h3>
+                  <p className="text-[12px] text-[var(--text-secondary)]">
+                    扫码登录即可，夸克与 115 可单独开关搜片与转存
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                <article className="rounded-2xl border border-[var(--border-hairline)] p-3.5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
+                        <Key className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="text-[13px] font-semibold">夸克</h4>
+                        <p className="text-[11px] text-[var(--text-secondary)]">搜片转存 · 原画直连</p>
+                      </div>
+                    </div>
+                    <MacSwitch
+                      checked={settings.quark_enabled !== false}
+                      onChange={(v) => handleDriveEnabled('quark_enabled', v)}
+                    />
+                  </div>
+                  {profile ? (
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[11px] font-medium">
+                      <CheckCircle2 className="w-3 h-3" />
                       {profile.nickname} · {profile.membership}
-                    </span>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {settings.quark_enabled === false ? '已关闭' : '未登录，请扫码'}
+                    </p>
                   )}
-                  <MacButton size="sm" onClick={handleStartCookieQR} disabled={cookieQrLoading}>
-                    {cookieQrLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <QrCode className="w-3.5 h-3.5" />
-                    )}
-                    扫码登录更新 Cookie
-                  </MacButton>
-                </div>
-              </div>
-
-              <AnimatePresence>
-                {(cookieQrImg || cookieQrStatus) && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0, scale: 0.98 }}
-                    animate={{ opacity: 1, height: 'auto', scale: 1 }}
-                    exit={{ opacity: 0, height: 0, scale: 0.98 }}
-                    transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-                    className="overflow-hidden"
-                  >
-                    <div className="subtle-chip rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4">
-                      {cookieQrImg && (
-                        <img
-                          src={cookieQrImg}
-                          alt="Quark Cookie QR"
-                          className="w-36 h-36 rounded-2xl bg-white p-2 shadow-sm shrink-0"
+                  {profile && profile.total_bytes > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
+                        <span>容量</span>
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {formatBytes(profile.used_bytes)} / {formatBytes(profile.total_bytes)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-[#2563EB] rounded-full"
+                          style={{ width: `${Math.min(100, (profile.used_bytes / profile.total_bytes) * 100)}%` }}
                         />
-                      )}
-                      <div className="flex-1 text-center sm:text-left space-y-2">
-                        <div className="text-[13px] font-semibold flex items-center justify-center sm:justify-start gap-2">
-                          {cookieQrToken && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />}
-                          夸克网页端扫码登录
-                        </div>
-                        <p className="text-[12px] text-[var(--text-secondary)]">{cookieQrStatus}</p>
-                        <div className="flex items-center justify-center sm:justify-start gap-2 pt-1">
-                          <MacButton size="sm" onClick={handleStartCookieQR} disabled={cookieQrLoading}>
-                            <RefreshCw className={`w-3.5 h-3.5 ${cookieQrLoading ? 'animate-spin' : ''}`} />
-                            刷新二维码
-                          </MacButton>
-                          <MacButton
-                            size="sm"
-                            onClick={() => {
-                              setCookieQrToken('');
-                              setCookieQrImg('');
-                              setCookieQrStatus('');
-                            }}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            关闭
-                          </MacButton>
-                        </div>
                       </div>
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                  )}
+                  <MacButton size="sm" onClick={handleStartCookieQR} disabled={cookieQrLoading} className="w-full justify-center">
+                    {cookieQrLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
+                    {settings.has_quark_cookie ? '重新扫码' : '扫码登录'}
+                  </MacButton>
+                  <AnimatePresence>
+                    {(cookieQrImg || cookieQrStatus) && (
+                      <CredentialQrPanel
+                        img={cookieQrImg}
+                        alt="Quark Cookie QR"
+                        status={cookieQrStatus}
+                        spinning={Boolean(cookieQrToken)}
+                        title="夸克扫码登录"
+                        spinClass="text-[#2563EB]"
+                        refreshing={cookieQrLoading}
+                        onRefresh={handleStartCookieQR}
+                        onClose={() => {
+                          setCookieQrToken('');
+                          setCookieQrImg('');
+                          setCookieQrStatus('');
+                        }}
+                      />
+                    )}
+                  </AnimatePresence>
+                </article>
 
-              {profile && profile.total_bytes > 0 && (
-                <div className="subtle-chip rounded-2xl p-3.5 space-y-1.5">
-                  <div className="flex justify-between text-[12px]">
-                    <span className="text-[var(--text-secondary)]">网盘容量</span>
-                    <span className="font-medium">
-                      {formatBytes(profile.used_bytes)} / {formatBytes(profile.total_bytes)}
-                    </span>
-                  </div>
-                  <div className="h-2 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                    <div
-                      className="h-full bg-[#2563EB] rounded-full"
-                      style={{ width: `${Math.min(100, (profile.used_bytes / profile.total_bytes) * 100)}%` }}
+                <article className="rounded-2xl border border-[var(--border-hairline)] p-3.5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-orange-500/12 text-orange-500 flex items-center justify-center shrink-0">
+                        <KeyRound className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="text-[13px] font-semibold">115</h4>
+                        <p className="text-[11px] text-[var(--text-secondary)]">搜片转存 · 预览收藏</p>
+                      </div>
+                    </div>
+                    <MacSwitch
+                      checked={settings.pan115_enabled !== false}
+                      onChange={(v) => handleDriveEnabled('pan115_enabled', v)}
                     />
                   </div>
-                </div>
-              )}
-
-              <form onSubmit={handleSaveCookie} className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={cookieInput}
-                  onChange={(e) => setCookieInput(e.target.value)}
-                  placeholder={
-                    settings.has_quark_cookie
-                      ? `当前已配置 (${settings.quark_cookie_preview})，粘贴新 Cookie 可替换`
-                      : '粘贴完整夸克网盘 Cookie'
-                  }
-                  className="flex-1 subtle-chip rounded-xl px-3.5 py-2 text-[13px] outline-none"
-                />
-                <MacButton type="submit" variant="primary" size="sm" disabled={savingCookie || !cookieInput.trim()}>
-                  {savingCookie ? '验证中...' : '保存并校验'}
-                </MacButton>
-              </form>
-            </section>
-
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="w-10 h-10 rounded-2xl bg-orange-500/12 text-orange-500 flex items-center justify-center shrink-0">
-                    <KeyRound className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-[15px] font-semibold">115 网盘凭证</h3>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/12 text-orange-600 dark:text-orange-400">可选 · 搜片转存</span>
-                    </div>
-                    <p className="text-[12px] text-[var(--text-secondary)]">
-                      扫码或粘贴 UID/CID/SEID/KID Cookie；配置后可搜片、解析、转存预览 115 分享（系统自动定期保活）
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {profile115 && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[12px] font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
+                  {profile115 ? (
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[11px] font-medium">
+                      <CheckCircle2 className="w-3 h-3" />
                       {profile115.nickname} · {profile115.membership}
-                    </span>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {settings.pan115_enabled === false ? '已关闭' : '未登录，请扫码'}
+                    </p>
                   )}
-                  <MacButton size="sm" onClick={handleStart115CookieQR} disabled={cookie115QrLoading}>
-                    {cookie115QrLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <QrCode className="w-3.5 h-3.5" />
-                    )}
-                    扫码登录 115
-                  </MacButton>
-                </div>
-              </div>
-
-              {(!settings.has_115_cookie || settings.pan115_cookie_status === 'expired') && (
-                <div className="rounded-xl border border-orange-500/25 bg-orange-500/8 px-3.5 py-2.5 text-[12px] text-orange-800 dark:text-orange-200 leading-relaxed">
-                  {settings.has_115_cookie
-                    ? settings.pan115_cookie_reason || '115 Cookie 已失效，请重新扫码或粘贴。'
-                    : '未配置 115 Cookie：搜片仍会展示 115 链接，但无法转存预览与收藏入库。'}
-                </div>
-              )}
-
-              <AnimatePresence>
-                {(cookie115QrImg || cookie115QrStatus) && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0, scale: 0.98 }}
-                    animate={{ opacity: 1, height: 'auto', scale: 1 }}
-                    exit={{ opacity: 0, height: 0, scale: 0.98 }}
-                    transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-                    className="overflow-hidden"
-                  >
-                    <div className="subtle-chip rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4">
-                      {cookie115QrImg && (
-                        <img
-                          src={cookie115QrImg}
-                          alt="115 Cookie QR"
-                          className="w-36 h-36 rounded-2xl bg-white p-2 shadow-sm shrink-0"
+                  {settings.pan115_enabled !== false && (!settings.has_115_cookie || settings.pan115_cookie_status === 'expired') && (
+                    <p className="text-[11px] text-orange-700 dark:text-orange-300 leading-relaxed">
+                      {settings.has_115_cookie
+                        ? settings.pan115_cookie_reason || 'Cookie 已失效，请重新扫码。'
+                        : '登录后才能转存预览 115 分享'}
+                    </p>
+                  )}
+                  {profile115 && profile115.total_bytes > 0 && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
+                        <span>容量</span>
+                        <span className="font-medium text-[var(--text-primary)]">
+                          {formatBytes(profile115.used_bytes)} / {formatBytes(profile115.total_bytes)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full bg-orange-500 rounded-full"
+                          style={{ width: `${Math.min(100, (profile115.used_bytes / profile115.total_bytes) * 100)}%` }}
                         />
-                      )}
-                      <div className="flex-1 text-center sm:text-left space-y-2">
-                        <div className="text-[13px] font-semibold flex items-center justify-center sm:justify-start gap-2">
-                          {cookie115QrToken && <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-500" />}
-                          115 网页端扫码登录
-                        </div>
-                        <p className="text-[12px] text-[var(--text-secondary)]">{cookie115QrStatus}</p>
-                        <div className="flex items-center justify-center sm:justify-start gap-2 pt-1">
-                          <MacButton size="sm" onClick={handleStart115CookieQR} disabled={cookie115QrLoading}>
-                            <RefreshCw className={`w-3.5 h-3.5 ${cookie115QrLoading ? 'animate-spin' : ''}`} />
-                            刷新二维码
-                          </MacButton>
-                          <MacButton
-                            size="sm"
-                            onClick={() => {
-                              setCookie115QrToken('');
-                              setCookie115QrImg('');
-                              setCookie115QrStatus('');
-                            }}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            关闭
-                          </MacButton>
-                        </div>
                       </div>
                     </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+                  )}
+                  <MacButton size="sm" onClick={handleStart115CookieQR} disabled={cookie115QrLoading} className="w-full justify-center">
+                    {cookie115QrLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
+                    {settings.has_115_cookie ? '重新扫码' : '扫码登录'}
+                  </MacButton>
+                  <AnimatePresence>
+                    {(cookie115QrImg || cookie115QrStatus) && (
+                      <CredentialQrPanel
+                        img={cookie115QrImg}
+                        alt="115 Cookie QR"
+                        status={cookie115QrStatus}
+                        spinning={Boolean(cookie115QrToken)}
+                        title="115 扫码登录"
+                        spinClass="text-orange-500"
+                        refreshing={cookie115QrLoading}
+                        onRefresh={handleStart115CookieQR}
+                        onClose={() => {
+                          setCookie115QrToken('');
+                          setCookie115QrImg('');
+                          setCookie115QrStatus('');
+                        }}
+                      />
+                    )}
+                  </AnimatePresence>
+                </article>
 
-              {profile115 && profile115.total_bytes > 0 && (
-                <div className="subtle-chip rounded-2xl p-3.5 space-y-1.5">
-                  <div className="flex justify-between text-[12px]">
-                    <span className="text-[var(--text-secondary)]">网盘容量</span>
-                    <span className="font-medium">
-                      {formatBytes(profile115.used_bytes)} / {formatBytes(profile115.total_bytes)}
-                    </span>
+                <article className="rounded-2xl border border-[var(--border-hairline)] p-3.5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500/12 text-amber-500 flex items-center justify-center shrink-0">
+                        <Tv className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="text-[13px] font-semibold">夸克 TV</h4>
+                        <p className="text-[11px] text-[var(--text-secondary)]">4K 云转码 · 免 Cookie 302</p>
+                      </div>
+                    </div>
                   </div>
-                  <div className="h-2 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
-                    <div
-                      className="h-full bg-orange-500 rounded-full"
-                      style={{ width: `${Math.min(100, (profile115.used_bytes / profile115.total_bytes) * 100)}%` }}
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    {settings.quarktv.bound
+                      ? `已绑定 ${settings.quarktv.tv_nickname || settings.quarktv.tv_uid}`
+                      : '扫码后开启网页端多清晰度云转码'}
+                  </p>
+                  <MacSegmented
+                    layoutId="quarktv-res-seg"
+                    size="sm"
+                    value={settings.quarktv.preferred_resolution || '4k'}
+                    onChange={(r) => handleTVPref(r, settings.quarktv.allow_dolby)}
+                    options={[
+                      { id: '4k', label: '4K' },
+                      { id: '2k', label: '2K' },
+                      { id: 'super', label: '1080P' },
+                    ]}
+                  />
+                  <div className="inline-flex items-center justify-between gap-2.5 text-[11px] w-full">
+                    <span>允许杜比视界</span>
+                    <MacSwitch
+                      checked={settings.quarktv.allow_dolby}
+                      onChange={(v) => handleTVPref(settings.quarktv.preferred_resolution, v)}
                     />
                   </div>
-                </div>
-              )}
-
-              <form onSubmit={handleSave115Cookie} className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={cookie115Input}
-                  onChange={(e) => setCookie115Input(e.target.value)}
-                  placeholder={
-                    settings.has_115_cookie
-                      ? `当前已配置 (${settings.pan115_cookie_preview})，粘贴新 Cookie 可替换`
-                      : '粘贴 115 Cookie（UID=; CID=; SEID=; KID=）'
-                  }
-                  className="flex-1 subtle-chip rounded-xl px-3.5 py-2 text-[13px] outline-none"
-                />
-                <MacButton type="submit" variant="primary" size="sm" disabled={saving115Cookie || !cookie115Input.trim()}>
-                  {saving115Cookie ? '验证中...' : '保存并校验'}
-                </MacButton>
-              </form>
-            </section>
-
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-500/12 text-amber-500 flex items-center justify-center shrink-0">
-                    <Tv className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-[15px] font-semibold">夸克 TV 4K 302 播放引擎</h3>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/14 text-amber-600 dark:text-amber-400">推荐 · 免 Cookie 302</span>
-                    </div>
-                    <p className="text-[12px] text-[var(--text-secondary)]">
-                      {settings.quarktv.bound
-                        ? `已绑定账号：${settings.quarktv.tv_nickname || settings.quarktv.tv_uid} · 驱动网页端多清晰度云转码与免 Cookie 302 直连（更抗风控、0 NAS 流量）`
-                        : '未绑定 · 扫码后可开启网页端 4K/2K/1080P 云转码与免 Cookie 302 直连（更抗风控、0 NAS 流量）'}
-                    </p>
-                  </div>
-                </div>
-                <MacButton size="sm" onClick={handleStartQR} disabled={tvQrLoading} className="self-start sm:self-auto">
-                  {tvQrLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
-                  {settings.quarktv.bound ? '重新扫码绑定' : '扫码绑定'}
-                </MacButton>
+                  <MacButton size="sm" onClick={handleStartQR} disabled={tvQrLoading} className="w-full justify-center">
+                    {tvQrLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <QrCode className="w-3.5 h-3.5" />}
+                    {settings.quarktv.bound ? '重新扫码' : '扫码绑定'}
+                  </MacButton>
+                  <AnimatePresence>
+                    {(qrImg || qrStatus) && (
+                      <CredentialQrPanel
+                        img={qrImg}
+                        alt="QuarkTV QR"
+                        status={qrStatus}
+                        spinning={Boolean(qrToken)}
+                        title="夸克 TV 扫码授权"
+                        spinClass="text-amber-500"
+                        refreshing={tvQrLoading}
+                        onRefresh={handleStartQR}
+                        onClose={() => {
+                          setQrToken('');
+                          setQrImg('');
+                          setQrStatus('');
+                        }}
+                      />
+                    )}
+                  </AnimatePresence>
+                </article>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <MacSegmented
-                  layoutId="quarktv-res-seg"
-                  size="sm"
-                  value={settings.quarktv.preferred_resolution || '4k'}
-                  onChange={(r) => handleTVPref(r, settings.quarktv.allow_dolby)}
-                  options={[
-                    { id: '4k', label: '4K 极清' },
-                    { id: '2k', label: '2K 超清' },
-                    { id: 'super', label: '1080P' },
-                  ]}
-                />
-
-                <div className="inline-flex items-center gap-2.5 text-[12px]">
-                  <span>允许杜比视界档位</span>
-                  <MacSwitch
-                    checked={settings.quarktv.allow_dolby}
-                    onChange={(v) => handleTVPref(settings.quarktv.preferred_resolution, v)}
-                  />
-                </div>
-              </div>
-
-              <AnimatePresence>
-                {(qrImg || qrStatus) && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0, scale: 0.98 }}
-                    animate={{ opacity: 1, height: 'auto', scale: 1 }}
-                    exit={{ opacity: 0, height: 0, scale: 0.98 }}
-                    transition={{ type: 'spring', stiffness: 360, damping: 30 }}
-                    className="overflow-hidden"
-                  >
-                    <div className="subtle-chip rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4">
-                      {qrImg && (
-                        <img
-                          src={qrImg}
-                          alt="QuarkTV QR"
-                          className="w-36 h-36 rounded-2xl bg-white p-2 shadow-sm shrink-0"
-                        />
-                      )}
-                      <div className="flex-1 text-center sm:text-left space-y-2">
-                        <div className="text-[13px] font-semibold flex items-center justify-center sm:justify-start gap-2">
-                          {qrToken && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />}
-                          夸克 TV 4K 扫码授权
-                        </div>
-                        <p className="text-[12px] text-[var(--text-secondary)]">{qrStatus}</p>
-                        <div className="flex items-center justify-center sm:justify-start gap-2 pt-1">
-                          <MacButton size="sm" onClick={handleStartQR} disabled={tvQrLoading}>
-                            <RefreshCw className={`w-3.5 h-3.5 ${tvQrLoading ? 'animate-spin' : ''}`} />
-                            刷新二维码
-                          </MacButton>
-                          <MacButton
-                            size="sm"
-                            onClick={() => {
-                              setQrToken('');
-                              setQrImg('');
-                              setQrStatus('');
-                            }}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            关闭
-                          </MacButton>
-                        </div>
-                      </div>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
             </section>
 
             {/* 3. 元数据刮削设置（按来源独立分块，清晰隔离） */}

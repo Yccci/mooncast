@@ -474,7 +474,8 @@ func (f *Facade) SearchQuarkPaged(ctx context.Context, keyword string, forceRefr
 		cursor = 0
 	}
 
-	poolKey := strings.ToLower(strings.TrimSpace(keyword))
+	wantQuark, want115 := f.driveFlags(ctx)
+	poolKey := strings.ToLower(strings.TrimSpace(keyword)) + "|q" + boolTag(wantQuark) + "|p" + boolTag(want115)
 	var pool *cachedSearchPool
 	if !forceRefresh {
 		pool = f.getCachedPool(poolKey)
@@ -493,7 +494,7 @@ func (f *Facade) SearchQuarkPaged(ctx context.Context, keyword string, forceRefr
 					}, nil
 				}
 			}
-			items, filteredNoise, err := f.buildSearchPool(runCtx, keyword, forceRefresh)
+			items, filteredNoise, err := f.buildSearchPool(runCtx, keyword, forceRefresh, wantQuark, want115)
 			if err != nil {
 				return nil, err
 			}
@@ -643,7 +644,26 @@ func (f *Facade) runGuardedSearch(
 	}
 }
 
-func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefresh bool) ([]SearchItem, int, error) {
+func (f *Facade) driveFlags(ctx context.Context) (wantQuark, want115 bool) {
+	wantQuark, want115 = true, true
+	if f.db == nil {
+		return
+	}
+	all, err := f.db.GetAllSettings(ctx)
+	if err != nil {
+		return
+	}
+	return SettingEnabled(all["quark_enabled"]), SettingEnabled(all["pan115_enabled"])
+}
+
+func boolTag(v bool) string {
+	if v {
+		return "1"
+	}
+	return "0"
+}
+
+func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefresh bool, wantQuark, want115 bool) ([]SearchItem, int, error) {
 	f.mu.RLock()
 	ss := f.searchService
 	chans := f.channels
@@ -661,7 +681,18 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		f.mu.RUnlock()
 	}
 
-	resp, err := ss.Search(keyword, chans, 0, forceRefresh, "merge", "all", plugs, []string{"quark", "115"}, nil)
+	cloudTypes := make([]string, 0, 2)
+	if wantQuark {
+		cloudTypes = append(cloudTypes, "quark")
+	}
+	if want115 {
+		cloudTypes = append(cloudTypes, "115")
+	}
+	if len(cloudTypes) == 0 {
+		return []SearchItem{}, 0, nil
+	}
+
+	resp, err := ss.Search(keyword, chans, 0, forceRefresh, "merge", "all", plugs, cloudTypes, nil)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -679,6 +710,12 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		u := strings.TrimSpace(lk.URL)
 		is115 := pan115.IsShareURL(u)
 		if u == "" || (!strings.Contains(u, "pan.quark.cn") && !is115) {
+			continue
+		}
+		if is115 && !want115 {
+			continue
+		}
+		if !is115 && !wantQuark {
 			continue
 		}
 		key := canonicalShareKey(u)
