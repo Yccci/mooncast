@@ -63,3 +63,46 @@ func TestMergeResultsByTypeDigestPostIsolation(t *testing.T) {
 		t.Fatalf("expected single post fallback match to keep link, got %+v", mergedSingle["quark"])
 	}
 }
+
+func TestMergeResultsByTypeInfers115FromURL(t *testing.T) {
+	results := []model.SearchResult{
+		{
+			UniqueID: "plugin-115-1",
+			Title:    "测试电影 4K",
+			Content:  "https://115cdn.com/s/swabc123?password=ab12",
+			Datetime: time.Now(),
+			Links: []model.Link{
+				{Type: "others", URL: "https://115cdn.com/s/swabc123?password=ab12", Password: "ab12"},
+			},
+		},
+		{
+			UniqueID: "plugin-115-2",
+			Title:    "测试电影 1080P",
+			Content:  "https://www.anxia.com/s/swanxia01",
+			Datetime: time.Now(),
+			Links: []model.Link{
+				{Type: "", URL: "https://www.anxia.com/s/swanxia01"},
+			},
+		},
+		{
+			UniqueID: "plugin-quark-1",
+			Title:    "测试电影 HDR",
+			Content:  "https://pan.quark.cn/s/quark01",
+			Datetime: time.Now(),
+			Links: []model.Link{
+				{Type: "quark", URL: "https://pan.quark.cn/s/quark01"},
+			},
+		},
+	}
+
+	merged := mergeResultsByType(results, "测试电影", []string{"quark", "115"})
+	if len(merged["115"]) != 2 {
+		t.Fatalf("expected 2 inferred 115 links, got %d: %+v", len(merged["115"]), merged["115"])
+	}
+	if len(merged["quark"]) != 1 {
+		t.Fatalf("expected 1 quark link, got %d: %+v", len(merged["quark"]), merged["quark"])
+	}
+	if _, dropped := merged["others"]; dropped {
+		t.Fatalf("115cdn URL tagged others should not stay in others bucket: %+v", merged["others"])
+	}
+}

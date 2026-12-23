@@ -1646,7 +1646,7 @@ func (p *QQPDPlugin) extractLinksFromContent(content string) []model.Link {
 		{`https://(?:aliyundrive\.com|www\.alipan\.com)/s/[^\s\n]+`, "aliyun"},
 		{`https://pan\.xunlei\.com/s/[^\s\n]+`, "xunlei"},
 		{`https://cloud\.189\.cn/(?:t|web/share)/[^\s\n]+`, "tianyi"},
-		{`https://(?:115\.com|115cdn\.com)/s/[^\s\n?]+(?:\?password=[a-zA-Z0-9]+)?`, "115"},
+		{`https://(?:(?:www\.)?(?:115\.com|115cdn\.com|anxia\.com))/s/[^\s\n?]+(?:\?password=[a-zA-Z0-9]+)?`, "115"},
 		{`https://(?:123pan\.cn|www\.123912\.com|www\.123684\.com|www\.123685\.com|www\.123592\.com|www\.123pan\.com)/s/[^\s\n]+`, "123"},
 		{`https://caiyun\.(?:139\.com|feixin\.10086\.cn)/[^\s\n]+`, "mobile"},
 		{`https://mypikpak\.com/s/[^\s\n]+`, "pikpak"},

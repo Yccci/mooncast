@@ -1183,7 +1183,7 @@ func (p *PanyqPlugin) determineLinkType(url string) string {
 		return "mobile"
 	case strings.Contains(lowerURL, "pan.quark.cn"):
 		return "quark"
-	case strings.Contains(lowerURL, "115.com"):
+	case strings.Contains(lowerURL, "115.com") || strings.Contains(lowerURL, "115cdn.com") || strings.Contains(lowerURL, "anxia.com"):
 		return "115"
 	case strings.Contains(lowerURL, "weiyun.com"):
 		return "weiyun"

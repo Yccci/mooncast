@@ -438,7 +438,7 @@ func cloudType(u *url.URL) string {
 		return "tianyi"
 	case host == "caiyun.139.com":
 		return "mobile"
-	case host == "115.com" || host == "115cdn.com":
+	case host == "115.com" || host == "www.115.com" || host == "115cdn.com" || host == "www.115cdn.com" || host == "anxia.com" || host == "www.anxia.com":
 		return "115"
 	case host == "123pan.com" || host == "www.123pan.com":
 		return "123"

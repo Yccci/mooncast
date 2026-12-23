@@ -43,6 +43,7 @@ func TestWanouHTMLSearchAndCache(t *testing.T) {
     <a href="https://pan.quark.cn/s/abc123XYZ?pwd=8888">夸克网盘</a>
     <span>https://pan.quark.cn/s/abc123XYZ</span>
     <a href="https://pan.quark.cn/s/def456UVW">夸克无密码</a>
+    <a href="https://115cdn.com/s/sw115abc?password=xy89">115网盘</a>
   </div>
 </body>
 </html>`))
@@ -74,14 +75,17 @@ func TestWanouHTMLSearchAndCache(t *testing.T) {
 	if len(res.Tags) != 1 || res.Tags[0] != "2025" {
 		t.Errorf("expected year tag [2025], got %v", res.Tags)
 	}
-	if len(res.Links) != 2 {
-		t.Fatalf("expected 2 unique quark links, got %d: %+v", len(res.Links), res.Links)
+	if len(res.Links) != 3 {
+		t.Fatalf("expected 2 quark links and 1 115 link, got %d: %+v", len(res.Links), res.Links)
 	}
 	if res.Links[0].Type != "quark" || res.Links[0].URL != "https://pan.quark.cn/s/abc123XYZ?pwd=8888" || res.Links[0].Password != "8888" {
 		t.Errorf("unexpected first link: %+v", res.Links[0])
 	}
 	if res.Links[1].Type != "quark" || res.Links[1].URL != "https://pan.quark.cn/s/def456UVW" || res.Links[1].Password != "" {
 		t.Errorf("unexpected second link: %+v", res.Links[1])
+	}
+	if res.Links[2].Type != "115" || res.Links[2].URL != "https://115cdn.com/s/sw115abc?password=xy89" || res.Links[2].Password != "xy89" {
+		t.Errorf("unexpected 115 link: %+v", res.Links[2])
 	}
 	if got := atomic.LoadInt32(&detailHits); got != 1 {
 		t.Fatalf("expected detail endpoint hit count 1 after first search, got %d", got)

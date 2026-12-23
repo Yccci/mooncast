@@ -37,6 +37,12 @@ func TestParseShareURL(t *testing.T) {
 	if !IsShareURL("https://anxia.com/s/swxyz") {
 		t.Fatal("anxia should match")
 	}
+	if !IsShareURL("https://www.115.com/s/swxyz") {
+		t.Fatal("www.115.com should match")
+	}
+	if !IsShareURL("https://www.115cdn.com/s/swxyz?password=ab12") {
+		t.Fatal("www.115cdn.com should match")
+	}
 	if IsShareURL("https://pan.quark.cn/s/abc") {
 		t.Fatal("quark url should not match")
 	}

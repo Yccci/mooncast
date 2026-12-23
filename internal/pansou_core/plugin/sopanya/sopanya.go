@@ -443,7 +443,7 @@ func classifyShareURL(rawURL string) string {
 		return "xunlei"
 	case host == "cloud.189.cn" || strings.HasSuffix(host, ".189.cn"):
 		return "tianyi"
-	case host == "115.com" || strings.HasSuffix(host, ".115.com"):
+	case host == "115.com" || strings.HasSuffix(host, ".115.com") || host == "115cdn.com" || strings.HasSuffix(host, ".115cdn.com") || host == "anxia.com" || strings.HasSuffix(host, ".anxia.com"):
 		return "115"
 	case host == "123pan.com" || strings.HasSuffix(host, ".123pan.com"):
 		return "123"

@@ -1183,6 +1183,19 @@ func isEmpty(line string) bool {
 	return strings.TrimSpace(line) == ""
 }
 
+// resolvedLinkType 以 URL 为准纠正插件标注的网盘类型。
+// 许多爬虫只写 Type=quark / others，但链接其实是 115cdn/anxia；按 Type 分桶后会被 cloudTypes 丢掉。
+func resolvedLinkType(link model.Link) string {
+	if inferred := util.GetLinkType(link.URL); inferred != "" && inferred != "others" {
+		return inferred
+	}
+	t := strings.ToLower(strings.TrimSpace(link.Type))
+	if t == "" {
+		return "unknown"
+	}
+	return t
+}
+
 // 将搜索结果按网盘类型分组
 func mergeResultsByType(results []model.SearchResult, keyword string, cloudTypes []string) model.MergedLinks {
 	// 创建合并结果的映射
@@ -1377,7 +1390,7 @@ func mergeResultsByType(results []model.SearchResult, keyword string, cloudTypes
 				}
 				if !found {
 					orderedLinks = append(orderedLinks, mergedLink)
-					linkTypeMap[link.URL] = link.Type
+					linkTypeMap[link.URL] = resolvedLinkType(link)
 				}
 			}
 		}

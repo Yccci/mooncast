@@ -239,7 +239,7 @@ func (p *JutoushePlugin) determineCloudType(url string) string {
 		return "xunlei"
 	case strings.Contains(url, "cloud.189.cn"):
 		return "tianyi"
-	case strings.Contains(url, "115.com"):
+	case strings.Contains(url, "115.com") || strings.Contains(url, "115cdn.com") || strings.Contains(url, "anxia.com"):
 		return "115"
 	case strings.Contains(url, "123pan.com"):
 		return "123"
@@ -282,7 +282,7 @@ func (p *JutoushePlugin) isValidNetworkDriveURL(url string) bool {
 	knownDomains := []string{
 		"pan.quark.cn", "drive.uc.cn", "pan.baidu.com",
 		"aliyundrive.com", "alipan.com", "pan.xunlei.com",
-		"cloud.189.cn", "115.com", "123pan.com",
+		"cloud.189.cn", "115.com", "115cdn.com", "anxia.com", "123pan.com",
 		"caiyun.139.com", "mypikpak.com",
 	}
 

@@ -858,7 +858,7 @@ func normalizePanSearchType(rawType string, rawURL string) string {
 		return "xunlei"
 	case strings.Contains(lowerURL, "cloud.189.cn"):
 		return "tianyi"
-	case strings.Contains(lowerURL, "115.com"):
+	case strings.Contains(lowerURL, "115.com"), strings.Contains(lowerURL, "115cdn.com"), strings.Contains(lowerURL, "anxia.com"):
 		return "115"
 	case strings.Contains(lowerURL, "123pan"), strings.Contains(lowerURL, "123865.com"), strings.Contains(lowerURL, "123684.com"):
 		return "123"

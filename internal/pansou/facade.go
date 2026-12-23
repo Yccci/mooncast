@@ -666,8 +666,11 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		return nil, 0, err
 	}
 
-	links := append([]model.MergedLink{}, resp.MergedByType["quark"]...)
-	links = append(links, resp.MergedByType["115"]...)
+	// 按 URL 再收一遍：插件若把 115 标成 others/quark，MergedByType["115"] 会是空的。
+	var links []model.MergedLink
+	for _, bucket := range resp.MergedByType {
+		links = append(links, bucket...)
+	}
 	items := make([]SearchItem, 0, len(links))
 	seen := make(map[string]struct{}, len(links))
 	filteredNoise := 0

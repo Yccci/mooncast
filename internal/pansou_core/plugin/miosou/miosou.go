@@ -616,7 +616,7 @@ func detectLinkType(rawURL string) string {
 		return "xunlei"
 	case strings.Contains(lower, "cloud.189.cn"):
 		return "tianyi"
-	case strings.Contains(lower, "115.com"), strings.Contains(lower, "115cdn.com"):
+	case strings.Contains(lower, "115.com"), strings.Contains(lower, "115cdn.com"), strings.Contains(lower, "anxia.com"):
 		return "115"
 	case strings.Contains(lower, "123pan.com"):
 		return "123"

@@ -29,7 +29,7 @@ var (
 	ucLinkRegex     = regexp.MustCompile(`https?://drive\.uc\.cn/s/[0-9a-zA-Z]+`)
 	xunleiLinkRegex = regexp.MustCompile(`https?://pan\.xunlei\.com/s/[0-9a-zA-Z_\-]+`)
 	tianyiLinkRegex = regexp.MustCompile(`https?://cloud\.189\.cn/(t|web)/[0-9a-zA-Z]+`)
-	link115Regex    = regexp.MustCompile(`https?://115\.com/s/[0-9a-zA-Z]+`)
+	link115Regex    = util.Pan115Pattern
 	link123Regex    = regexp.MustCompile(`https?://123pan\.com/s/[0-9a-zA-Z]+`)
 	pikpakLinkRegex = regexp.MustCompile(`https?://mypikpak\.com/s/[0-9a-zA-Z]+`)
 
@@ -446,7 +446,7 @@ func (p *AhhhhfsAsyncPlugin) determineCloudType(url string) string {
 		return "xunlei"
 	case strings.Contains(url, "cloud.189.cn"):
 		return "tianyi"
-	case strings.Contains(url, "115.com"):
+	case strings.Contains(url, "115.com") || strings.Contains(url, "115cdn.com") || strings.Contains(url, "anxia.com"):
 		return "115"
 	case strings.Contains(url, "123pan.com"):
 		return "123"
