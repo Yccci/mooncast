@@ -62,7 +62,7 @@ var TianyiAccessCodePattern = regexp.MustCompile(`(?:（访问码：|%EF%BC%88%E
 var XunleiPwdPattern = regexp.MustCompile(`\?pwd=([a-zA-Z0-9]{4})`)
 
 // 115 网盘 URL 中的 password 参数
-var Pan115PasswordPattern = regexp.MustCompile(`password=([a-zA-Z0-9]{4})`)
+var Pan115PasswordPattern = regexp.MustCompile(`password=([a-zA-Z0-9]{3,8})`)
 
 // 123 网盘 URL 中的提取码（兼容 URL 编码）
 var Pan123ExtractCodePattern = regexp.MustCompile(`(?:提取码|%E6%8F%90%E5%8F%96%E7%A0%81)[:：]([a-zA-Z0-9]+)`)
@@ -355,14 +355,30 @@ func Clean115PanURL(url string) string {
 				}
 			}
 
-			// 如果链接包含password参数，确保只保留到password=xxxx部分（4位密码）
-			if strings.Contains(url, "?password=") {
-				pwdIdx := strings.Index(url, "?password=")
-				if pwdIdx > 0 && pwdIdx+14 <= len(url) { // ?password=xxxx 总共14个字符
-					// 截取到密码后面4位
-					url = url[:pwdIdx+14]
-					return url
+			if qIdx := strings.Index(url, "?password="); qIdx > 0 {
+				rest := url[qIdx+len("?password="):]
+				if hashIdx := strings.Index(rest, "#"); hashIdx >= 0 {
+					rest = rest[:hashIdx]
 				}
+				if dec, err := netUrl.QueryUnescape(rest); err == nil {
+					rest = dec
+				}
+				var code strings.Builder
+				for _, r := range rest {
+					if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+						code.WriteRune(r)
+						if code.Len() >= 8 {
+							break
+						}
+						continue
+					}
+					break
+				}
+				pwd := code.String()
+				if len(pwd) >= 3 {
+					return url[:qIdx] + "?password=" + pwd
+				}
+				return url[:qIdx]
 			}
 
 			// 如果链接包含#，截取到#位置

@@ -26,3 +26,11 @@ func TestGetLinkTypeAndPan115Pattern(t *testing.T) {
 		t.Fatal("Pan115Pattern should not match quark")
 	}
 }
+
+func TestClean115PanURLStripsExtractCodeJunk(t *testing.T) {
+	got := Clean115PanURL("https://115cdn.com/s/swlhgkr3h33?password=pa51%20%E6%8F%90%E5%8F%96%E7%A0%81:%20pa51")
+	want := "https://115cdn.com/s/swlhgkr3h33?password=pa51"
+	if got != want {
+		t.Fatalf("Clean115PanURL=%q, want %q", got, want)
+	}
+}

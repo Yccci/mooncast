@@ -12,14 +12,14 @@ import (
 )
 
 type fileRow struct {
-	FID  string `json:"fid"`
-	CID  string `json:"cid"`
-	PID  string `json:"pid"`
-	Name string `json:"n"`
-	PC   string `json:"pc"`
-	ICO  string `json:"ico"`
-	FC   int    `json:"fc"`
-	Size any    `json:"s"`
+	FID  flexString `json:"fid"`
+	CID  flexString `json:"cid"`
+	PID  flexString `json:"pid"`
+	Name string     `json:"n"`
+	PC   flexString `json:"pc"`
+	ICO  string     `json:"ico"`
+	FC   int        `json:"fc"`
+	Size any        `json:"s"`
 }
 
 func (r fileRow) isDir() bool {
@@ -29,30 +29,30 @@ func (r fileRow) isDir() bool {
 	if r.FC == 0 {
 		return true
 	}
-	fid := strings.TrimSpace(r.FID)
+	fid := strings.TrimSpace(string(r.FID))
 	return fid == "" || fid == "0"
 }
 
 func (r fileRow) id() string {
 	if r.isDir() {
-		if id := strings.TrimSpace(r.CID); id != "" && id != "0" {
+		if id := strings.TrimSpace(string(r.CID)); id != "" && id != "0" {
 			return id
 		}
 	}
-	if id := strings.TrimSpace(r.FID); id != "" && id != "0" {
+	if id := strings.TrimSpace(string(r.FID)); id != "" && id != "0" {
 		return id
 	}
-	return strings.TrimSpace(r.CID)
+	return strings.TrimSpace(string(r.CID))
 }
 
 func (r fileRow) parentID() string {
-	if p := strings.TrimSpace(r.PID); p != "" {
+	if p := strings.TrimSpace(string(r.PID)); p != "" {
 		return p
 	}
 	if r.isDir() {
 		return ""
 	}
-	return strings.TrimSpace(r.CID)
+	return strings.TrimSpace(string(r.CID))
 }
 
 func (r fileRow) toFileItem() domain.FileItem {

@@ -1534,6 +1534,32 @@ func extractXunleiShareInfo(rawURL string) (string, string) {
 	return matches[1], parsed.Query().Get("pwd")
 }
 
+func sanitize115Password(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if dec, err := url.QueryUnescape(raw); err == nil && strings.TrimSpace(dec) != "" {
+		raw = strings.TrimSpace(dec)
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			b.WriteRune(r)
+			if b.Len() >= 8 {
+				break
+			}
+			continue
+		}
+		break
+	}
+	out := b.String()
+	if len(out) < 3 {
+		return ""
+	}
+	return out
+}
+
 func extract115ShareInfo(rawURL string, fallbackPassword string) (string, string) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -1546,14 +1572,14 @@ func extract115ShareInfo(rawURL string, fallbackPassword string) (string, string
 	}
 
 	shareCode := parts[len(parts)-1]
-	password := parsed.Query().Get("password")
+	password := sanitize115Password(parsed.Query().Get("password"))
 	if password == "" {
-		password = fallbackPassword
+		password = sanitize115Password(fallbackPassword)
 	}
 
 	if password == "" && parsed.Fragment != "" && strings.Contains(parsed.Fragment, "password=") {
 		if values, err := url.ParseQuery(parsed.Fragment); err == nil {
-			password = values.Get("password")
+			password = sanitize115Password(values.Get("password"))
 		}
 	}
 
