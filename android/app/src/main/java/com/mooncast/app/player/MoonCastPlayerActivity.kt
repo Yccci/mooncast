@@ -54,7 +54,7 @@ import com.mooncast.player.engine.DolbyVisionCapability
 import com.mooncast.player.engine.DolbyVisionPolicy
 import com.mooncast.player.engine.ExoEngine
 import com.mooncast.player.engine.LocalMultiThreadProxy
-import com.mooncast.player.engine.MpvEngine
+import com.mooncast.player.engine.createMpvEngine
 import com.mooncast.app.room.RoomSyncManager
 import com.mooncast.player.engine.PlayerHttp
 import com.mooncast.player.engine.ResolvedStream
@@ -262,6 +262,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     )
 
     private fun selectPlaybackKernel(fileName: String, title: String): PlayerKernel {
+        if (BuildConfig.IS_LEGACY_TV) return PlayerKernel.EXO
         if (!DolbyVisionCapability.looksLikeDolbyVision(fileName, title)) {
             return prefs.defaultPlayerKernel
         }
@@ -274,7 +275,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
     }
 
-    private fun initEngine(target: PlayerKernel) {
+    private fun initEngine(requested: PlayerKernel) {
+        val target = if (BuildConfig.IS_LEGACY_TV) PlayerKernel.EXO else requested
         if (BuildConfig.IS_TV) {
             if (engineSwitching) return
             persistPlayerPrefs()
@@ -289,7 +291,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             Thread({
                 runCatching { old?.release() }
                 val created: PlayerEngine? = if (target == PlayerKernel.MPV) {
-                    runCatching { MpvEngine(this, config) }.getOrNull()?.takeIf { it.isAvailable }
+                    runCatching { createMpvEngine(this, config) }.getOrNull()?.takeIf { it.isAvailable }
                 } else {
                     null
                 }
@@ -309,8 +311,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val config = currentConfig(target)
         val created: PlayerEngine = when (target) {
             PlayerKernel.MPV -> {
-                val mpv = MpvEngine(this, config)
-                if (mpv.isAvailable) {
+                val mpv = createMpvEngine(this, config)
+                if (mpv != null && mpv.isAvailable) {
                     mpv
                 } else {
                     Toast.makeText(this, R.string.player_mpv_fallback, Toast.LENGTH_SHORT).show()
@@ -345,7 +347,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     private fun bindCreatedEngine(created: PlayerEngine, pos: Long, looping: Boolean) {
         created.onRequestMpvFallback = {
-            if (!dvAutoSwitched && prefs.dolbyVisionPolicy == DolbyVisionPolicy.AUTO) {
+            if (!BuildConfig.IS_LEGACY_TV && !dvAutoSwitched && prefs.dolbyVisionPolicy == DolbyVisionPolicy.AUTO) {
                 dvAutoSwitched = true
                 Toast.makeText(
                     this,
@@ -424,7 +426,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 val decoderFailure = isDecoderFailure(message)
                 if (decoderFailure) {
                     val kernel = engine?.kernel
-                    if (kernel == PlayerKernel.EXO && !decoderFallbackToMpvTried) {
+                    if (!BuildConfig.IS_LEGACY_TV && kernel == PlayerKernel.EXO && !decoderFallbackToMpvTried) {
                         decoderFallbackToMpvTried = true
                         DiagnosticLog.w("play", "EXO decoder failed, auto switching to MPV: $message")
                         Toast.makeText(
@@ -452,7 +454,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     }
                 }
                 val file = playInfo?.fileName.orEmpty()
-                if (!dvAutoSwitched &&
+                if (!BuildConfig.IS_LEGACY_TV && !dvAutoSwitched &&
                     engine?.kernel == PlayerKernel.EXO &&
                     prefs.dolbyVisionPolicy == DolbyVisionPolicy.AUTO &&
                     DolbyVisionCapability.looksLikeDolbyVision(file, launchArgs.title)
@@ -1019,8 +1021,12 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         if (idx >= 0 && !audio[idx].selected) {
             val target = audio[idx]
             if (!target.supported && engine?.kernel != PlayerKernel.MPV) {
-                pendingSelectTrack = target
-                initEngine(PlayerKernel.MPV)
+                if (!BuildConfig.IS_LEGACY_TV) {
+                    pendingSelectTrack = target
+                    initEngine(PlayerKernel.MPV)
+                } else {
+                    DiagnosticLog.w("play", "Legacy TV: preferred audio track is not supported by ExoPlayer")
+                }
             } else {
                 engine?.selectTrack(target)
             }
@@ -1171,6 +1177,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     override fun onKernelToggle(current: PlayerKernel) {
+        if (BuildConfig.IS_LEGACY_TV) return
         dvAutoSwitched = false
         initEngine(current.toggle())
     }
@@ -1319,6 +1326,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     override fun onNeedMpv(track: TrackItem) {
+        if (BuildConfig.IS_LEGACY_TV) {
+            Toast.makeText(this, "Legacy 版仅支持 EXO，当前轨道不可用", Toast.LENGTH_SHORT).show()
+            return
+        }
         pendingSelectTrack = track
         if (engine?.kernel != PlayerKernel.MPV) {
             initEngine(PlayerKernel.MPV)
@@ -1574,7 +1585,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!BuildConfig.IS_TV && engine?.isPlaying() == true) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !BuildConfig.IS_TV && engine?.isPlaying() == true) {
             runCatching {
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))

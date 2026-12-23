@@ -1,0 +1,64 @@
+name: Android variant validation
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - '.github/workflows/release-android.yml'
+      - '.github/workflows/android-variant-validation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  variants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build standard and legacy variants
+        working-directory: android
+        run: |
+          set -euo pipefail
+          if [ ! -f ./gradlew ]; then gradle wrapper --gradle-version 8.11.1 --no-daemon; fi
+          chmod +x ./gradlew
+          ./gradlew :app:assembleMobileDebug :app:assembleTvDebug :app:assembleTvLegacyDebug :app:testTvLegacyDebugUnitTest :player:testStandardDebugUnitTest :player:testLegacyDebugUnitTest --no-daemon
+      - name: Verify APK minimum SDK and MPV isolation
+        run: |
+          set -euo pipefail
+          AAPT="$(find "${ANDROID_HOME}/build-tools" -name aapt -type f | sort -V | tail -1)"
+          test -x "$AAPT"
+          check_sdk() {
+            local apk="$1" sdk="$2"
+            test -f "$apk"
+            "$AAPT" dump badging "$apk" > /tmp/mooncast-badging
+            grep -Fx "sdkVersion:'$sdk'" /tmp/mooncast-badging
+          }
+          MOBILE=android/app/build/outputs/apk/mobile/debug/app-mobile-debug.apk
+          TV=android/app/build/outputs/apk/tv/debug/app-tv-debug.apk
+          LEGACY=android/app/build/outputs/apk/tvLegacy/debug/app-tvLegacy-debug.apk
+          check_sdk "$MOBILE" 26
+          check_sdk "$TV" 26
+          check_sdk "$LEGACY" 24
+          unzip -Z1 "$MOBILE" > /tmp/mooncast-mobile-files
+          unzip -Z1 "$TV" > /tmp/mooncast-tv-files
+          unzip -Z1 "$LEGACY" > /tmp/mooncast-legacy-files
+          grep -E '^lib/[^/]+/libmpv[^/]*\.so$' /tmp/mooncast-mobile-files
+          grep -E '^lib/[^/]+/libmpv[^/]*\.so$' /tmp/mooncast-tv-files
+          if grep -E '^lib/[^/]+/libmpv[^/]*\.so$' /tmp/mooncast-legacy-files; then
+            echo "::error::Legacy APK unexpectedly contains libmpv"
+            exit 1
+          fi
+      - name: Upload Legacy debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-legacy-debug
+          path: android/app/build/outputs/apk/tvLegacy/debug/app-tvLegacy-debug.apk
+          retention-days: 3
