@@ -681,18 +681,13 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		f.mu.RUnlock()
 	}
 
-	cloudTypes := make([]string, 0, 2)
-	if wantQuark {
-		cloudTypes = append(cloudTypes, "quark")
-	}
-	if want115 {
-		cloudTypes = append(cloudTypes, "115")
-	}
-	if len(cloudTypes) == 0 {
+	if !wantQuark && !want115 {
 		return []SearchItem{}, 0, nil
 	}
 
-	resp, err := ss.Search(keyword, chans, 0, forceRefresh, "merge", "all", plugs, cloudTypes, nil)
+	// Always scrape quark+115. Drive toggles only filter by URL afterwards.
+	// Passing ["115"] here would drop 115cdn links still sitting in the quark/others buckets.
+	resp, err := ss.Search(keyword, chans, 0, forceRefresh, "merge", "all", plugs, []string{"quark", "115"}, nil)
 	if err != nil {
 		return nil, 0, err
 	}
