@@ -73,3 +73,16 @@ test('MediaCapabilities needs real complete metadata and reports efficiency sepa
   assert.equal(known.supported, true);
   assert.equal(known.powerEfficient, false);
 });
+
+
+test('MKV original remains available and engine choice uses actual capability hints', () => {
+  const { chooseFileRoute } = exportsObject;
+  const original = { ...play, recommended_mode: 'original', original: { web_playable: false, stream_302_url: '/original' } };
+  assert.equal(initialQuality(original), 'original');
+  assert.equal(chooseFileRoute('auto', 'mkv', '', true, false), 'mediabunny');
+  assert.equal(chooseFileRoute('auto', 'mkv', 'maybe', true, false), 'direct');
+  assert.equal(chooseFileRoute('native', 'mkv', '', true, false), 'direct');
+  assert.equal(chooseFileRoute('enhanced', 'mp4', 'probably', true, true), 'mediabunny');
+  assert.equal(chooseFileRoute('enhanced', 'mkv', '', false, false), 'direct');
+  assert.equal(nextQuality(original, 'low', new Set(play.transcodes.map(x => x.resolution))), 'original');
+});
