@@ -109,3 +109,53 @@ func TestDanmakuAdminSettingsAndPlayerLoadJSON(t *testing.T) {
 		t.Fatalf("upstream comment path = %q", commentPath)
 	}
 }
+
+func TestDanmakuLoadUsesLibrarySearchName(t *testing.T) {
+	var matchNames []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/match") {
+			var body struct {
+				FileName string `json:"fileName"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			matchNames = append(matchNames, body.FileName)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"isMatched": true,
+				"matches": []map[string]any{{
+					"episodeId":    10001,
+					"animeTitle":   "hit",
+					"episodeTitle": "ep",
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"count":    1,
+			"comments": []map[string]any{{"p": "1,1,16777215", "m": "ok"}},
+		})
+	}))
+	t.Cleanup(upstream.Close)
+
+	_, _, _, router, adminTok, _ := setupV163TestServer(t, false)
+	save := doJSONReq(router, http.MethodPut, "/api/v1/settings", adminTok, fmt.Sprintf(
+		`{"danmu_enabled":true,"danmu_api_base":%q,"danmu_api_token":"tok"}`, upstream.URL,
+	))
+	if save.Code != 200 {
+		t.Fatalf("save settings %d %s", save.Code, save.Body.String())
+	}
+
+	tv := doJSONReq(router, http.MethodPost, "/api/v1/danmaku/load", "", `{"title":"庆余年","file_name":"01.mkv"}`)
+	movie := doJSONReq(router, http.MethodPost, "/api/v1/danmaku/load", "", `{"title":"流浪地球 豆瓣评分：7.9 蓝光珍藏版","file_name":"4K.mkv"}`)
+	if tv.Code != 200 || movie.Code != 200 {
+		t.Fatalf("load tv=%d movie=%d", tv.Code, movie.Code)
+	}
+	if len(matchNames) < 2 {
+		t.Fatalf("match names: %v", matchNames)
+	}
+	if matchNames[0] != "庆余年.S01E01.mkv" {
+		t.Fatalf("tv fileName = %q, want 庆余年.S01E01.mkv", matchNames[0])
+	}
+	if matchNames[1] != "流浪地球.mkv" {
+		t.Fatalf("movie fileName = %q, want 流浪地球.mkv", matchNames[1])
+	}
+}

@@ -134,10 +134,11 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	empty.Configured = true
 
 	fileName := strings.TrimSpace(req.FileName)
+	title := strings.TrimSpace(req.Title)
 	if fileName == "" {
-		fileName = strings.TrimSpace(req.Title)
+		fileName = title
 	}
-	if fileName == "" {
+	if fileName == "" && title == "" {
 		empty.Message = "缺少影片或文件名，无法匹配弹幕"
 		return empty
 	}
@@ -148,9 +149,20 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 		return empty
 	}
 
-	match, err := s.matchEpisode(ctx, prefix, fileName)
+	query := buildMatchFileName(title, fileName)
+	searchName := searchAnimeName(title, fileName)
+	_, episode := episodeFromNames(fileName, title)
+
+	match, err := s.matchEpisode(ctx, prefix, query)
+	if match.EpisodeID == 0 && searchName != "" {
+		if hit, sErr := s.searchEpisodes(ctx, prefix, searchName, episode); sErr == nil && hit.EpisodeID != 0 {
+			match, err = hit, nil
+		} else if err == nil {
+			err = sErr
+		}
+	}
 	if err != nil {
-		s.log.Warn("弹幕匹配失败", "file", fileName, "err", err)
+		s.log.Warn("弹幕匹配失败", "file", fileName, "query", query, "err", err)
 		empty.Message = "弹幕匹配失败"
 		return empty
 	}
@@ -200,6 +212,14 @@ func (s *Service) matchEpisode(ctx context.Context, prefix, fileName string) (ma
 	})
 	var raw map[string]any
 	if err := s.doJSON(ctx, http.MethodPost, prefix+"/api/v2/match", body, &raw); err != nil {
+		return matchHit{}, err
+	}
+	return parseMatch(raw), nil
+}
+
+func (s *Service) searchEpisodes(ctx context.Context, prefix, anime string, episode int) (matchHit, error) {
+	var raw map[string]any
+	if err := s.doJSON(ctx, http.MethodGet, searchEpisodesURL(prefix, anime, episode), nil, &raw); err != nil {
 		return matchHit{}, err
 	}
 	return parseMatch(raw), nil
