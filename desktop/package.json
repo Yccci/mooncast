@@ -1,7 +1,7 @@
 {
   "name": "mooncast-desktop",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "MoonCast Desktop Client (Windows & macOS) powered by Tauri v2 + mpv",
   "scripts": {
     "tauri": "tauri",
