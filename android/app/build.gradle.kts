@@ -30,6 +30,7 @@ fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 val plaintextEndpointsUrl = "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json"
+val forkReleaseApiUrl = "https://api.github.com/repos/Yccci/mooncast/releases/latest"
 val defaultSubUrl = secretField("MOONCAST_DEFAULT_SUB_URL").trim().let { fromSecret ->
     when {
         fromSecret.isBlank() -> plaintextEndpointsUrl
@@ -37,9 +38,16 @@ val defaultSubUrl = secretField("MOONCAST_DEFAULT_SUB_URL").trim().let { fromSec
         else -> fromSecret
     }
 }
-val defaultUpdateUrl = secretField("MOONCAST_UPDATE_URL").ifBlank {
-    "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json"
+fun updateUrlFromSecret(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return forkReleaseApiUrl
+    val lower = trimmed.lowercase()
+    if (lower.contains("yueguang145/mooncast-endpoints") || lower.contains("xiaohui1/mooncast")) {
+        return forkReleaseApiUrl
+    }
+    return trimmed
 }
+val defaultUpdateUrl = updateUrlFromSecret(secretField("MOONCAST_UPDATE_URL"))
 val versionParts = appVersionName
     .substringBefore('-')
     .substringBefore('+')
