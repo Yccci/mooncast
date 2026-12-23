@@ -61,7 +61,7 @@ export const TelegramChannelTags: React.FC<TelegramChannelTagsProps> = ({
         {channels.map((ch) => (
           <div
             key={ch.name}
-            className={`inline-flex items-center gap-2 rounded-full pl-3 pr-1.5 py-1 border ${
+            className={`inline-flex items-center gap-2 rounded-lg pl-2.5 pr-1 py-1.5 border ${
               ch.enabled
                 ? 'bg-[#2563EB]/10 border-[#2563EB]/20'
                 : 'bg-transparent border-[var(--border-hairline)] opacity-70'
