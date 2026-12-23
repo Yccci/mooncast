@@ -15,6 +15,7 @@ import {
 import { api, isShareInvalidError } from '../api';
 import type { SearchItem, ShareFileItem } from '../types';
 import { MacButton, MacSegmented } from './MacControls';
+import { PanTypeBadge } from './PanTypeBadge';
 import { ShareFileBrowser } from './ShareFileBrowser';
 
 export interface ReplaceSourceModalProps {
@@ -351,6 +352,7 @@ export const ReplaceSourceModal: React.FC<ReplaceSourceModalProps> = ({
                                   <span className="text-[13.5px] font-semibold text-[var(--text-primary)] leading-snug break-words">
                                     {item.title}
                                   </span>
+                                  <PanTypeBadge item={item} compact />
                                   {item.password && (
                                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] bg-amber-500/12 text-amber-600 dark:text-amber-300 border border-amber-500/20">
                                       <KeyRound className="w-3 h-3" /> {item.password}

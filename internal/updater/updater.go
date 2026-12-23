@@ -16,7 +16,7 @@ import (
 
 var (
 	BuildNotes   string
-	Version      = "1.1.4"
+	Version      = "1.1.5"
 	Commit       = "local"
 	validVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-beta(\.[0-9]+)?)?$`)
 	validSHA     = regexp.MustCompile(`^[a-f0-9]{64}$`)
