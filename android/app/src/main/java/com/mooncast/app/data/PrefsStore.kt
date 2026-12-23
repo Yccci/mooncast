@@ -52,8 +52,15 @@ class PrefsStore(context: Context) {
         set(value) = plainPrefs.edit().putBoolean(KEY_SUB_USER_TOUCHED, value).apply()
 
     var manualServerUrl: String
-        get() = plainPrefs.getString(KEY_MANUAL_SERVER_URL, "") ?: ""
+        get() {
+            if (!plainPrefs.contains(KEY_MANUAL_SERVER_URL)) {
+                return normalizeBaseUrl(BuildConfig.DEFAULT_MANUAL_SERVER_URL)
+            }
+            return plainPrefs.getString(KEY_MANUAL_SERVER_URL, "") ?: ""
+        }
         set(value) = plainPrefs.edit().putString(KEY_MANUAL_SERVER_URL, normalizeBaseUrl(value)).apply()
+
+    fun hasStoredManualServerUrl(): Boolean = plainPrefs.contains(KEY_MANUAL_SERVER_URL)
 
     var lastActiveServerUrl: String
         get() = plainPrefs.getString(KEY_LAST_ACTIVE_SERVER_URL, "") ?: ""

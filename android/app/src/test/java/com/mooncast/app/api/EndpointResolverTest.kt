@@ -68,6 +68,16 @@ class EndpointResolverTest {
     }
 
     @Test
+    fun default_manual_server_url_is_nyat_host() {
+        val url = BuildConfig.DEFAULT_MANUAL_SERVER_URL
+        assertEquals("https://note.u102881.nyat.app:35132/", url)
+        val prefs = PrefsStore(RuntimeEnvironment.getApplication())
+        if (!prefs.hasStoredManualServerUrl()) {
+            assertEquals(PrefsStore.normalizeBaseUrl(url), prefs.manualServerUrl)
+        }
+    }
+
+    @Test
     fun default_sub_url_is_fork_github_not_upstream_gitee() {
         val url = BuildConfig.DEFAULT_SUB_URL
         assertTrue(url.contains("Yccci/mooncast"))

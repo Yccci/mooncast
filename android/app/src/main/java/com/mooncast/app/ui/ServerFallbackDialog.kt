@@ -68,7 +68,7 @@ class ServerFallbackDialog(
         rootCard.addView(statusView)
 
         val serverInput = styledInput(
-            "服务器地址（例如 http://192.168.x.x:5220）",
+            "服务器地址（例如 ${com.mooncast.app.BuildConfig.DEFAULT_MANUAL_SERVER_URL})",
             prefs.manualServerUrl.ifBlank { prefs.lastActiveServerUrl }
         )
         rootCard.addView(serverInput)

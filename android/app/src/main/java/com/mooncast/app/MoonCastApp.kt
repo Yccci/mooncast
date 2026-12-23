@@ -21,6 +21,7 @@ class MoonCastApp : Application() {
         DiagnosticLog.init(this)
         prefs = PrefsStore(this)
         seedDefaultSubscriptionIfNeeded()
+        seedDefaultManualServerIfNeeded()
     }
 
     /**
@@ -36,6 +37,14 @@ class MoonCastApp : Application() {
         }
         prefs.subscriptionUrl = defaultUrl
         DiagnosticLog.i("boot", "seeded default subscription from BuildConfig")
+    }
+
+    private fun seedDefaultManualServerIfNeeded() {
+        if (prefs.hasStoredManualServerUrl()) return
+        val defaultUrl = BuildConfig.DEFAULT_MANUAL_SERVER_URL.trim()
+        if (defaultUrl.isBlank()) return
+        prefs.manualServerUrl = defaultUrl
+        DiagnosticLog.i("boot", "seeded default manual server from BuildConfig")
     }
 
     companion object {

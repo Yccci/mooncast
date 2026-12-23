@@ -73,7 +73,7 @@
                     android:id="@+id/input_manual_url"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="http://192.168.x.x:5220"
+                    android:hint="@string/default_manual_server_url"
                     android:inputType="textUri"
                     android:textColor="@color/mobile_text" />
             </com.google.android.material.textfield.TextInputLayout>
