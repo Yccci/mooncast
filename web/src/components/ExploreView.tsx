@@ -21,6 +21,7 @@ import { useViewport } from '../hooks/useViewport';
 import { copyToClipboard } from '../utils/clipboard';
 import type { NavTab, PrepareResponse, SearchItem, SearchStats, ShareFileItem, UserMe } from '../types';
 import { MacButton } from './MacControls';
+import { PanTypeBadge } from './PanTypeBadge';
 import { ShareFileBrowser, type ShareFolderContext } from './ShareFileBrowser';
 import { useBackHandler } from '../utils/backHandler';
 
@@ -245,14 +246,10 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
             <h3 className="text-[14px] sm:text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
               {item.title}
             </h3>
+            <PanTypeBadge item={item} />
             {item.password && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-amber-500/12 text-amber-600 dark:text-amber-300 border border-amber-500/20">
                 <KeyRound className="w-3 h-3" /> {item.password}
-              </span>
-            )}
-            {(item.pan_type === '115' || /115\.com|115cdn\.com|anxia\.com/i.test(item.url || '')) && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-orange-500/12 text-orange-600 dark:text-orange-400">
-                115
               </span>
             )}
           </div>
