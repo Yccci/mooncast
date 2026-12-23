@@ -72,7 +72,7 @@ jobs:
           fi
           chmod +x ./gradlew
 
-      - name: Restore Android Keystore (optional)
+      - name: Restore Android Keystore
         working-directory: android
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -82,41 +82,32 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${STORE_PASS:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASS:-}" ]; then
-            echo "未配置签名密钥 Secret，本次将构建 Debug 测试包"
-            exit 0
+            echo "::error::未配置 Android 签名密钥，拒绝打 Debug 包。请在仓库 Settings → Secrets and variables → Actions 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_STORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD。"
+            exit 1
           fi
           printf '%s' "$KEYSTORE_B64" | base64 -d > release.jks
-          cat > keystore.properties <<EOF
-          storeFile=release.jks
-          storePassword=${STORE_PASS}
-          keyAlias=${KEY_ALIAS}
-          keyPassword=${KEY_PASS}
-          EOF
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=${STORE_PASS}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASS}"
+          } > keystore.properties
 
-      - name: Run Unit Tests & Build APKs
+      - name: Run Unit Tests & Build signed Release APKs
         working-directory: android
         env:
           MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json' }}
           MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://api.github.com/repos/Yccci/mooncast/releases/latest' }}
         run: |
           set -euo pipefail
+          test -f keystore.properties
           FLAVOR="${{ steps.resolve.outputs.flavor }}"
           TASKS=":player:testDebugUnitTest"
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
-            TASKS="$TASKS :app:testMobileDebugUnitTest"
-            if [ -f keystore.properties ]; then
-              TASKS="$TASKS :app:assembleMobileRelease"
-            else
-              TASKS="$TASKS :app:assembleMobileDebug"
-            fi
+            TASKS="$TASKS :app:testMobileDebugUnitTest :app:assembleMobileRelease"
           fi
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
-            TASKS="$TASKS :app:testTvDebugUnitTest"
-            if [ -f keystore.properties ]; then
-              TASKS="$TASKS :app:assembleTvRelease"
-            else
-              TASKS="$TASKS :app:assembleTvDebug"
-            fi
+            TASKS="$TASKS :app:testTvDebugUnitTest :app:assembleTvRelease"
           fi
           ./gradlew $TASKS --no-daemon
 
@@ -125,22 +116,34 @@ jobs:
         working-directory: android
         run: rm -f release.jks keystore.properties
 
-      - name: Collect APKs
+      - name: Collect Release APKs
         run: |
           set -euo pipefail
           V="${{ steps.resolve.outputs.version }}"
+          FLAVOR="${{ steps.resolve.outputs.flavor }}"
           mkdir -p android-assets
-          for pair in \
-            "android/app/build/outputs/apk/mobile/release/app-mobile-release.apk:mooncast-mobile-v${V}.apk" \
-            "android/app/build/outputs/apk/mobile/debug/app-mobile-debug.apk:mooncast-mobile-v${V}-debug.apk" \
-            "android/app/build/outputs/apk/tv/release/app-tv-release.apk:mooncast-tv-v${V}.apk" \
-            "android/app/build/outputs/apk/tv/debug/app-tv-debug.apk:mooncast-tv-v${V}-debug.apk"; do
-            SRC="${pair%%:*}"
-            DEST="${pair##*:}"
-            if [ -f "$SRC" ]; then
-              cp -v "$SRC" "android-assets/$DEST"
+          copy_release() {
+            local src="$1" dest="$2"
+            if [ ! -f "$src" ]; then
+              echo "::error::缺少 signed release APK：$src"
+              exit 1
             fi
-          done
+            cp -v "$src" "android-assets/$dest"
+          }
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
+            copy_release \
+              "android/app/build/outputs/apk/mobile/release/app-mobile-release.apk" \
+              "mooncast-mobile-v${V}.apk"
+          fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
+            copy_release \
+              "android/app/build/outputs/apk/tv/release/app-tv-release.apk" \
+              "mooncast-tv-v${V}.apk"
+          fi
+          if ls android-assets/*-debug.apk >/dev/null 2>&1; then
+            echo "::error::禁止发布 Debug APK"
+            exit 1
+          fi
           ls -lh android-assets/
 
       - name: Upload Android Dry-Run Artifact
