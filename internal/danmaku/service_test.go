@@ -133,6 +133,156 @@ func TestParseP(t *testing.T) {
 	}
 }
 
+func TestBuildMatchFileName(t *testing.T) {
+	tests := []struct {
+		title, file, want string
+	}{
+		{"庆余年", "01.mkv", "庆余年.S01E01.mkv"},
+		{"庆余年", "E01.mkv", "庆余年.S01E01.mkv"},
+		{"庆余年", "第12集.mkv", "庆余年.S01E12.mkv"},
+		{"庆余年", "庆余年.S01E01.mkv", "庆余年.S01E01.mkv"},
+		{"流浪地球 豆瓣评分：7.9 蓝光珍藏版", "4K.mkv", "流浪地球.mkv"},
+		{"流浪地球", "流浪地球.2019.1080p.mkv", "流浪地球.2019.1080p.mkv"},
+		{"", "01.mkv", "01.mkv"},
+	}
+	for _, tc := range tests {
+		got := buildMatchFileName(tc.title, tc.file)
+		if got != tc.want {
+			t.Fatalf("buildMatchFileName(%q, %q) = %q, want %q", tc.title, tc.file, got, tc.want)
+		}
+	}
+}
+
+func TestLoadUsesTVAndMovieSearchNames(t *testing.T) {
+	var mu sync.Mutex
+	var matchNames []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/api/v2/match") {
+			var body struct {
+				FileName string `json:"fileName"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			matchNames = append(matchNames, body.FileName)
+			mu.Unlock()
+			if body.FileName == "庆余年.S01E01.mkv" || body.FileName == "流浪地球.mkv" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"isMatched": true,
+					"matches": []map[string]any{{
+						"episodeId":    10001,
+						"animeTitle":   "hit",
+						"episodeTitle": "ep",
+					}},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"isMatched": false, "matches": []any{}})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/api/v2/search/episodes") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"animes": []any{}})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/api/v2/comment/") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"count":    1,
+				"comments": []map[string]any{{"p": "1,1,16777215", "m": "ok"}},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(upstream.Close)
+
+	db := openTestDB(t)
+	ctx := context.Background()
+	if err := db.SetSettingsBatch(ctx, map[string]string{
+		settingEnabled: "1",
+		settingBase:    upstream.URL,
+		settingToken:   "tok",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(db, slog.Default())
+
+	tv := svc.Load(ctx, LoadRequest{Title: "庆余年", FileName: "01.mkv"})
+	if !tv.Matched || tv.EpisodeID != 10001 {
+		t.Fatalf("tv load: %+v", tv)
+	}
+	movie := svc.Load(ctx, LoadRequest{Title: "流浪地球 豆瓣评分：7.9 蓝光珍藏版", FileName: "4K.mkv"})
+	if !movie.Matched || movie.EpisodeID != 10001 {
+		t.Fatalf("movie load: %+v", movie)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !containsExact(matchNames, "庆余年.S01E01.mkv") {
+		t.Fatalf("tv match used %q, want 庆余年.S01E01.mkv", matchNames)
+	}
+	if containsExact(matchNames, "01.mkv") {
+		t.Fatalf("must not match on raw 01.mkv: %v", matchNames)
+	}
+	if !containsExact(matchNames, "流浪地球.mkv") {
+		t.Fatalf("movie match used %q, want 流浪地球.mkv", matchNames)
+	}
+}
+
+func containsExact(ss []string, want string) bool {
+	for _, s := range ss {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestLoadSearchEpisodesFallback(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/api/v2/match") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"isMatched": false, "matches": []any{}})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/api/v2/search/episodes") {
+			if r.URL.Query().Get("anime") != "庆余年" || r.URL.Query().Get("episode") != "1" {
+				t.Errorf("search query = %s", r.URL.RawQuery)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"animes": []map[string]any{{
+					"animeTitle": "庆余年",
+					"episodes": []map[string]any{{
+						"episodeId":    20002,
+						"episodeTitle": "第1集",
+					}},
+				}},
+			})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/api/v2/comment/") {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"count":    1,
+				"comments": []map[string]any{{"p": "1,1,16777215", "m": "fallback"}},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(upstream.Close)
+	db := openTestDB(t)
+	ctx := context.Background()
+	_ = db.SetSettingsBatch(ctx, map[string]string{
+		settingEnabled: "1",
+		settingBase:    upstream.URL,
+		settingToken:   "tok",
+	})
+	res := NewService(db, slog.Default()).Load(ctx, LoadRequest{Title: "庆余年", FileName: "01.mkv"})
+	if !res.Matched || res.EpisodeID != 20002 {
+		t.Fatalf("search fallback: %+v", res)
+	}
+	if res.Count != 1 || res.Comments[0].Text != "fallback" {
+		t.Fatalf("comments: %+v", res.Comments)
+	}
+}
+
 func openTestDB(t *testing.T) *database.DB {
 	t.Helper()
 	db, err := database.Open(filepath.Join(t.TempDir(), "t.db"))
