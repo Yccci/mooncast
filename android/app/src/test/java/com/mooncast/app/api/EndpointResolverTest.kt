@@ -68,6 +68,27 @@ class EndpointResolverTest {
     }
 
     @Test
+    fun default_sub_url_is_fork_github_not_upstream_gitee() {
+        val url = BuildConfig.DEFAULT_SUB_URL
+        assertTrue(url.contains("Yccci/mooncast"))
+        assertTrue(url.contains("endpoints.json"))
+        assertFalse(url.contains("yueguang145"))
+        assertFalse(url.contains("mooncast-endpoints"))
+        assertFalse(url.contains("gitee.com"))
+    }
+
+    @Test
+    fun github_raw_url_maps_to_contents_api() {
+        val api = resolver.githubContentsApiUrl(
+            "https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json"
+        )
+        requireNotNull(api)
+        assertTrue(api.contains("api.github.com/repos/Yccci/mooncast/contents/endpoints.json"))
+        assertTrue(api.contains("ref=main"))
+        assertEquals(null, resolver.githubContentsApiUrl("https://gitee.com/owner/repo/raw/master/endpoints.json"))
+    }
+
+    @Test
     fun looks_like_endpoints_json_rejects_html() {
         assertFalse(resolver.looksLikeEndpointsJson("<html><body>error</body></html>"))
         assertTrue(resolver.looksLikeEndpointsJson("""{"urls":["https://a.example"]}"""))

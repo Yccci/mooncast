@@ -96,8 +96,8 @@ jobs:
       - name: Run Unit Tests & Build APKs
         working-directory: android
         env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
-          MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json' }}
+          MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://api.github.com/repos/Yccci/mooncast/releases/latest' }}
         run: |
           set -euo pipefail
           FLAVOR="${{ steps.resolve.outputs.flavor }}"

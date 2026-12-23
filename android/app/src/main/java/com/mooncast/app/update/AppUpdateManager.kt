@@ -67,7 +67,8 @@ class AppUpdateManager(
                 return@withContext UpdateCheckResult.Failed(fetched.message)
             }
             is ManifestFetch.Ok -> {
-                val info = parseFlavorNode(fetched.body, flavorKey)
+                val manifest = githubReleaseToManifest(fetched.body) ?: fetched.body
+                val info = parseFlavorNode(manifest, flavorKey)
                 if (info == null) {
                     DiagnosticLog.w("ota", "missing flavor node '$flavorKey' in manifest")
                     if (!manual) return@withContext UpdateCheckResult.UpToDate(currentName, currentCode)
@@ -157,8 +158,9 @@ class AppUpdateManager(
         }
         val body = bodies.first()
         return runCatching {
-            JSONObject(body)
-            ManifestFetch.Ok(body)
+            val manifest = githubReleaseToManifest(body) ?: body
+            JSONObject(manifest)
+            ManifestFetch.Ok(manifest)
         }.getOrElse {
             DiagnosticLog.e("ota", "bad manifest: ${body.take(120)}")
             ManifestFetch.BadJson("更新清单格式异常")
@@ -166,6 +168,49 @@ class AppUpdateManager(
     }
 
     private class NotFoundException : Exception()
+
+    internal fun githubReleaseToManifest(json: String): String? {
+        val root = try {
+            JSONObject(json.trim())
+        } catch (_: org.json.JSONException) {
+            return null
+        }
+        if (!root.has("tag_name") || !root.has("assets")) return null
+        val versionName = root.optString("tag_name", "").trim().removePrefix("v")
+        if (versionName.isEmpty()) return null
+        val parts = versionName.substringBefore('-').substringBefore('+').split('.')
+        val versionCode = (parts.getOrNull(0)?.toIntOrNull() ?: 0) * 100_000 +
+            (parts.getOrNull(1)?.toIntOrNull() ?: 0) * 1_000 +
+            (parts.getOrNull(2)?.toIntOrNull() ?: 0)
+        val assets = root.optJSONArray("assets") ?: return null
+        fun pickApk(prefix: String): JSONObject? {
+            var debug: JSONObject? = null
+            var release: JSONObject? = null
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name")
+                if (!name.startsWith(prefix) || !name.endsWith(".apk")) continue
+                if (name.contains("-debug")) debug = asset else release = asset
+            }
+            return release ?: debug
+        }
+        val changelog = root.optString("body", "")
+        fun node(asset: JSONObject?): JSONObject {
+            val n = JSONObject()
+            n.put("version_code", versionCode)
+            n.put("version_name", versionName)
+            n.put("changelog", changelog)
+            n.put("force", false)
+            n.put("apk_url", asset?.optString("browser_download_url", "") ?: "")
+            n.put("size_bytes", asset?.optLong("size", 0L) ?: 0L)
+            n.put("sha256", "")
+            return n
+        }
+        return JSONObject()
+            .put("mobile", node(pickApk("mooncast-mobile-")))
+            .put("tv", node(pickApk("mooncast-tv-")))
+            .toString()
+    }
 
     internal fun parseFlavorNode(json: String, flavor: String): AppUpdateInfo? {
         val root = JSONObject(json.trim())

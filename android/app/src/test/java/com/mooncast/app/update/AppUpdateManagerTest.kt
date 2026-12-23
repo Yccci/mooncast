@@ -1,9 +1,11 @@
 package com.mooncast.app.update
 
+import com.mooncast.app.BuildConfig
 import com.mooncast.app.data.PrefsStore
 import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,6 +54,56 @@ class AppUpdateManagerTest {
             manager.parseFlavorNode("{ broken", "mobile")
         }
         assertEquals(null, manager.parseFlavorNode("""{"tv":{}}""", "mobile"))
+    }
+
+    @Test
+    fun default_update_url_is_fork_github_not_upstream_gitee() {
+        val url = BuildConfig.DEFAULT_UPDATE_URL
+        assertTrue(url.contains("Yccci/mooncast"))
+        assertFalse(url.contains("yueguang145"))
+        assertFalse(url.contains("mooncast-endpoints"))
+        assertFalse(url.contains("gitee.com"))
+    }
+
+    @Test
+    fun github_release_json_maps_to_mobile_and_tv_apk() {
+        val json = """
+            {
+              "tag_name": "v1.1.1",
+              "body": "notes",
+              "assets": [
+                {
+                  "name": "mooncast-mobile-v1.1.1-debug.apk",
+                  "browser_download_url": "https://github.com/Yccci/mooncast/releases/download/v1.1.1/mooncast-mobile-v1.1.1-debug.apk",
+                  "size": 11
+                },
+                {
+                  "name": "mooncast-tv-v1.1.1-debug.apk",
+                  "browser_download_url": "https://github.com/Yccci/mooncast/releases/download/v1.1.1/mooncast-tv-v1.1.1-debug.apk",
+                  "size": 22
+                }
+              ]
+            }
+        """.trimIndent()
+        val manifest = manager.githubReleaseToManifest(json)
+        requireNotNull(manifest)
+        val mobile = manager.parseFlavorNode(manifest, "mobile")
+        requireNotNull(mobile)
+        assertEquals(101001, mobile.versionCode)
+        assertEquals("1.1.1", mobile.versionName)
+        assertTrue(mobile.apkUrl.contains("Yccci/mooncast"))
+        assertFalse(mobile.apkUrl.contains("yueguang145"))
+        val tv = manager.parseFlavorNode(manifest, "tv")
+        requireNotNull(tv)
+        assertEquals("1.1.1", tv.versionName)
+        assertTrue(tv.apkUrl.contains("mooncast-tv-v1.1.1-debug.apk"))
+    }
+
+    @Test
+    fun flavor_manifest_is_not_treated_as_github_release() {
+        val json = """{"mobile":{"version_code":1,"apk_url":"https://example.com/a.apk"}}"""
+        assertNull(manager.githubReleaseToManifest(json))
+        assertNull(manager.githubReleaseToManifest("{ broken"))
     }
 
     @Test

@@ -445,8 +445,8 @@ class EndpointResolver(
         fun tryUrl(url: String): String? {
             if (!tried.add(url)) return null
             val body = runCatching { fetchTextOnce(url) }.getOrNull() ?: run {
-                val api = giteeContentsApiUrl(url) ?: return null
-                runCatching { fetchGiteeApiContent(api) }.getOrNull()
+                val api = giteeContentsApiUrl(url) ?: githubContentsApiUrl(url) ?: return null
+                runCatching { fetchRepoApiContent(api) }.getOrNull()
             } ?: return null
             if (!looksLikeEndpointsJson(body)) return null
             if (parseEndpointsJson(body).isEmpty()) return null
@@ -481,19 +481,21 @@ class EndpointResolver(
         }
     }
 
-    private fun fetchGiteeApiContent(apiUrl: String): String {
+    private fun fetchRepoApiContent(apiUrl: String): String {
         val req = Request.Builder().url(apiUrl).get().build()
         subClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             val body = resp.body?.string().orEmpty()
             val content = JSONObject(body).optString("content").orEmpty()
-            if (content.isBlank()) throw IllegalStateException("empty gitee content")
+            if (content.isBlank()) throw IllegalStateException("empty repo content")
             val decoded = Base64.decode(content.replace("\n", ""), Base64.DEFAULT)
             return String(decoded, Charsets.UTF_8)
         }
     }
 
     internal fun giteeContentsApiUrl(rawUrl: String): String? = Companion.giteeContentsApiUrl(rawUrl)
+
+    internal fun githubContentsApiUrl(rawUrl: String): String? = Companion.githubContentsApiUrl(rawUrl)
 
     companion object {
         fun giteeContentsApiUrl(rawUrl: String): String? {
@@ -508,6 +510,32 @@ class EndpointResolver(
                 val branch = parts[3]
                 val file = parts.drop(4).joinToString("/")
                 "https://gitee.com/api/v5/repos/$owner/$repo/contents/$file?ref=$branch"
+            }.getOrNull()
+        }
+
+        fun githubContentsApiUrl(rawUrl: String): String? {
+            return runCatching {
+                val u = URL(rawUrl)
+                val host = u.host.lowercase()
+                val parts = u.path.trim('/').split('/')
+                when {
+                    host == "raw.githubusercontent.com" && parts.size >= 4 -> {
+                        val owner = parts[0]
+                        val repo = parts[1]
+                        val ref = parts[2]
+                        val file = parts.drop(3).joinToString("/")
+                        "https://api.github.com/repos/$owner/$repo/contents/$file?ref=$ref"
+                    }
+                    host == "github.com" && parts.size >= 5 &&
+                        (parts[2].equals("raw", ignoreCase = true) || parts[2].equals("blob", ignoreCase = true)) -> {
+                        val owner = parts[0]
+                        val repo = parts[1]
+                        val ref = parts[3]
+                        val file = parts.drop(4).joinToString("/")
+                        "https://api.github.com/repos/$owner/$repo/contents/$file?ref=$ref"
+                    }
+                    else -> null
+                }
             }.getOrNull()
         }
 

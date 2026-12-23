@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -324,5 +326,71 @@ func TestCheckUpdateRequestsForkURLs(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("did not request Yccci/mooncast:\n%s", joined)
+	}
+}
+
+func TestCheckUpdateCanApplyInDockerMode(t *testing.T) {
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
+		t.Skip("in-place apply is linux amd64/arm64")
+	}
+	marker := filepath.Join(t.TempDir(), "dockerenv")
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldMarker := dockerEnvFile
+	dockerEnvFile = marker
+	t.Cleanup(func() { dockerEnvFile = oldMarker })
+
+	oldVersion := Version
+	Version = "1.3.0"
+	t.Cleanup(func() { Version = oldVersion })
+
+	key := archAssetKey()
+	wantSHA := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	assetName := "mooncast-v1.4.0-" + key + ".tar.gz"
+	pkgIndex := PackageIndex{
+		LatestVersion: "1.4.0",
+		Notes:         "docker apply",
+		Assets: map[string]struct {
+			Name   string `json:"name"`
+			Size   int64  `json:"size"`
+			URL    string `json:"url"`
+			SHA256 string `json:"sha256"`
+		}{
+			key: {
+				Name:   assetName,
+				Size:   12345678,
+				URL:    "https://github.com/Yccci/mooncast/releases/download/v1.4.0/" + assetName,
+				SHA256: wantSHA,
+			},
+		},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/packages.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(pkgIndex)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	oldTransport := http.DefaultTransport
+	http.DefaultTransport = &githubPackagesTransport{testServerURL: srv.URL, base: oldTransport}
+	t.Cleanup(func() { http.DefaultTransport = oldTransport })
+
+	chk, err := CheckUpdate(context.Background(), "direct")
+	if err != nil {
+		t.Fatalf("CheckUpdate: %v", err)
+	}
+	if chk.DeployMode != "docker" {
+		t.Fatalf("DeployMode = %q, want docker", chk.DeployMode)
+	}
+	if !chk.HasUpdate {
+		t.Fatal("HasUpdate = false, want true")
+	}
+	if chk.Status != "verified" {
+		t.Fatalf("verification_status = %q, want verified", chk.Status)
+	}
+	if !chk.CanApply {
+		t.Fatal("CanApply = false in docker mode, want true so 立即更新 is offered")
 	}
 }

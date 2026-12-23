@@ -29,17 +29,20 @@ fun secretField(name: String): String {
 fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
-val plaintextEndpointsUrl = "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json"
-val defaultSubUrl = secretField("MOONCAST_DEFAULT_SUB_URL").trim().let { fromSecret ->
-    when {
-        fromSecret.isBlank() -> plaintextEndpointsUrl
-        fromSecret.endsWith(".enc", ignoreCase = true) -> plaintextEndpointsUrl
-        else -> fromSecret
+val forkEndpointsUrl = "https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json"
+val forkReleaseApiUrl = "https://api.github.com/repos/Yccci/mooncast/releases/latest"
+fun forkUrlFromSecret(raw: String, forkDefault: String, treatEncAsBlank: Boolean = false): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return forkDefault
+    if (treatEncAsBlank && trimmed.endsWith(".enc", ignoreCase = true)) return forkDefault
+    val lower = trimmed.lowercase()
+    if (lower.contains("yueguang145/mooncast-endpoints") || lower.contains("xiaohui1/mooncast")) {
+        return forkDefault
     }
+    return trimmed
 }
-val defaultUpdateUrl = secretField("MOONCAST_UPDATE_URL").ifBlank {
-    "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json"
-}
+val defaultSubUrl = forkUrlFromSecret(secretField("MOONCAST_DEFAULT_SUB_URL"), forkEndpointsUrl, treatEncAsBlank = true)
+val defaultUpdateUrl = forkUrlFromSecret(secretField("MOONCAST_UPDATE_URL"), forkReleaseApiUrl)
 val versionParts = appVersionName
     .substringBefore('-')
     .substringBefore('+')
