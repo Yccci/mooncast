@@ -7,6 +7,7 @@ const [bundledCurrent,bundledPrevious] = __BUNDLED_RELEASES__;
 const ReleaseNotes = React.lazy(() => import('./ReleaseNotes'));
 import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse } from '../types';
 import { AdminLogsPanel } from './AdminLogsPanel';
+import { SubscriptionsView } from './SubscriptionsView';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
 import { TelegramChannelTags, type TelegramChannelTag } from './TelegramChannelTags';
 import { AdminResetPasswordModal } from './PasswordModals';
@@ -113,7 +114,8 @@ const CACHE_SCOPE_LABELS: Record<CacheClearScope, string> = {
 };
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPolicyChanged, onSessionsInvalidated }) => {
-  const [subTab, setSubTab] = useState<'system' | 'users' | 'logs'>('system');
+  const [subTab, setSubTab] = useState<'system' | 'users' | 'logs' | 'schedule'>('system');
+  const [systemCategory, setSystemCategory] = useState<'cloud' | 'metadata' | 'storage' | 'access' | 'search' | 'playback'>('cloud');
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [profile, setProfile] = useState<QuarkProfile | null>(null);
   const [profile115, setProfile115] = useState<QuarkProfile | null>(null);
@@ -857,13 +859,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   }
 
   return (
-    <div className="max-w-5xl mx-auto pb-16 space-y-5">
-      <div className="bento-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+    <div className="max-w-7xl mx-auto pb-16 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[16px] font-bold">管理员控制中心</h2>
-          <p className="text-[12px] text-[var(--text-secondary)]">
-            全局网盘凭证、引擎代理与多用户权限边界管理
-          </p>
+          <h2 className="text-[20px] font-semibold">系统管理</h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 max-w-full">
@@ -871,21 +870,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             <Download className="w-3.5 h-3.5 text-[#2563EB]" />
             系统更新
           </MacButton>
-          <div className="max-w-full overflow-x-auto no-scrollbar">
-            <MacSegmented
-              layoutId="admin-subtab-seg"
-              value={subTab}
-              onChange={setSubTab}
-              options={[
-                { id: 'system', label: '系统配置' },
-                { id: 'users', label: `用户管理 (${users.length})`, icon: <Users className="w-3.5 h-3.5" /> },
-                { id: 'logs', label: '运行日志', icon: <FileText className="w-3.5 h-3.5" /> },
-              ]}
-            />
-          </div>
         </div>
       </div>
 
+      <div className="grid grid-cols-1 lg:grid-cols-[180px_minmax(0,1fr)] gap-4 items-start">
+        <nav aria-label="管理分类" className="flex lg:flex-col gap-1 overflow-x-auto lg:sticky lg:top-20 pb-1 lg:pb-0">
+          {([{id:'cloud',label:'网盘账户'}, {id:'metadata',label:'影视元数据'}, {id:'search',label:'搜索服务'}, {id:'playback',label:'播放与弹幕'}, {id:'storage',label:'存储与缓存'}, {id:'access',label:'访问权限'}] as const).map(item => (
+            <button key={item.id} type="button" aria-current={subTab === 'system' && systemCategory === item.id ? 'page' : undefined} onClick={() => { setSystemCategory(item.id); setSubTab('system'); }} className={`px-3 py-2 rounded-lg text-[13px] whitespace-nowrap text-left cursor-pointer ${subTab === 'system' && systemCategory === item.id ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-semibold' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]'}`}>{item.label}</button>
+          ))}
+          {([{id:'schedule',label:'自动追更'}, {id:'users',label:'用户管理'}, {id:'logs',label:'运行日志'}] as const).map(item => (
+            <button key={item.id} type="button" aria-current={subTab === item.id ? 'page' : undefined} onClick={() => setSubTab(item.id)} className={`px-3 py-2 rounded-lg text-[13px] whitespace-nowrap text-left cursor-pointer ${subTab === item.id ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-semibold' : 'text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]'}`}>{item.label}</button>
+          ))}
+        </nav>
+        <div className="min-w-0">
       <AnimatePresence mode="wait">
         {subTab === 'system' ? (
           <motion.div
@@ -909,13 +906,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
               </div>
             )}
 
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+            <section className={systemCategory === 'cloud' ? "bento-card rounded-xl p-4 sm:p-6 space-y-4" : "hidden"}>
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
                   <Key className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="text-[15px] font-semibold">网盘凭证</h3>
+                  <h3 className="text-[15px] font-semibold">网盘账户</h3>
                   <p className="text-[12px] text-[var(--text-secondary)]">
                     扫码登录即可，夸克与 115 可单独开关搜片与转存
                   </p>
@@ -1127,7 +1124,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             </section>
 
             {/* 3. 元数据刮削设置（按来源独立分块，清晰隔离） */}
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-5">
+            <section className={systemCategory === 'metadata' ? "bento-card rounded-xl p-4 sm:p-6 space-y-5" : "hidden"}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-violet-500/12 text-violet-500 flex items-center justify-center shrink-0">
@@ -1358,21 +1355,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
 
                 <div className="flex justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
-                    {savingSys ? '保存中...' : '保存刮削设置'}
+                    {savingSys ? '保存中...' : '保存系统配置'}
                   </MacButton>
                 </div>
               </form>
             </section>
 
             {/* 4. 网盘存储路径与临时缓存池 */}
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+            <section className={systemCategory === 'storage' ? "bento-card rounded-xl p-4 sm:p-6 space-y-4" : "hidden"}>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-sky-500/12 text-sky-500 flex items-center justify-center shrink-0">
                     <HardDrive className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-[15px] font-semibold">网盘存储路径与临时缓存池</h3>
+                    <h3 className="text-[15px] font-semibold">网盘存储</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
                       夸克与 115 共用这对路径，各自在对应网盘建同名目录；路径带 / 为多级目录，不带为根目录；追更与收藏不建 u_xxx 子文件夹
                     </p>
@@ -1574,13 +1571,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             </section>
 
             {/* 5. 游客防风控与访问权限 */}
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+            <section className={systemCategory === 'access' ? "bento-card rounded-xl p-4 sm:p-6 space-y-4" : "hidden"}>
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-2xl bg-amber-500/12 text-amber-500 flex items-center justify-center shrink-0">
                   <ShieldAlert className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-[15px] font-semibold">游客防风控与访问权限</h3>
+                  <h3 className="text-[15px] font-semibold">访问权限</h3>
                   <p className="text-[12px] text-[var(--text-secondary)]">
                     控制私有强制登录门禁、游客搜片权限、试看配额与自助注册开关
                   </p>
@@ -1696,14 +1693,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             </section>
 
             {/* 6. 搜索引擎与日志设置 */}
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+            <section className={systemCategory === 'search' ? "bento-card rounded-xl p-4 sm:p-6 space-y-4" : "hidden"}>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-emerald-500/12 text-emerald-500 flex items-center justify-center shrink-0">
                     <Globe className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-[15px] font-semibold">搜索引擎与日志设置</h3>
+                    <h3 className="text-[15px] font-semibold">搜索服务</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
                       内置搜索引擎已加载 {settings.pansou_stats.plugin_count} 个插件 ·{' '}
                       {tgChannels.filter((ch) => ch.enabled).length} / {tgChannels.length} 个 Telegram 频道
@@ -1739,7 +1736,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 </div>
                 <div className="flex items-end justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
-                    {savingSys ? '保存中...' : '保存搜索与日志'}
+                    {savingSys ? '保存中...' : '保存系统配置'}
                   </MacButton>
                 </div>
                 <TelegramChannelTags
@@ -1751,14 +1748,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             </section>
 
             {/* 弹幕 API：只在网页管理端配置，三端播放器自动走月映代理 */}
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+            <section className={systemCategory === 'playback' ? "bento-card rounded-xl p-4 sm:p-6 space-y-4" : "hidden"}>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-sky-500/12 text-sky-500 flex items-center justify-center shrink-0">
                     <Tv className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-[15px] font-semibold">弹幕 API</h3>
+                    <h3 className="text-[15px] font-semibold">弹幕服务</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
                       配置一次即可。网页 / Android / 桌面播放器播到对应剧集时自动向月映拉取弹幕 JSON，客户端不用再填地址。
                     </p>
@@ -1795,14 +1792,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 </div>
                 <div className="sm:col-span-3 flex justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
-                    {savingSys ? '保存中...' : '保存弹幕配置'}
+                    {savingSys ? '保存中...' : '保存系统配置'}
                   </MacButton>
                 </div>
               </form>
             </section>
 
             {/* 7. 本地缓存管理 */}
-            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+            <section className={systemCategory === 'storage' ? "bento-card rounded-xl p-4 sm:p-6 space-y-4" : "hidden"}>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-[#2563EB]/12 text-[#2563EB] flex items-center justify-center shrink-0">
@@ -1963,6 +1960,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             </section>
 
           </motion.div>
+        ) : subTab === 'schedule' ? (
+          <SubscriptionsView key="admin-schedule" isAdmin scheduleOnly onNotify={onNotify} />
         ) : subTab === 'logs' ? (
           <AdminLogsPanel onNotify={onNotify} />
         ) : (
@@ -2077,6 +2076,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
           </motion.section>
         )}
       </AnimatePresence>
+        </div>
+      </div>
 
       <AnimatePresence>
         {updateModalOpen && (

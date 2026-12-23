@@ -1378,7 +1378,6 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full subtle-chip text-[11px] text-[var(--text-secondary)]">
               <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-500' : 'bg-amber-400 animate-pulse'}`} />
               {driftText}
-              {rttMs !== null ? ` · 网络 ${rttMs}ms` : ''}
             </span>
           </div>
 
@@ -1400,26 +1399,12 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
             {isNativePlayerAvailable() && playData && (
               <MacButton size="sm" variant="secondary" onClick={launchNativeRoomPlayer}>
                 <Monitor className="w-3.5 h-3.5" />
-                原生硬解播放
+                原生播放
               </MacButton>
             )}
 
             {role === 'host' && (
-              <MacButton
-                size="sm"
-                variant={allowMemberControl ? 'secondary' : 'primary'}
-                onClick={() => setMemberControl(!allowMemberControl)}
-              >
-                {allowMemberControl ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                {allowMemberControl ? '禁用成员控制' : '已禁用成员控制'}
-              </MacButton>
-            )}
-
-            {role === 'host' && (
-              <MacButton size="sm" variant="danger" onClick={() => setConfirmDissolve(true)}>
-                <Trash2 className="w-3.5 h-3.5" />
-                解散房间
-              </MacButton>
+              <MacButton size="sm" onClick={() => { setSidebarOpen(true); setSideTab('controls'); }}>房间设置</MacButton>
             )}
 
             <button
@@ -1615,7 +1600,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                 onClick={(e) => e.stopPropagation()}
               >
                 <Monitor className="w-9 h-9 text-[#3B82F6]" />
-                <div className="text-sm font-semibold text-white">正在原生硬解播放器中同步观看</div>
+                <div className="text-sm font-semibold text-white">正在原生播放器中观看</div>
                 <div className="text-xs text-white/65 max-w-sm">
                   已自动让出当前网页房间连接，防止同账号互踢；关闭原生播放器后将自动恢复同步。
                 </div>
@@ -2240,7 +2225,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                     <div className="w-full flex-1 min-h-0 flex flex-col">
                       <div className="px-3 py-2 border-b border-white/10 shrink-0 space-y-1.5">
                         <div className="flex items-center justify-between text-[11px] text-white/60 gap-2">
-                          <span className="font-medium text-white/85 truncate">多轨道字幕</span>
+                          <span className="font-medium text-white/85 truncate">字幕</span>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-white/40">{canControl ? '全员同步' : '跟随房间'}</span>
                             <button
@@ -2937,7 +2922,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                   options={[
                     { id: 'episodes', label: `选集 (${snapshot.episodes.length})` },
                     { id: 'members', label: `成员 (${members.length || snapshot.member_count}/${maxMembers})` },
-                    { id: 'controls', label: '房间控台' },
+                    { id: 'controls', label: '设置' },
                   ]}
                 />
               </div>
@@ -2969,7 +2954,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                 {sideTab === 'members' && (
                   <div className="space-y-2">
                     <div className="text-[11px] text-[var(--text-tertiary)] px-1">
-                      房间号：{roomId}（上限 {maxMembers} 人，无人 3 分钟自动回收）
+                      房间号：{roomId} · 最多 {maxMembers} 人
                     </div>
                     {members.map((m) => (
                       <div
@@ -2999,12 +2984,31 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
 
                 {sideTab === 'controls' && (
                   <div className="space-y-3 text-xs">
+                    <div className="flex flex-wrap gap-2">            {role === 'host' && (
+              <MacButton
+                size="sm"
+                variant={allowMemberControl ? 'secondary' : 'primary'}
+                onClick={() => setMemberControl(!allowMemberControl)}
+              >
+                {allowMemberControl ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                {allowMemberControl ? '限制成员操作' : '允许成员操作'}
+              </MacButton>
+            )}
+
+            {role === 'host' && (
+              <MacButton size="sm" variant="danger" onClick={() => setConfirmDissolve(true)}>
+                <Trash2 className="w-3.5 h-3.5" />
+                解散房间
+              </MacButton>
+            )}
+
+                    </div>
                     <div className="p-3.5 rounded-2xl subtle-chip space-y-2">
                       <div className="font-semibold flex items-center gap-1.5">
-                        <Gauge className="w-3.5 h-3.5 text-[#2563EB]" /> 时间轴实时校准状态
+                        <Gauge className="w-3.5 h-3.5 text-[#2563EB]" /> 同步状态
                       </div>
                       <div className="text-[11px] text-[var(--text-secondary)] space-y-1">
-                        <div>连接状态：{connected ? 'WebSocket 已连接' : '重连中...'}</div>
+                        <div>连接状态：{connected ? '已连接' : '重连中...'}</div>
                         <div>同步状态：{driftText}{rttMs !== null ? `（往返延迟 ${rttMs} ms）` : ''}</div>
                         <div>权限模式：{allowMemberControl ? '房主与成员均可控进度' : '仅房主控场（成员锁定）'}</div>
                       </div>
@@ -3019,7 +3023,7 @@ export const RoomView: React.FC<RoomViewProps> = ({ roomId, user, onNotify, onEx
                           }
                         }}
                       >
-                        <RefreshCw className="w-3.5 h-3.5" /> 立即重新对齐时间轴
+                        <RefreshCw className="w-3.5 h-3.5" /> 重新同步
                       </MacButton>
                     </div>
 

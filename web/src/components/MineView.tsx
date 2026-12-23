@@ -45,7 +45,7 @@ export const MineView: React.FC<MineViewProps> = ({
             <>
               <div className="text-[15px] font-bold truncate">{user.display_name || user.username}</div>
               <div className="text-[12px] text-[var(--text-secondary)]">
-                {user.role === 'admin' ? '管理员' : '已登录 · 多端同步已开启'}
+                {user.role === 'admin' ? '管理员' : '已登录'}
               </div>
             </>
           ) : (
@@ -97,8 +97,7 @@ export const MineView: React.FC<MineViewProps> = ({
           className="w-full bento-card rounded-[22px] px-4 py-3.5 flex items-center gap-3 text-left cursor-pointer hover:border-[#2563EB]/30 transition-colors"
         >
           <SlidersHorizontal className="w-5 h-5 text-[#2563EB]" />
-          <span className="flex-1 text-[14px] font-semibold">管理后台</span>
-          <span className="text-[11px] text-[var(--text-tertiary)]">仅管理员</span>
+          <span className="flex-1 text-[14px] font-semibold">系统管理</span>
         </button>
       )}
 
@@ -106,7 +105,7 @@ export const MineView: React.FC<MineViewProps> = ({
         <HistoryView onNotify={onNotify} onPlayHistory={onPlayHistory} onNeedSwitchSource={onNeedSwitchSource} />
       ) : (
         <div className="bento-card rounded-[22px] p-5 text-center text-[13px] text-[var(--text-secondary)]">
-          登录后可在本页查看观看历史并一键续播
+          登录后查看观看历史
         </div>
       )}
     </div>
