@@ -3,6 +3,7 @@ package com.mooncast.app.tv
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.mooncast.app.BuildConfig
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -201,7 +202,7 @@ class TvPairingServer(
             <p class="sub">填写账号密码后点「确认登录」，电视端会立即连通并登录</p>
             <form method="POST" action="/push">
               <label>月映服务器地址</label>
-              <input name="server_url" placeholder="http://192.168.1.100:5220" autocomplete="off" inputmode="url" />
+              <input name="server_url" placeholder="${BuildConfig.DEFAULT_MANUAL_SERVER_URL}" autocomplete="off" inputmode="url" />
               <label>月映账号</label>
               <input name="username" placeholder="请输入用户名" autocomplete="username" required />
               <label>月映密码</label>

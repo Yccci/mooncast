@@ -2,8 +2,8 @@
   "version": 1,
   "priority": [
     {
-      "key": "local",
-      "url": "http://127.0.0.1:5220"
+      "key": "manual",
+      "url": "https://note.u102881.nyat.app:35132/"
     }
   ],
   "disabled": []

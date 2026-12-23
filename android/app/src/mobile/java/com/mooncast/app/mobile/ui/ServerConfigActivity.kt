@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
+import com.mooncast.app.BuildConfig
 import com.mooncast.app.R
 import com.mooncast.app.api.EndpointResolveResult
 import com.mooncast.app.mobile.mobileServices
@@ -64,7 +65,7 @@ class ServerConfigActivity : AppCompatActivity() {
     private fun probeManual() {
         val raw = manualUrl.text?.toString()?.trim().orEmpty()
         if (raw.isEmpty()) {
-            result.text = "请填写服务器地址，例如 http://192.168.x.x:5220"
+            result.text = "请填写服务器地址，例如 ${BuildConfig.DEFAULT_MANUAL_SERVER_URL}"
             return
         }
         btnProbe.isEnabled = false
