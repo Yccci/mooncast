@@ -336,6 +336,57 @@ func TestRescrapeAutoMergeAndSplitSeasonHandlers(t *testing.T) {
 	}
 }
 
+func TestSettingsPluginEnableListRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	db, _, _, router, adminTok, userTok := setupV163TestServer(t, false)
+
+	rec := doJSONReq(router, http.MethodPut, "/api/v1/settings", userTok, `{"pansou_enabled_plugins":["haitunsou"]}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin plugin update, got %d", rec.Code)
+	}
+
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/settings", adminTok, `{"pansou_enabled_plugins":["haitunsou","xiaokupan"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update plugins failed: %d %s", rec.Code, rec.Body.String())
+	}
+	stored, err := db.GetSetting(ctx, "pansou_plugins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(stored), &names); err != nil {
+		t.Fatalf("stored pansou_plugins %q: %v", stored, err)
+	}
+	if len(names) != 2 || names[0] != "haitunsou" || names[1] != "xiaokupan" {
+		t.Fatalf("stored plugins = %v", names)
+	}
+
+	rec = doJSONReq(router, http.MethodGet, "/api/v1/settings", adminTok, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("getSettings failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var settingsResp struct {
+		Data struct {
+			Enabled []string `json:"pansou_enabled_plugins"`
+			All     []string `json:"pansou_all_plugins"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &settingsResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(settingsResp.Data.All) < 2 {
+		t.Fatalf("expected selectable plugin list, got %v", settingsResp.Data.All)
+	}
+	for _, name := range settingsResp.Data.All {
+		if name == "javdb" || name == "nyaa" {
+			t.Fatalf("selectable list should omit magnet plugin %q", name)
+		}
+	}
+	if len(settingsResp.Data.Enabled) != 2 {
+		t.Fatalf("enabled plugins = %v", settingsResp.Data.Enabled)
+	}
+}
+
 func TestAdminStorageDetailsEndpoint(t *testing.T) {
 	ctx := context.Background()
 	db, _, _, router, adminTok, userTok := setupV163TestServer(t, false)

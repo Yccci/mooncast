@@ -165,6 +165,11 @@ func (f *Facade) resolveEffectivePlugins(configured []string) []string {
 	if len(configured) > 0 {
 		return filterQuarkCapablePlugins(configured)
 	}
+	return f.ListSelectablePluginNames()
+}
+
+// ListSelectablePluginNames 返回管理端可开关的插件（已去掉纯磁力 / 非夸克源）。
+func (f *Facade) ListSelectablePluginNames() []string {
 	return filterQuarkCapablePlugins(f.ListAllRegisteredPluginNames())
 }
 

@@ -449,8 +449,8 @@ export interface SettingsResponse {
   log_retention_days?: string;
   pansou_proxy: string;
   pansou_stats: SearchStats;
-  pansou_enabled_plugins: string[];
-  pansou_all_plugins: string[];
+  pansou_enabled_plugins?: string[] | null;
+  pansou_all_plugins?: string[];
   pansou_channels_count: number;
   danmu_enabled?: boolean;
   danmu_api_base?: string;

@@ -9,6 +9,7 @@ import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetai
 import { AdminLogsPanel } from './AdminLogsPanel';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
 import { AdminResetPasswordModal } from './PasswordModals';
+import { SearchPluginsPane } from './SearchPluginsPane';
 
 interface SettingsViewProps {
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
@@ -95,6 +96,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [tmdbProxy, setTmdbProxy] = useState('');
   const [testingProxy, setTestingProxy] = useState(false);
   const [pansouProxy, setPansouProxy] = useState('');
+  const [allPlugins, setAllPlugins] = useState<string[]>([]);
+  const [enabledPlugins, setEnabledPlugins] = useState<string[]>([]);
   const [danmuEnabled, setDanmuEnabled] = useState(true);
   const [danmuApiBase, setDanmuApiBase] = useState('');
   const [danmuApiToken, setDanmuApiToken] = useState('');
@@ -230,6 +233,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       setTmdbLanguage(s.tmdb_language || 'zh-CN');
       setTmdbProxy(s.tmdb_proxy_url || '');
       setPansouProxy(s.pansou_proxy || '');
+      const selectable = [...(s.pansou_all_plugins || [])].sort((a, b) => a.localeCompare(b));
+      setAllPlugins(selectable);
+      const stored = s.pansou_enabled_plugins || [];
+      if (stored.length === 0) {
+        setEnabledPlugins(selectable);
+      } else {
+        const allow = new Set(stored);
+        setEnabledPlugins(selectable.filter((name) => allow.has(name)));
+      }
       setDanmuEnabled(s.danmu_enabled !== false);
       setDanmuApiBase(s.danmu_api_base || '');
       setDanmuApiToken('');
@@ -597,6 +609,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       previewCacheHours.trim() !== '' && Number.isFinite(parsedHours)
         ? String(Math.max(0, Math.min(720, Math.round(parsedHours))))
         : '72';
+    if (allPlugins.length > 0 && enabledPlugins.length === 0) {
+      onNotify('至少保留一个搜索插件', 'error');
+      return;
+    }
+    const allPluginsOn =
+      allPlugins.length > 0 &&
+      enabledPlugins.length === allPlugins.length &&
+      allPlugins.every((name) => enabledPlugins.includes(name));
     setSavingSys(true);
     try {
       await api.updateSettings({
@@ -609,6 +629,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         tmdb_language: tmdbLanguage,
         tmdb_proxy_url: tmdbProxy,
         pansou_proxy: pansouProxy,
+        pansou_enabled_plugins: allPluginsOn ? [] : enabledPlugins,
         danmu_enabled: danmuEnabled,
         danmu_api_base: danmuApiBase.trim(),
         danmu_api_token: danmuApiToken.trim() || undefined,
@@ -1481,7 +1502,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                   <div className="min-w-0 flex-1">
                     <h3 className="text-[15px] font-semibold">搜索引擎与日志设置</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
-                      内置搜索引擎已加载 {settings.pansou_stats.plugin_count} 个插件 · {settings.pansou_channels_count} 个频道
+                      内置搜索引擎已加载 {allPlugins.length || settings.pansou_stats.plugin_count} 个插件 · 当前启用 {enabledPlugins.length} 个 · {settings.pansou_channels_count} 个频道
                     </p>
                   </div>
                 </div>
@@ -1517,6 +1538,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                     {savingSys ? '保存中...' : '保存搜索与日志'}
                   </MacButton>
                 </div>
+                <SearchPluginsPane
+                  allPlugins={allPlugins}
+                  enabledPlugins={enabledPlugins}
+                  onChange={setEnabledPlugins}
+                  onNotify={onNotify}
+                />
               </form>
             </section>
 

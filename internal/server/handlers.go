@@ -2818,7 +2818,7 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"pansou_proxy":           all["pansou_proxy"],
 		"pansou_stats":           psStats,
 		"pansou_enabled_plugins": enabledPlugins,
-		"pansou_all_plugins":     h.pansou.ListAllRegisteredPluginNames(),
+		"pansou_all_plugins":     h.pansou.ListSelectablePluginNames(),
 		"pansou_channels_count":  len(channels),
 		"danmu_enabled":          all["danmu_enabled"] != "0",
 		"danmu_api_base":         strings.TrimSpace(all["danmu_api_base"]),

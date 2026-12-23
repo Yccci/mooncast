@@ -795,6 +795,38 @@ func TestExtractEpisodeCountVarietyMMDDGuard(t *testing.T) {
 	}
 }
 
+func TestResolveEffectivePluginsUsesConfiguredSubset(t *testing.T) {
+	f := &Facade{}
+	got := f.resolveEffectivePlugins([]string{"haitunsou", "javdb", "xiaokupan"})
+	gotSet := make(map[string]struct{}, len(got))
+	for _, name := range got {
+		gotSet[name] = struct{}{}
+	}
+	if _, ok := gotSet["javdb"]; ok {
+		t.Fatalf("expected magnet plugin javdb to stay excluded even when configured")
+	}
+	for _, name := range []string{"haitunsou", "xiaokupan"} {
+		if _, ok := gotSet[name]; !ok {
+			t.Fatalf("expected configured plugin %q to stay enabled, got %v", name, got)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected only the two quark-capable configured plugins, got %v", got)
+	}
+}
+
+func TestListSelectablePluginNamesOmitsMagnetSources(t *testing.T) {
+	names := (&Facade{}).ListSelectablePluginNames()
+	if len(names) == 0 {
+		t.Fatalf("expected selectable plugins > 0")
+	}
+	for _, name := range names {
+		if name == "javdb" || name == "nyaa" || name == "thepiratebay" {
+			t.Fatalf("selectable list should omit magnet plugin %q", name)
+		}
+	}
+}
+
 func TestFilterQuarkCapablePlugins(t *testing.T) {
 	all := (&Facade{}).ListAllRegisteredPluginNames()
 	if len(all) == 0 {
