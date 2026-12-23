@@ -14,9 +14,13 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.CheckBox
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatActivity
@@ -61,6 +65,7 @@ import com.mooncast.player.ui.EpisodeItem
 import com.mooncast.player.ui.EpisodeSheet
 import com.mooncast.player.ui.MobileVodController
 import com.mooncast.player.ui.TrackBottomSheet
+import com.mooncast.player.danmaku.DanmakuOverlayView
 import com.mooncast.player.ui.TvVodController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +145,18 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var activeSessionId: String = ""
     private var previewDestroyedSent: Boolean = false
     private var exitInProgress: Boolean = false
+    private var danmakuOverlay: DanmakuOverlayView? = null
+    private var danmakuJob: Job? = null
+    private val danmakuTick = object : Runnable {
+        override fun run() {
+            val overlay = danmakuOverlay ?: return
+            val eng = engine
+            if (eng != null) {
+                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !eng.isPlaying())
+            }
+            uiHandler.postDelayed(this, 80)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -177,6 +194,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         setContentView(R.layout.activity_mooncast_player)
         videoContainer = findViewById(R.id.video_container)
         hudContainer = findViewById(R.id.hud_container)
+        danmakuOverlay = findViewById(R.id.danmaku_overlay)
+        applyDanmakuOverlayPrefs()
 
         inflateHud()
         attachRoomHudIfNeeded()
@@ -194,6 +213,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         backfillShareEpisodesIfNeeded()
         loadEpisodeAt(currentIndex, pendingSeekMs, isExplicitSwitch = false)
         startBackgroundJobs()
+        uiHandler.post(danmakuTick)
     }
 
     private fun enterImmersiveMode() {
@@ -214,6 +234,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
         hud?.setTitle(displayTitle())
         hud?.setHasPrevNext(hasPrev(), hasNext())
+        hud?.setDanmakuLabel(prefs.danmakuEnabled)
     }
 
     private fun applyWindowColorMode(kernel: PlayerKernel) {
@@ -684,6 +705,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
         }
 
+        loadDanmakuForEpisode(launchArgs.title.ifBlank { currentTitle }, epFileName)
+
         DiagnosticLog.i(
             "play",
             "loadEpisodeAt gen=$gen mode=${launchArgs.mode} explicit=$isExplicitSwitch " +
@@ -1136,6 +1159,129 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     override fun onKernelToggle(current: PlayerKernel) {
         dvAutoSwitched = false
         initEngine(current.toggle())
+    }
+
+    private fun loadDanmakuForEpisode(title: String, fileName: String) {
+        danmakuJob?.cancel()
+        danmakuJob = lifecycleScope.launch {
+            val res = runCatching { api.loadDanmaku(title, fileName) }.getOrNull() ?: return@launch
+            val items = res.comments.map {
+                com.mooncast.player.danmaku.DanmakuComment(
+                    time = it.time,
+                    mode = it.mode,
+                    color = it.color,
+                    text = it.text
+                )
+            }
+            danmakuOverlay?.setComments(items)
+        }
+    }
+
+    override fun onDanmakuToggle() {
+        prefs.danmakuEnabled = !prefs.danmakuEnabled
+        danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
+        hud?.setDanmakuLabel(prefs.danmakuEnabled)
+        Toast.makeText(
+            this,
+            if (prefs.danmakuEnabled) {
+                getString(com.mooncast.player.R.string.player_danmaku_on) +
+                    " · " + getString(com.mooncast.player.R.string.player_danmaku_long_press_hint)
+            } else {
+                getString(com.mooncast.player.R.string.player_danmaku_off)
+            },
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    override fun onDanmakuSettings() {
+        showDanmakuSettings()
+    }
+
+    private fun applyDanmakuOverlayPrefs() {
+        danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
+        danmakuOverlay?.setStyle(
+            prefs.danmakuFontScale,
+            prefs.danmakuArea,
+            prefs.danmakuSpeed,
+            prefs.danmakuOpacity
+        )
+        hud?.setDanmakuLabel(prefs.danmakuEnabled)
+    }
+
+    private fun showDanmakuSettings() {
+        val density = resources.displayMetrics.density
+        fun dp(n: Int) = (n * density).toInt()
+        val pad = dp(20)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, dp(12), pad, dp(8))
+        }
+        val enable = CheckBox(this).apply {
+            text = getString(com.mooncast.player.R.string.player_danmaku)
+            isChecked = prefs.danmakuEnabled
+            textSize = 16f
+            setOnCheckedChangeListener { _, checked ->
+                prefs.danmakuEnabled = checked
+                applyDanmakuOverlayPrefs()
+            }
+        }
+        root.addView(
+            enable,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        val sliderLp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        fun addSlider(titleRes: Int, minPct: Int, maxPct: Int, current: Float, onChange: (Float) -> Unit) {
+            val label = TextView(this).apply {
+                textSize = 13f
+                setPadding(0, dp(12), 0, dp(4))
+            }
+            fun render(v: Float) {
+                label.text = getString(titleRes) + "  ${kotlin.math.round(v * 100)}%"
+            }
+            render(current)
+            val bar = SeekBar(this).apply {
+                max = maxPct - minPct
+                progress = ((current * 100f).toInt().coerceIn(minPct, maxPct) - minPct)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val v = (progress + minPct) / 100f
+                        render(v)
+                        if (fromUser) onChange(v)
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                })
+            }
+            root.addView(label, sliderLp)
+            root.addView(bar, sliderLp)
+        }
+        addSlider(com.mooncast.player.R.string.player_danmaku_font, 60, 200, prefs.danmakuFontScale) {
+            prefs.danmakuFontScale = it
+            applyDanmakuOverlayPrefs()
+        }
+        addSlider(com.mooncast.player.R.string.player_danmaku_area, 25, 100, prefs.danmakuArea) {
+            prefs.danmakuArea = it
+            applyDanmakuOverlayPrefs()
+        }
+        addSlider(com.mooncast.player.R.string.player_danmaku_speed, 50, 200, prefs.danmakuSpeed) {
+            prefs.danmakuSpeed = it
+            applyDanmakuOverlayPrefs()
+        }
+        addSlider(com.mooncast.player.R.string.player_danmaku_opacity, 20, 100, prefs.danmakuOpacity) {
+            prefs.danmakuOpacity = it
+            applyDanmakuOverlayPrefs()
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(com.mooncast.player.R.string.player_danmaku_settings)
+            .setView(root)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     override fun onQuality() = showQualityPicker()

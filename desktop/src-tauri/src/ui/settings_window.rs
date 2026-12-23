@@ -37,10 +37,46 @@ impl PlayerHudWindow {
             .inner_size(460.0, 640.0)
             .min_inner_size(400.0, 520.0)
             .resizable(true)
+            .always_on_top(true)
             .center()
             .build()
             .map_err(|e| format!("无法打开影院控制面板: {e}"))?;
         Ok(())
+    }
+}
+
+pub struct DanmakuOverlayWindow;
+
+impl DanmakuOverlayWindow {
+    pub fn open(app: &AppHandle) -> Result<(), String> {
+        if let Some(existing) = app.get_webview_window("danmaku-overlay") {
+            let _ = existing.show();
+            return Ok(());
+        }
+        let win = WebviewWindowBuilder::new(
+            app,
+            "danmaku-overlay",
+            WebviewUrl::App("danmaku-overlay.html".into()),
+        )
+        .title("月映 · 弹幕层")
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .fullscreen(true)
+        .shadow(false)
+        .visible(true)
+        .build()
+        .map_err(|e| format!("无法打开弹幕层: {e}"))?;
+        let _ = win.set_ignore_cursor_events(true);
+        Ok(())
+    }
+
+    pub fn close_if_open(app: &AppHandle) {
+        if let Some(existing) = app.get_webview_window("danmaku-overlay") {
+            let _ = existing.close();
+        }
     }
 }
 

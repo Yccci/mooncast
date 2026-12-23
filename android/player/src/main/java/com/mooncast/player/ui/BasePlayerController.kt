@@ -46,6 +46,8 @@ abstract class BasePlayerController(
         fun onRotate()
         fun onNeedMpv(track: TrackItem)
         fun onSubtitleSearch() {}
+        fun onDanmakuToggle() {}
+        fun onDanmakuSettings() {}
         fun onPrev() {}
         fun onNext() {}
     }
@@ -193,6 +195,8 @@ abstract class BasePlayerController(
     fun setStarred(starred: Boolean) {
         this.starred = starred
     }
+
+    open fun setDanmakuLabel(on: Boolean) {}
 
     fun setHasPrevNext(hasPrev: Boolean, hasNext: Boolean) {
         btnPrev?.isVisible = hasPrev

@@ -86,6 +86,9 @@ import {
   type SubtitleStylePrefs,
 } from './SubtitleToolsPanel';
 import { MacSegmented } from './MacControls';
+import { DanmakuOverlay } from '../danmaku/DanmakuOverlay';
+import { DanmakuStylePane } from '../danmaku/DanmakuStylePane';
+import { useDanmaku } from '../danmaku/useDanmaku';
 
 export interface TheaterInput {
   mode: 'preview' | 'library';
@@ -141,7 +144,7 @@ interface SubtitleOption {
 }
 
 type FitMode = 'contain' | 'cover' | 'fill';
-type ActivePopover = null | 'quality' | 'rate' | 'episodes' | 'subtitle';
+type ActivePopover = null | 'quality' | 'rate' | 'episodes' | 'subtitle' | 'danmaku';
 
 const RATE_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
 
@@ -299,6 +302,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [sleepEndAt, setSleepEndAt] = useState<number>(0);
   const [sleepAfterEp, setSleepAfterEp] = useState(false);
   const [sleepLeftMin, setSleepLeftMin] = useState(0);
+  const danmaku = useDanmaku(input.title, playData.file_name || '');
 
   // Collect drawer state
   const [showCollect, setShowCollect] = useState(false);
@@ -2197,6 +2201,13 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               }}
               className="w-full h-full mooncast-video"
             />
+            <DanmakuOverlay
+              comments={danmaku.comments}
+              currentTime={displayCurrentTime}
+              paused={paused}
+              enabled={danmaku.enabled && danmaku.serverEnabled}
+              style={danmaku.style}
+            />
             <SubtitleOverlay
               videoRef={videoRef}
               rawVtt={activeRawVtt}
@@ -3043,6 +3054,35 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       )}
                     </div>
                   )}
+
+                  {openPopover === 'danmaku' && (
+                    <div className={isDrawerPopover ? 'w-full flex-1 min-h-0 flex flex-col' : 'w-64'}>
+                      <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between text-[11px] text-white/60 shrink-0">
+                        <span className="font-medium text-white/85">弹幕设置</span>
+                        <button
+                          type="button"
+                          onClick={() => setOpenPopover(null)}
+                          className="text-white/60 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <DanmakuStylePane
+                        enabled={danmaku.enabled}
+                        onEnabledChange={danmaku.setEnabled}
+                        style={danmaku.style}
+                        onStyleChange={danmaku.setStyle}
+                        count={danmaku.count}
+                        matchedLabel={
+                          danmaku.matched
+                            ? `已匹配 ${danmaku.count} 条`
+                            : danmaku.configured
+                              ? '未匹配'
+                              : '未配置 API'
+                        }
+                      />
+                    </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -3143,6 +3183,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         {showSubBlueDot && (
                           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#38BDF8] ring-2 ring-black/60 pointer-events-none" />
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => togglePopover('danmaku')}
+                        title="弹幕设置"
+                        className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          openPopover === 'danmaku' || danmaku.enabled
+                            ? 'bg-[#0A84FF] text-white'
+                            : 'bg-white/15 text-white/70'
+                        }`}
+                      >
+                        弹幕
                       </button>
                       <button
                         type="button"
@@ -3321,6 +3373,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         </button>
                         <button
                           type="button"
+                          onClick={() => togglePopover('danmaku')}
+                          title="弹幕设置"
+                          className={`px-2 py-0.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            openPopover === 'danmaku' || danmaku.enabled
+                              ? 'bg-[#0A84FF] text-white'
+                              : 'bg-white/10 hover:bg-white/20 text-white/70'
+                          }`}
+                        >
+                          弹幕
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             if (document.fullscreenElement) {
                               document.exitFullscreen().catch(() => {});
@@ -3468,6 +3532,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         {showSubBlueDot && (
                           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#38BDF8] ring-2 ring-black/60 pointer-events-none" />
                         )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => togglePopover('danmaku')}
+                        title="弹幕设置"
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
+                          openPopover === 'danmaku' || danmaku.enabled
+                            ? 'bg-[#0A84FF] text-white'
+                            : 'bg-white/10 hover:bg-white/20 text-white/70'
+                        }`}
+                      >
+                        弹幕{danmaku.count > 0 ? `(${danmaku.count})` : ''}
                       </button>
 
                       {/* Aspect Fit */}

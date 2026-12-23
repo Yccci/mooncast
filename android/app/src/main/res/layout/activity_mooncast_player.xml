@@ -12,6 +12,13 @@
         android:layout_height="match_parent"
         android:background="@color/black" />
 
+    <com.mooncast.player.danmaku.DanmakuOverlayView
+        android:id="@+id/danmaku_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false" />
+
     <FrameLayout
         android:id="@+id/gesture_container"
         android:layout_width="match_parent"

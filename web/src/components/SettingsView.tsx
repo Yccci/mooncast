@@ -95,6 +95,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
   const [tmdbProxy, setTmdbProxy] = useState('');
   const [testingProxy, setTestingProxy] = useState(false);
   const [pansouProxy, setPansouProxy] = useState('');
+  const [danmuEnabled, setDanmuEnabled] = useState(true);
+  const [danmuApiBase, setDanmuApiBase] = useState('');
+  const [danmuApiToken, setDanmuApiToken] = useState('');
   const [logRetentionDays, setLogRetentionDays] = useState('14');
   const [allowRegister, setAllowRegister] = useState(false);
   const [tmpQuarkPath, setTmpQuarkPath] = useState('/_MoonCast_Tmp');
@@ -227,6 +230,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
       setTmdbLanguage(s.tmdb_language || 'zh-CN');
       setTmdbProxy(s.tmdb_proxy_url || '');
       setPansouProxy(s.pansou_proxy || '');
+      setDanmuEnabled(s.danmu_enabled !== false);
+      setDanmuApiBase(s.danmu_api_base || '');
+      setDanmuApiToken('');
       setLogRetentionDays(s.log_retention_days || '14');
       setAllowRegister(s.allow_register);
       setTmpQuarkPath(s.tmp_quark_path || '/_MoonCast_Tmp');
@@ -603,6 +609,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
         tmdb_language: tmdbLanguage,
         tmdb_proxy_url: tmdbProxy,
         pansou_proxy: pansouProxy,
+        danmu_enabled: danmuEnabled,
+        danmu_api_base: danmuApiBase.trim(),
+        danmu_api_token: danmuApiToken.trim() || undefined,
         log_retention_days: logRetentionDays,
         allow_register: allowRegister,
         tmp_quark_path: tmpQuarkPath,
@@ -1506,6 +1515,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify }) => {
                 <div className="flex items-end justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
                     {savingSys ? '保存中...' : '保存搜索与日志'}
+                  </MacButton>
+                </div>
+              </form>
+            </section>
+
+            {/* 弹幕 API：只在网页管理端配置，三端播放器自动走月映代理 */}
+            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="w-10 h-10 rounded-2xl bg-sky-500/12 text-sky-500 flex items-center justify-center shrink-0">
+                    <Tv className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-[15px] font-semibold">弹幕 API</h3>
+                    <p className="text-[12px] text-[var(--text-secondary)]">
+                      配置一次即可。网页 / Android / 桌面播放器播到对应剧集时自动向月映拉取弹幕 JSON，客户端不用再填地址。
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] self-start sm:self-auto">
+                  <span>启用弹幕</span>
+                  <MacSwitch checked={danmuEnabled} onChange={setDanmuEnabled} />
+                </div>
+              </div>
+              <form onSubmit={handleSaveSys} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">danmu_api 服务地址</label>
+                  <input
+                    type="text"
+                    value={danmuApiBase}
+                    onChange={(e) => setDanmuApiBase(e.target.value)}
+                    placeholder="http://127.0.0.1:9321"
+                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">
+                    Token{settings.has_danmu_token ? `（${settings.danmu_token_preview || '已配置'}）` : ''}
+                  </label>
+                  <input
+                    type="password"
+                    value={danmuApiToken}
+                    onChange={(e) => setDanmuApiToken(e.target.value)}
+                    placeholder={settings.has_danmu_token ? '留空则保持原 Token' : '可选，如 87654321'}
+                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="sm:col-span-3 flex justify-end">
+                  <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
+                    {savingSys ? '保存中...' : '保存弹幕配置'}
                   </MacButton>
                 </div>
               </form>

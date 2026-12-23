@@ -8,6 +8,8 @@ import type {
   CacheClearScope,
   CachedSubtitleRec,
   CloudSubtitle,
+  DanmakuLoadResult,
+  DanmakuStatus,
   DoubanCategoryResponse,
   DoubanHomeResponse,
   InspectResult,
@@ -472,6 +474,12 @@ export const api = {
   upsertSkipMarks: (payload: SkipMark) =>
     request<SkipMark>('/api/v1/skipmarks', { method: 'PUT', body: JSON.stringify(payload) }),
 
+  getDanmakuStatus: () => request<DanmakuStatus>('/api/v1/danmaku/status'),
+  loadDanmaku: (payload: { title?: string; file_name?: string }) =>
+    request<DanmakuLoadResult>('/api/v1/danmaku/load', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getSettings: () => request<SettingsResponse>('/api/v1/settings'),
   updateSettings: (payload: Record<string, unknown>) =>
     request<{ ok: boolean }>('/api/v1/settings', { method: 'PUT', body: JSON.stringify(payload) }),

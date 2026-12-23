@@ -3,9 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"time"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,18 +14,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/bcrypt"
 
+	"mooncast/internal/danmaku"
 	"mooncast/internal/database"
 	"mooncast/internal/domain"
 	"mooncast/internal/douban"
 	"mooncast/internal/httpx"
 	"mooncast/internal/lifecycle"
-	"mooncast/internal/netutil"
 	"mooncast/internal/logger"
+	"mooncast/internal/netutil"
 	"mooncast/internal/pansou"
 	"mooncast/internal/quark"
 	"mooncast/internal/room"
@@ -45,28 +46,29 @@ var (
 )
 
 type Handler struct {
-	db        *database.DB
-	dataDir   string
-	auth      *Auth
-	quark     *quark.Client
-	tv        *quark.TVService
-	play      *quark.PlayService
-	pansou    *pansou.Facade
-	douban    *douban.Service
-	scraper   *scraper.Service
-	lifecycle *lifecycle.Service
-	tracker   *tracker.Scheduler
-	subtitle  *subtitle.Service
-	roomHub      *room.Hub
-	logMgr       *logger.Manager
-	log          *slog.Logger
-	loginLimiter           *loginRateLimiter
-	ipLimiter              *ipRateLimiter
-	captchas               *captchaStore
-	tvQR                   *tvQRStore
-	giteeAPIBase           string
-	giteeHTTPClient        *http.Client
-	posterBackfillInflight sync.Map
+	db                       *database.DB
+	dataDir                  string
+	auth                     *Auth
+	quark                    *quark.Client
+	tv                       *quark.TVService
+	play                     *quark.PlayService
+	pansou                   *pansou.Facade
+	douban                   *douban.Service
+	scraper                  *scraper.Service
+	lifecycle                *lifecycle.Service
+	tracker                  *tracker.Scheduler
+	subtitle                 *subtitle.Service
+	danmaku                  *danmaku.Service
+	roomHub                  *room.Hub
+	logMgr                   *logger.Manager
+	log                      *slog.Logger
+	loginLimiter             *loginRateLimiter
+	ipLimiter                *ipRateLimiter
+	captchas                 *captchaStore
+	tvQR                     *tvQRStore
+	giteeAPIBase             string
+	giteeHTTPClient          *http.Client
+	posterBackfillInflight   sync.Map
 	overviewBackfillInflight sync.Map
 	overviewBackfillLast     sync.Map
 	playAuditOnce            sync.Once
@@ -92,18 +94,19 @@ func NewHandler(
 ) *Handler {
 	handlerErrLog = log
 	return &Handler{
-		db:        db,
-		dataDir:   dataDir,
-		auth:      auth,
-		quark:     q,
-		tv:        tv,
-		play:      play,
-		pansou:    ps,
-		douban:    dbSvc,
-		scraper:   sc,
-		lifecycle: lc,
-		tracker:   tr,
-		subtitle:  sub,
+		db:           db,
+		dataDir:      dataDir,
+		auth:         auth,
+		quark:        q,
+		tv:           tv,
+		play:         play,
+		pansou:       ps,
+		douban:       dbSvc,
+		scraper:      sc,
+		lifecycle:    lc,
+		tracker:      tr,
+		subtitle:     sub,
+		danmaku:      danmaku.NewService(db, log),
 		roomHub:      roomHub,
 		logMgr:       logMgr,
 		log:          log,
@@ -198,6 +201,27 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 		"version": updater.Version,
 		"commit":  updater.Commit,
 	})
+}
+
+func (h *Handler) danmakuStatus(w http.ResponseWriter, r *http.Request) {
+	if h.danmaku == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "configured": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.danmaku.Status(r.Context()))
+}
+
+func (h *Handler) loadDanmaku(w http.ResponseWriter, r *http.Request) {
+	if h.danmaku == nil {
+		writeJSON(w, http.StatusOK, danmaku.LoadResult{Comments: []danmaku.Comment{}})
+		return
+	}
+	var body danmaku.LoadRequest
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
+		return
+	}
+	writeJSON(w, http.StatusOK, h.danmaku.Load(r.Context(), body))
 }
 
 func (h *Handler) publicStats(w http.ResponseWriter, r *http.Request) {
@@ -322,7 +346,6 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	h.auth.ClearAuthCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
-
 
 func writeRawJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1122,7 +1145,6 @@ func (h *Handler) getLibraryItem(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, item)
 }
-
 
 func (h *Handler) ensureLibrarySub(ctx context.Context, userID int64, item *database.MediaItem, enabled bool) (*database.TVSubscription, error) {
 	sub, err := h.db.GetSubscriptionByMediaItem(ctx, userID, item.ID)
@@ -2006,7 +2028,6 @@ func (h *Handler) backfillHistoryPosters(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-
 func extractEpisodeNum(name string) int {
 	if _, ep := scraper.ParseEpisodeNumbers(name); ep > 0 {
 		return ep
@@ -2295,14 +2316,14 @@ func (h *Handler) switchSourceAndPlay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"session":          prep.Session,
-		"play":             prep.Play,
-		"subtitles":        prep.Subtitles,
-		"matched_fid":      chosenFID,
-		"matched_name":     chosenName,
-		"matched_episode":  targetEp,
-		"resume_sec":       body.PositionSec,
-		"share_files":      insp.Files,
+		"session":         prep.Session,
+		"play":            prep.Play,
+		"subtitles":       prep.Subtitles,
+		"matched_fid":     chosenFID,
+		"matched_name":    chosenName,
+		"matched_episode": targetEp,
+		"resume_sec":      body.PositionSec,
+		"share_files":     insp.Files,
 	})
 }
 
@@ -2586,8 +2607,6 @@ func (h *Handler) updateCachedSubtitleOffset(w http.ResponseWriter, r *http.Requ
 
 // ---- Admin Settings ----
 
-
-
 func (h *Handler) probeUpdateNodes(w http.ResponseWriter, r *http.Request) {
 	nodes := updater.ProbeNodes(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"nodes": nodes})
@@ -2801,7 +2820,22 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"pansou_enabled_plugins": enabledPlugins,
 		"pansou_all_plugins":     h.pansou.ListAllRegisteredPluginNames(),
 		"pansou_channels_count":  len(channels),
+		"danmu_enabled":          all["danmu_enabled"] != "0",
+		"danmu_api_base":         strings.TrimSpace(all["danmu_api_base"]),
+		"has_danmu_token":        strings.TrimSpace(all["danmu_api_token"]) != "",
+		"danmu_token_preview":    maskDanmuToken(all["danmu_api_token"]),
 	})
+}
+
+func maskDanmuToken(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	if len(v) <= 4 {
+		return "已配置"
+	}
+	return v[:2] + strings.Repeat("*", min(8, len(v)-4)) + v[len(v)-2:]
 }
 
 func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -2827,6 +2861,9 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		GuestMaxResolution   *string   `json:"guest_max_resolution"`
 		PreviewCacheHours    *string   `json:"preview_cache_hours"`
 		PreviewCacheMaxGB    *string   `json:"preview_cache_max_gb"`
+		DanmuEnabled         *bool     `json:"danmu_enabled"`
+		DanmuAPIBase         *string   `json:"danmu_api_base"`
+		DanmuAPIToken        *string   `json:"danmu_api_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
@@ -2940,6 +2977,23 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		raw, _ := json.Marshal(body.PanSouEnabledPlugins)
 		kv["pansou_plugins"] = string(raw)
 		needPanSouReload = true
+	}
+	if body.DanmuEnabled != nil {
+		if *body.DanmuEnabled {
+			kv["danmu_enabled"] = "1"
+		} else {
+			kv["danmu_enabled"] = "0"
+		}
+	}
+	if body.DanmuAPIBase != nil {
+		base := strings.TrimRight(strings.TrimSpace(*body.DanmuAPIBase), "/")
+		kv["danmu_api_base"] = base
+	}
+	if body.DanmuAPIToken != nil {
+		tok := strings.TrimSpace(*body.DanmuAPIToken)
+		if tok != "" {
+			kv["danmu_api_token"] = tok
+		}
 	}
 	if len(kv) > 0 {
 		if err := h.db.SetSettingsBatch(r.Context(), kv); err != nil {
@@ -3083,7 +3137,6 @@ func (h *Handler) cleanupTmp(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cleaned": cleaned})
 }
-
 
 // ---- Douban Discovery & Poster Proxy ----
 

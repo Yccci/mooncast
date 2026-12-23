@@ -44,6 +44,7 @@ class MobileVodController(
     private val btnRefresh: TextView = root.findViewById(R.id.btn_refresh)
     private val btnQuality: TextView = root.findViewById(R.id.btn_quality)
     private val btnSubtitle: TextView = root.findViewById(R.id.btn_subtitle)
+    private val btnDanmaku: TextView = root.findViewById(R.id.btn_danmaku)
     private val btnAudio: TextView = root.findViewById(R.id.btn_audio)
     private val btnVideo: TextView = root.findViewById(R.id.btn_video)
     private val btnEpisode: TextView = root.findViewById(R.id.btn_episode)
@@ -155,9 +156,20 @@ class MobileVodController(
         btnLoop?.setOnClickListener { toggleLoop() }
         btnQuality.setOnClickListener { callbacks?.onQuality() }
         btnSubtitle.setOnClickListener { showTracks(TrackKind.TEXT) }
+        btnDanmaku.setOnClickListener { callbacks?.onDanmakuToggle() }
+        btnDanmaku.setOnLongClickListener {
+            callbacks?.onDanmakuSettings()
+            true
+        }
         btnAudio.setOnClickListener { showTracks(TrackKind.AUDIO) }
         btnVideo.setOnClickListener { showTracks(TrackKind.VIDEO) }
         btnEpisode.setOnClickListener { callbacks?.onEpisode() }
+    }
+
+    override fun setDanmakuLabel(on: Boolean) {
+        btnDanmaku.text = activity.getString(
+            if (on) R.string.player_danmaku_on else R.string.player_danmaku_off
+        )
     }
 
     private fun bindSeek() {

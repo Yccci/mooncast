@@ -113,6 +113,10 @@ func NewRouter(h *Handler) http.Handler {
 			pub.Get("/subtitles/cached", h.listCachedSubtitles)
 			pub.Get("/subtitles/cached/{id}/content", h.getCachedSubtitleContent)
 			pub.Patch("/subtitles/cached/{id}/offset", h.updateCachedSubtitleOffset)
+
+			// 弹幕：地址只在网页管理端配置，播放端一律走月映代理拿 JSON。
+			pub.Get("/danmaku/status", h.danmakuStatus)
+			pub.Post("/danmaku/load", h.loadDanmaku)
 		})
 
 		// 2. 登录用户路由（RequireUser：普通用户与管理员完全平等享有独立个人影库、追更、历史与跳过标记）

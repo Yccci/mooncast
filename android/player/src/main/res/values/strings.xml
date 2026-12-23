@@ -11,6 +11,15 @@
     <string name="player_loop_off">单集</string>
     <string name="player_quality">画质</string>
     <string name="player_subtitle">字幕</string>
+    <string name="player_danmaku">弹幕</string>
+    <string name="player_danmaku_on">弹幕开</string>
+    <string name="player_danmaku_off">弹幕关</string>
+    <string name="player_danmaku_settings">弹幕设置</string>
+    <string name="player_danmaku_font">字体大小</string>
+    <string name="player_danmaku_area">显示区域</string>
+    <string name="player_danmaku_speed">滚动速度</string>
+    <string name="player_danmaku_opacity">不透明度</string>
+    <string name="player_danmaku_long_press_hint">长按可调字号、区域、速度</string>
     <string name="player_audio">音轨</string>
     <string name="player_video">视轨</string>
     <string name="player_episodes">选集</string>

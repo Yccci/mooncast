@@ -154,6 +154,27 @@ class PrefsStore(context: Context) {
         get() = normalizeDefaultQuality(plainPrefs.getString(KEY_DEFAULT_QUALITY, null))
         set(value) = plainPrefs.edit().putString(KEY_DEFAULT_QUALITY, normalizeDefaultQuality(value)).apply()
 
+    /** Local overlay toggle only. Danmaku API URL is configured on the MoonCast web admin. */
+    var danmakuEnabled: Boolean
+        get() = plainPrefs.getBoolean(KEY_DANMAKU_ENABLED, true)
+        set(value) = plainPrefs.edit().putBoolean(KEY_DANMAKU_ENABLED, value).apply()
+
+    var danmakuFontScale: Float
+        get() = clampedFloat(KEY_DANMAKU_FONT_SCALE, 1f, 0.6f, 2f)
+        set(value) = plainPrefs.edit().putFloat(KEY_DANMAKU_FONT_SCALE, value.coerceIn(0.6f, 2f)).apply()
+
+    var danmakuArea: Float
+        get() = clampedFloat(KEY_DANMAKU_AREA, 0.5f, 0.25f, 1f)
+        set(value) = plainPrefs.edit().putFloat(KEY_DANMAKU_AREA, value.coerceIn(0.25f, 1f)).apply()
+
+    var danmakuSpeed: Float
+        get() = clampedFloat(KEY_DANMAKU_SPEED, 1f, 0.5f, 2f)
+        set(value) = plainPrefs.edit().putFloat(KEY_DANMAKU_SPEED, value.coerceIn(0.5f, 2f)).apply()
+
+    var danmakuOpacity: Float
+        get() = clampedFloat(KEY_DANMAKU_OPACITY, 0.9f, 0.2f, 1f)
+        set(value) = plainPrefs.edit().putFloat(KEY_DANMAKU_OPACITY, value.coerceIn(0.2f, 1f)).apply()
+
     /** 0 表示自动（常规手机 8 线程，低内存或 TV 6 线程），否则为手动指定 4/6/8/12。 */
     var proxyThreads: Int
         get() = plainPrefs.getInt(KEY_PROXY_THREADS, 0).let {
@@ -218,6 +239,11 @@ class PrefsStore(context: Context) {
     /** 由 productFlavor 的 BuildConfig.IS_TV 决定，不再提供运行时切换。 */
     fun isTvMode(): Boolean = BuildConfig.IS_TV
 
+    private fun clampedFloat(key: String, default: Float, min: Float, max: Float): Float {
+        val v = plainPrefs.getFloat(key, default)
+        return if (v.isFinite()) v.coerceIn(min, max) else default
+    }
+
     companion object {
         private const val KEY_SUBSCRIPTION_URL = "subscription_url"
         private const val KEY_SUB_USER_TOUCHED = "subscription_user_touched"
@@ -245,6 +271,11 @@ class PrefsStore(context: Context) {
         private const val KEY_DECODE_AUTO_MIGRATED = "decode_mode_auto_migrated_v153"
         private const val KEY_PROXY_THREADS = "proxy_threads"
         private const val KEY_DEFAULT_QUALITY = "default_quality"
+        private const val KEY_DANMAKU_ENABLED = "danmaku_overlay_enabled"
+        private const val KEY_DANMAKU_FONT_SCALE = "danmaku_font_scale"
+        private const val KEY_DANMAKU_AREA = "danmaku_area"
+        private const val KEY_DANMAKU_SPEED = "danmaku_speed"
+        private const val KEY_DANMAKU_OPACITY = "danmaku_opacity"
 
         fun normalizeDefaultQuality(raw: String?): String {
             return when (raw?.trim()?.lowercase()) {

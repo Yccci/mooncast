@@ -147,6 +147,25 @@ data class CloudSubtitle(
     val url: String
 ) : Serializable
 
+data class DanmakuComment(
+    val time: Double,
+    val mode: Int,
+    val color: Int,
+    val text: String
+)
+
+data class DanmakuLoadResult(
+    val enabled: Boolean,
+    val configured: Boolean,
+    val matched: Boolean,
+    val animeTitle: String,
+    val episodeTitle: String,
+    val episodeId: Long,
+    val count: Int,
+    val comments: List<DanmakuComment>,
+    val message: String
+)
+
 data class OnlineSubtitleCandidate(
     val url: String,
     val name: String,

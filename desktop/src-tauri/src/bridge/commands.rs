@@ -3,7 +3,9 @@ use tauri::{Manager, State, Theme, WebviewWindow};
 
 use crate::config::models::{version_code, ColorToneMode, VERSION_NAME};
 use crate::config::{normalize_base_url, origin_of, DecoderMode, DolbyVisionPolicy};
-use crate::network::{CachedSubtitleRec, OnlineSubtitleItem, ProbeReport, ResolveResult};
+use crate::network::{
+    CachedSubtitleRec, DanmakuLoadResult, OnlineSubtitleItem, ProbeReport, ResolveResult,
+};
 use crate::player::{PlaybackState, PlayerLaunchArgs};
 use crate::state::AppState;
 use crate::ui::{MainWindowController, NativeSettingsWindow, PlayerHudWindow};
@@ -729,4 +731,57 @@ pub async fn hud_set_sub_scale(
 ) -> Result<(), String> {
     ensure_local_shell(&window)?;
     state.coordinator.set_sub_scale(scale).await
+}
+
+#[tauri::command]
+pub async fn hud_get_danmaku(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<DanmakuLoadResult, String> {
+    ensure_local_shell(&window)?;
+    Ok(state.coordinator.get_danmaku().await)
+}
+
+#[tauri::command]
+pub async fn hud_reload_danmaku(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<DanmakuLoadResult, String> {
+    ensure_local_shell(&window)?;
+    state.coordinator.reload_danmaku().await
+}
+
+#[tauri::command]
+pub async fn hud_toggle_danmaku(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    ensure_local_shell(&window)?;
+    Ok(state.coordinator.toggle_danmaku().await)
+}
+
+#[tauri::command]
+pub async fn hud_set_danmaku_on(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    on: bool,
+) -> Result<bool, String> {
+    ensure_local_shell(&window)?;
+    Ok(state.coordinator.set_danmaku_on(on).await)
+}
+
+#[tauri::command]
+pub async fn hud_set_danmaku_style(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    font_scale: f64,
+    area: f64,
+    speed: f64,
+    opacity: f64,
+) -> Result<(), String> {
+    ensure_local_shell(&window)?;
+    state
+        .coordinator
+        .set_danmaku_style(font_scale, area, speed, opacity)
+        .await
 }
