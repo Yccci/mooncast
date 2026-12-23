@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   Bell,
   Clock,
-  FolderOpen,
   Link2,
   Plus,
   RefreshCw,
@@ -19,6 +18,7 @@ import { ReplaceSourceModal } from './ReplaceSourceModal';
 
 interface SubscriptionsViewProps {
   isAdmin?: boolean;
+  scheduleOnly?: boolean;
   refreshTrigger?: number;
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
   onOpenLibrary?: () => void;
@@ -36,10 +36,12 @@ const WEEK_DAYS = [
 
 export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
   isAdmin = false,
+  scheduleOnly = false,
   refreshTrigger = 0,
   onNotify,
   onOpenLibrary,
 }) => {
+  const [filter, setFilter] = useState<'all' | 'invalid' | 'paused'>("all");
   const [subs, setSubs] = useState<TVSubscription[]>([]);
   const [schedules, setSchedules] = useState<TrackSchedule[]>([
     { mode: 'daily', days: [], time: '03:00' },
@@ -58,7 +60,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
 
   const formatSubStatus = (sub: TVSubscription): string => {
     if (isSourceInvalid(sub)) {
-      return '原分享链接已失效，请点击「换源续追」绑定新源';
+      return '片源已失效';
     }
     const raw = (sub.last_status || '').trim();
     if (!raw) return '等待检查更新';
@@ -77,7 +79,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
     if (!silent) setLoading(true);
     try {
       const [subList, schedRes] = await Promise.all([
-        api.listSubscriptions(),
+        scheduleOnly ? Promise.resolve([] as TVSubscription[]) : api.listSubscriptions(),
         api.getTrackSchedule(),
       ]);
       setSubs(subList || []);
@@ -94,7 +96,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
 
   useEffect(() => {
     load(refreshTrigger > 0 && subs.length > 0);
-  }, [refreshTrigger]);
+  }, [refreshTrigger, scheduleOnly]);
 
   const addSchedule = () => {
     setSchedules((prev) => [...prev, { mode: 'daily', days: [], time: '20:00' }]);
@@ -227,41 +229,29 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
           </span>
         </div>
       )}
+      {!scheduleOnly && (<>
       {/* Header + Run All */}
-      <div className="bento-card rounded-3xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-[18px] font-bold flex items-center gap-2">
             <Tv className="w-5 h-5 text-[#2563EB] shrink-0" />
-            <span>追更剧集与定时自动刷新</span>
+            <span>追更</span>
           </h2>
-          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-            在影库或收藏文件夹时开启追更即可自动绑定子文件夹，无需手动建任务；下方可设置每天或每周自动刷新时间。
-          </p>
+          <p className="text-[12px] text-[var(--text-secondary)] mt-1">自动追更{scheduleEnabled ? '已开启' : '已暂停'}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {isAdmin ? (
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] font-medium whitespace-nowrap">
-              <span>定时自动追更</span>
-              <MacSwitch
-                checked={scheduleEnabled}
-                disabled={savingSchedule}
-                onChange={handleToggleScheduleEnabled}
-              />
-            </div>
-          ) : (
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full subtle-chip text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
-              <span>定时自动追更：{scheduleEnabled ? '已开启' : '已暂停'}</span>
-            </div>
-          )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <MacButton variant="primary" size="sm" onClick={handleRunAll} disabled={runningAll}>
             <RefreshCw className={`w-3.5 h-3.5 ${runningAll ? 'animate-spin' : ''}`} />
-            {runningAll ? '巡检中...' : '全部检查更新'}
+            {runningAll ? '检查中…' : '检查更新'}
           </MacButton>
         </div>
       </div>
 
-      {/* Visual Scheduler (No Cron needed) */}
-      <section className="bento-card rounded-3xl p-5 space-y-3">
+      </>)}
+      {/* Administrator schedule settings */}
+      {scheduleOnly && isAdmin && (
+      <section className="bento-card rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between gap-3"><h2 className="text-[16px] font-semibold">自动追更</h2><MacSwitch checked={scheduleEnabled} disabled={savingSchedule || loading} onChange={handleToggleScheduleEnabled} /></div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-[14px] font-bold">
             <Clock className="w-4 h-4 text-[#2563EB]" />
@@ -382,22 +372,28 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
             </div>
           ))}
         </div>
-      </section>
+      </section>)}
 
+      {!scheduleOnly && (<>
+      <div className="flex flex-wrap gap-2" aria-label="追更筛选">
+        {([{id: "all", label: `全部 (${subs.length})`}, {id: "invalid", label: `需处理 (${subs.filter(isSourceInvalid).length})`}, {id: "paused", label: "已暂停"}] as const).map(opt => (
+          <button key={opt.id} type="button" aria-pressed={filter === opt.id} onClick={() => setFilter(opt.id)} className={`px-3 py-1.5 rounded-lg text-[13px] cursor-pointer ${filter === opt.id ? "bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]" : "text-[var(--text-secondary)]"}`}>{opt.label}</button>
+        ))}
+      </div>
       {/* Tracked Series Dashboard */}
       {loading ? (
         <div className="bento-card rounded-3xl py-16 text-center text-[13px] text-[var(--text-tertiary)]">
           加载追更列表中...
         </div>
-      ) : subs.length === 0 ? (
+      ) : subs.filter(sub => filter === "all" || (filter === "invalid" ? isSourceInvalid(sub) : !sub.enabled)).length === 0 ? (
         <div className="bento-card rounded-3xl py-16 text-center space-y-2 text-[var(--text-tertiary)]">
           <Bell className="w-8 h-8 mx-auto opacity-40" />
-          <div className="text-[13px]">暂无追更剧集</div>
-          <div className="text-[11px]">请先在「搜片」收藏喜欢的子文件夹，然后在「影库」详情中点击「开启追更」</div>
+          <div className="text-[13px]">{filter === "all" ? "暂无追更剧集" : "暂无符合条件的剧集"}</div>
+          {filter === "all" && <div className="text-[12px]">在影库详情中开启追更</div>}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-w-0">
-          {subs.map((sub, i) => {
+        <div className="divide-y divide-[var(--border-hairline)] min-w-0">
+          {subs.filter(sub => filter === "all" || (filter === "invalid" ? isSourceInvalid(sub) : !sub.enabled)).slice().sort((a,b) => Number(isSourceInvalid(b)) - Number(isSourceInvalid(a))).map((sub, i) => {
             const invalid = isSourceInvalid(sub);
             return (
               <motion.div
@@ -405,8 +401,8 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: i * 0.03 }}
-                className={`bento-card rounded-2xl p-4 space-y-3 min-w-0 overflow-hidden ${
-                  invalid ? 'border border-rose-500/35 bg-rose-500/[0.03]' : ''
+                className={`py-4 px-2 space-y-2 min-w-0 ${
+                  invalid ? 'bg-rose-500/[0.03]' : ''
                 }`}
               >
                 <div className="flex items-start justify-between gap-3 min-w-0">
@@ -419,18 +415,12 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                           源已失效 · 需换源
                         </span>
                       )}
-                      {sub.share_sub_path && (
-                        <div className="inline-flex items-center gap-1 text-[11px] text-[#2563EB] dark:text-[#60A5FA] bg-[#2563EB]/10 px-2 py-0.5 rounded-full max-w-full min-w-0">
-                          <FolderOpen className="w-3 h-3 shrink-0" />
-                          <span className="truncate">{sub.share_sub_path}</span>
-                        </div>
-                      )}
                     </div>
                   </div>
                   <MacSwitch checked={sub.enabled} onChange={(v) => handleToggle(sub, v)} />
                 </div>
 
-                <div className="flex flex-col gap-2.5 pt-2.5 border-t border-[var(--border-hairline)] min-w-0">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
                   <div
                     title={sub.last_status || ''}
                     className={`text-[11px] leading-relaxed break-all line-clamp-2 min-w-0 w-full ${
@@ -439,7 +429,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                         : 'text-[var(--text-secondary)]'
                     }`}
                   >
-                    {formatSubStatus(sub)}
+                    {(sub.last_episode_count ?? 0) > 0 ? `已收录 ${sub.last_episode_count} 集 · ` : ''}{formatSubStatus(sub)}
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-1.5 w-full">
                     {invalid ? (
@@ -449,7 +439,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
                         onClick={() => setReplaceTarget(sub)}
                       >
                         <Link2 className="w-3 h-3" />
-                        换源续追
+                        更换片源
                       </MacButton>
                     ) : (
                       <MacButton
@@ -483,6 +473,8 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
           })}
         </div>
       )}
+
+      </>)}
 
       <ReplaceSourceModal
         open={Boolean(replaceTarget)}

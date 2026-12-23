@@ -11,7 +11,6 @@ import {
   KeyRound,
   ChevronRight,
   Clock,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { api, ApiError, formatBytes } from '../api';
@@ -65,13 +64,14 @@ const SKELETON_TITLE_WIDTHS = [
   'w-2/3 sm:w-64',
 ] as const;
 
-type SearchResultFilter = 'all' | 'smooth' | '4k' | 'dolby' | 'latest';
+type SearchResultFilter = 'all' | 'smooth' | '4k' | 'hdr' | 'dolby' | 'latest';
 
 const SEARCH_FILTER_OPTIONS: ReadonlyArray<{ id: SearchResultFilter; label: string }> = [
   { id: 'all', label: '综合推荐' },
   { id: 'smooth', label: '流畅优先 (<15GB)' },
   { id: '4k', label: '4K 高码' },
-  { id: 'dolby', label: 'HDR / 杜比视界' },
+  { id: 'hdr', label: 'HDR' },
+  { id: 'dolby', label: '杜比视界' },
   { id: 'latest', label: '最新更新' },
 ];
 
@@ -227,29 +227,18 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
   );
 
   return (
-    <div className="bento-card rounded-2xl overflow-hidden">
-      <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="rounded-xl border border-[var(--border-hairline)] overflow-hidden">
+      <div className="p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="min-w-0 flex-1 cursor-pointer" onClick={() => onToggleInspect(item)}>
           <div className="flex items-center gap-2 flex-wrap">
             <h3 className="text-[14px] sm:text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
               {item.title}
             </h3>
             <PanTypeBadge item={item} />
-            {item.password && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-amber-500/12 text-amber-600 dark:text-amber-300 border border-amber-500/20">
-                <KeyRound className="w-3 h-3" /> {item.password}
-              </span>
-            )}
           </div>
           <div className="mt-2 flex items-center flex-wrap gap-1.5">
-            {item.verified && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 whitespace-nowrap shrink-0">
-                <ShieldCheck className="w-3 h-3" />
-                已验活
-              </span>
-            )}
             {typeof item.share_size === 'number' && item.share_size > 0 && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-violet-500/12 text-violet-700 dark:text-violet-300 tabular-nums whitespace-nowrap shrink-0">
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-secondary)] tabular-nums whitespace-nowrap shrink-0">
                 {typeof item.episode_count === 'number' &&
                 item.episode_count > 1 &&
                 typeof item.unit_size_bytes === 'number' &&
@@ -263,7 +252,7 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
             {typeof item.season_span === 'number' &&
               item.season_span >= 2 &&
               !item.tags?.some((tg) => /^全\d+季$/.test(tg)) && (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 whitespace-nowrap shrink-0">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-secondary)] whitespace-nowrap shrink-0">
                   全 {item.season_span} 季
                 </span>
               )}
@@ -293,7 +282,7 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
             className="h-8"
           >
             <FolderOpen className="w-3.5 h-3.5" />
-            {isExpanded ? '收起选集' : '展开选集'}
+            {isExpanded ? '收起' : '查看片源'}
             <span
               className={`inline-flex transition-transform duration-150 ${
                 isExpanded ? 'rotate-90' : ''
@@ -306,7 +295,8 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
           <button
             type="button"
             onClick={() => onCopy(item)}
-            title={item.password ? `复制链接与提取码 (${item.password})` : '复制夸克分享链接'}
+            aria-label="复制分享链接"
+            title={item.password ? `复制链接与提取码 (${item.password})` : '复制分享链接'}
             className={`h-8 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
               isCopied
                 ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
@@ -321,7 +311,7 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
             ) : (
               <span className="inline-flex items-center gap-1">
                 <Copy className="w-3.5 h-3.5" />
-                复制链接
+                <span className="sr-only">复制链接</span>
               </span>
             )}
           </button>
@@ -333,7 +323,7 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
           {isInspecting ? (
             <div className="flex items-center gap-2 py-3 text-[12px] text-[var(--text-secondary)]">
               <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
-              正在读取夸克分享文件目录...
+              正在读取片源…
             </div>
           ) : (
             <ShareFileBrowser
@@ -1110,8 +1100,11 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         .sort((a, b) => getSortTotalBytes(b) - getSortTotalBytes(a));
     }
 
+    if (resultFilter === 'hdr') {
+      return items.filter((it) => /hdr|hlg/i.test(searchText(it)));
+    }
     if (resultFilter === 'dolby') {
-      return items.filter((it) => /杜比|dovi|dolby|hdr/i.test(searchText(it)));
+      return items.filter((it) => /杜比视界|dovi|dolby[ ._-]*vision|\bDV\b/i.test(searchText(it)));
     }
 
     if (resultFilter === 'latest') {

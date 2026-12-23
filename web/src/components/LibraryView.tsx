@@ -736,9 +736,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       ) : items.length === 0 ? (
         <div className="bento-card rounded-3xl py-20 text-center space-y-2">
           <Film className="w-10 h-10 text-[var(--text-tertiary)] mx-auto" />
-          <p className="text-[14px] text-[var(--text-secondary)]">个人影库暂无收藏内容</p>
+          <p className="text-[14px] text-[var(--text-secondary)]">暂无收藏</p>
           <p className="text-[12px] text-[var(--text-tertiary)]">
-            去「搜片」展开文件夹点「收藏此文件夹」，或预览时点击「收藏入库」
+            搜索喜欢的影片并收藏
           </p>
         </div>
       ) : (
@@ -751,10 +751,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               transition={{ type: 'spring', stiffness: 400, damping: 30, delay: Math.min(idx * 0.02, 0.3) }}
               whileHover={{ y: -4 }}
               whileTap={{ scale: 0.98 }}
-              onClick={() => handleDirectPlay(item)}
               className="group cursor-pointer text-left"
             >
-              <div className="relative aspect-[2/3] rounded-2xl overflow-hidden bento-card">
+              <div className="relative aspect-[2/3] rounded-lg overflow-hidden bg-[var(--surface-subtle)]">
                 {item.poster_path && !brokenImages[item.poster_path] ? (
                   <img
                     src={item.poster_path}
@@ -774,30 +773,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                 <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25 opacity-0 group-hover:opacity-100 transition-opacity" />
 
-                <div className="absolute top-2 left-2 flex items-center gap-1">
-                  <span className="px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-md text-[10px] text-white font-medium">
-                    {item.media_type === 'tv' ? `${item.episode_count || 1} 集` : '电影'}
-                  </span>
-                  {item.tracking_enabled && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-[#2563EB]/90 text-[9px] text-white font-semibold">
-                      追更
-                    </span>
-                  )}
-                </div>
-
-                {/* Top-right Details / Manage button (⋯) */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openDetail(item.id);
-                  }}
-                  title="详情、选集与管理"
-                  className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 hover:bg-black/80 backdrop-blur-md text-white flex items-center justify-center opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer z-10"
-                >
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
-
+                {item.tracking_enabled && (
+                  <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded-md bg-black/65 text-[10px] text-white">追更</span>
+                )}
+                <button type="button" onClick={() => openDetail(item.id)} aria-label={`查看${item.title}详情`}
+                  className="absolute inset-0 z-[1] cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-blue-400" />
                 {item.rating > 0 && (
                   <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-[10px] text-amber-300 font-semibold flex items-center gap-0.5 group-hover:opacity-0 transition-opacity">
                     <Star className="w-2.5 h-2.5 fill-current" />
@@ -805,32 +785,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </span>
                 )}
 
-                <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <span className="px-2.5 py-1 rounded-full bg-white/92 text-slate-900 text-[11px] font-semibold inline-flex items-center gap-1 shadow-md">
-                    {playingId === item.id ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Play className="w-3 h-3 fill-current" />
-                    )}
-                    立即续播
-                  </span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openDetail(item.id);
-                    }}
-                    className="px-2 py-1 rounded-full bg-black/65 text-white text-[11px] font-medium backdrop-blur-md hover:bg-black/85 cursor-pointer"
-                  >
-                    详情/选集
-                  </button>
-                </div>
+                <button type="button" onClick={() => handleDirectPlay(item)} disabled={playingId === item.id}
+                  aria-label={`播放${item.title}`} title="播放 / 续播"
+                  className="absolute bottom-2 left-2 z-10 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
+                  {playingId === item.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 fill-current" />}
+                </button>
               </div>
 
               <div className="mt-2 px-0.5">
-                <div className="text-[13px] font-semibold truncate">{item.title}</div>
+                <button type="button" onClick={() => openDetail(item.id)} className="block max-w-full text-left text-[13px] font-semibold truncate cursor-pointer hover:text-[#2563EB]">{item.title}</button>
                 <div className="text-[11px] text-[var(--text-tertiary)] truncate">
-                  {item.year || (item.media_type === 'tv' ? '剧集' : '电影')}
+                  {[item.year, item.media_type === 'tv' ? `${item.episode_count || 1} 集` : ''].filter(Boolean).join(' · ') || '电影'}
                 </div>
               </div>
             </motion.div>
@@ -937,36 +902,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </div>
                 )}
 
-                {detail.share_sub_path && (
-                  <div
-                    title={`绑定夸克子目录：${detail.share_sub_path}`}
-                    className="text-[11px] text-[var(--text-tertiary)] truncate"
-                  >
-                    绑定夸克子目录：<span className="text-[var(--text-primary)] font-medium">{detail.share_sub_path}</span>
-                  </div>
-                )}
-
-                {detailSubs.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[11px] font-medium">
-                        <Subtitles className="w-3.5 h-3.5 shrink-0" />
-                        已关联外挂字幕（{detailSubs.length}）
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {detailSubs.map((sub) => (
-                        <span
-                          key={sub.fid}
-                          title={sub.file_name}
-                          className="max-w-full px-2.5 py-1 rounded-xl subtle-chip text-[11px] sm:text-[12px] text-[var(--text-secondary)] inline-flex items-center gap-1.5"
-                        >
-                          <Subtitles className="w-3 h-3 text-emerald-500 shrink-0" />
-                          <span className="break-all sm:truncate">{sub.file_name}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                {(detail.share_sub_path || detailSubs.length > 0) && (
+                  <details className="text-[12px] text-[var(--text-secondary)]">
+                    <summary className="cursor-pointer py-1">文件与字幕</summary>
+                    {detail.share_sub_path && <p className="mt-2 break-all">云盘目录：{detail.share_sub_path}</p>}
+                    {detailSubs.map((sub) => <p key={sub.fid} className="mt-1 break-all">{sub.file_name}</p>)}
+                  </details>
                 )}
 
                 <div className="space-y-2.5">
@@ -1060,7 +1001,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       </div>
                     ) : (
                       <div className="text-[12px] font-medium text-[var(--text-tertiary)] whitespace-nowrap">
-                        {`云端片源 (${
+                        {`选集 (${
                           seasons.length > 1 && selectedSeason !== 'all'
                             ? `${displayedEpisodes.length} / ${detail.episodes?.length || 0}`
                             : detail.episodes?.length || 0
@@ -1218,7 +1159,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                               <Play className="w-3.5 h-3.5 fill-current" />
                             )}
                             <span className="sm:hidden">播放</span>
-                            <span className="hidden sm:inline">302 播放</span>
+                            <span className="hidden sm:inline">播放</span>
                           </MacButton>
                         </div>
                       </div>
@@ -1259,97 +1200,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
               {/* 3. Sticky Fixed Bottom Footer */}
               <div className="shrink-0 px-3.5 sm:px-6 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:py-3 border-t border-[var(--border-hairline)] bg-[var(--surface-glass)] backdrop-blur-xl">
-                {/* Desktop full row */}
-                <div className="hidden sm:flex flex-wrap items-center justify-between gap-2 w-full">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <MacButton
-                      size="sm"
-                      variant="primary"
-                      onClick={() => handleCreateRoom(detail)}
-                      disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
-                    >
-                      <Users className="w-3.5 h-3.5" />
-                      创建一起看房间
-                    </MacButton>
-                    <MacButton size="sm" onClick={() => setMatchModalItem(detail)}>
-                      <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                      手动匹配元数据
-                    </MacButton>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {detail.share_url && (
-                      <>
-                        <MacButton
-                          size="sm"
-                          variant={detail.tracking_enabled ? 'primary' : 'secondary'}
-                          onClick={handleToggleTrack}
-                          disabled={togglingTrack}
-                        >
-                          {detail.tracking_enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-                          {detail.tracking_enabled ? '追更中' : '开启追更'}
-                        </MacButton>
-                        <MacButton size="sm" onClick={handleCheckUpdate} disabled={checkingUpdate}>
-                          <FolderCheck className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-pulse' : ''}`} />
-                          {checkingUpdate ? '同步中...' : '检查更新'}
-                        </MacButton>
-                      </>
-                    )}
-                    {(detail.share_url || detail.media_type === 'tv') && (
-                      <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
-                        <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                        换源补集
-                      </MacButton>
-                    )}
-                    <MacButton variant="danger" size="sm" onClick={() => handleDelete(detail.id)}>
-                      <Trash2 className="w-3.5 h-3.5" /> 删除收藏
-                    </MacButton>
-                  </div>
-                </div>
-
-                {/* Mobile single-row footer + upward popover menu */}
-                <div
-                  ref={mobileFooterMenuRef}
-                  className="flex sm:hidden items-center justify-between gap-2 w-full relative"
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {detail.share_url ? (
-                      <>
-                        <MacButton
-                          size="sm"
-                          variant={detail.tracking_enabled ? 'primary' : 'secondary'}
-                          onClick={handleToggleTrack}
-                          disabled={togglingTrack}
-                        >
-                          {detail.tracking_enabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
-                          {detail.tracking_enabled ? '追更中' : '开启追更'}
-                        </MacButton>
-                        <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
-                          <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                          换源补集
-                        </MacButton>
-                      </>
-                    ) : (
-                      <>
-                        <MacButton
-                          size="sm"
-                          variant="primary"
-                          onClick={() => handleCreateRoom(detail)}
-                          disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
-                        >
-                          <Users className="w-3.5 h-3.5" />
-                          创建一起看房间
-                        </MacButton>
-                        {detail.media_type === 'tv' && (
-                          <MacButton size="sm" onClick={() => setReplaceSourceItem(detail)}>
-                            <Link2 className="w-3.5 h-3.5 text-[#2563EB]" />
-                            换源补集
-                          </MacButton>
-                        )}
-                      </>
-                    )}
-                  </div>
-
+                <div ref={mobileFooterMenuRef} className="flex items-center justify-between gap-2 w-full relative">
+                  <MacButton variant="primary" size="sm" onClick={() => handleDirectPlay(detail)} disabled={playingId === detail.id || !detail.episodes?.length}>
+                    {playingId === detail.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                    {detailHistory ? '继续观看' : '播放'}
+                  </MacButton>
                   <MacButton
                     size="sm"
                     onClick={() => setMobileFooterMenuOpen((v) => !v)}
@@ -1360,7 +1215,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   </MacButton>
 
                   {mobileFooterMenuOpen && (
-                    <div className="absolute bottom-full right-0 mb-2 w-44 rounded-2xl glass-sheet border border-[var(--border-hairline)] shadow-2xl p-1.5 space-y-1 z-30">
+                    <div className="absolute bottom-full right-0 mb-2 w-52 max-h-[55vh] overflow-y-auto rounded-2xl glass-sheet border border-[var(--border-hairline)] shadow-2xl p-1.5 space-y-1 z-30">
                       <button
                         type="button"
                         disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
@@ -1374,6 +1229,17 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         <span>创建一起看房间</span>
                       </button>
 
+                      {detail.share_url && (
+                        <button type="button" disabled={togglingTrack} onClick={() => { setMobileFooterMenuOpen(false); handleToggleTrack(); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[12px] font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer text-left disabled:opacity-45">
+                          {detail.tracking_enabled ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />}
+                          {detail.tracking_enabled ? '关闭追更' : '开启追更'}
+                        </button>
+                      )}
+                      {(detail.share_url || detail.media_type === 'tv') && (
+                        <button type="button" onClick={() => { setMobileFooterMenuOpen(false); setReplaceSourceItem(detail); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[12px] font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer text-left disabled:opacity-45">
+                          <Link2 className="w-3.5 h-3.5" /> 更换片源
+                        </button>
+                      )}
                       {detail.share_url && (
                         <button
                           type="button"
@@ -1398,7 +1264,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer text-left"
                       >
                         <Sparkles className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                        <span>手动匹配元数据</span>
+                        <span>匹配影片信息</span>
                       </button>
 
                       <button

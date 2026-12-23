@@ -118,11 +118,11 @@ export const MacButton: React.FC<MacButtonProps> = ({
 }) => {
   const base =
     size === 'sm'
-      ? 'px-3 py-1.5 rounded-xl text-[12px]'
-      : 'px-4 py-2 rounded-full text-[13px]';
+      ? 'px-3 py-1.5 rounded-lg text-[12px]'
+      : 'px-4 py-2 rounded-lg text-[13px]';
   const style =
     variant === 'primary'
-      ? 'bg-gradient-to-b from-[#3B82F6] to-[#2563EB] text-white shadow-sm shadow-blue-500/25 hover:brightness-105'
+      ? 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
       : variant === 'danger'
       ? 'bg-rose-500/12 text-rose-500 border border-rose-500/20 hover:bg-rose-500/20'
       : 'subtle-chip subtle-chip-hover text-[var(--text-primary)]';
