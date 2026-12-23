@@ -1060,7 +1060,7 @@ func isLinkPrefix(text string) bool {
 	// 网盘名称（防止误将网盘名称当作标题）
 	cloudDiskNames := []string{
 		// 夸克网盘
-		"夸克", "夸克网盘", "quark", "夸克云盘",
+		"夸克", "夸克网盘", "quark", "夸克云盘", "夸克链接",
 
 		// 百度网盘
 		"百度", "百度网盘", "baidu", "百度云", "bdwp", "bdpan",
@@ -1069,7 +1069,7 @@ func isLinkPrefix(text string) bool {
 		"迅雷", "迅雷网盘", "xunlei", "迅雷云盘",
 
 		// 115网盘
-		"115", "115网盘", "115云盘",
+		"115", "115网盘", "115云盘", "115链接",
 
 		// 123网盘
 		"123", "123pan", "123网盘", "123云盘",
@@ -1319,7 +1319,12 @@ func mergeResultsByType(results []model.SearchResult, keyword string, cloudTypes
 				} else {
 					contentMatched := result.Channel != "" && (strings.Contains(normalizeMatchText(result.Content), normKeyword) || strings.Contains(strings.ToLower(result.Content), lowerKeyword))
 					if !titleMatched && !contentMatched {
-						continue
+						resultTitleMatched := strings.Contains(normalizeMatchText(result.Title), normKeyword) || strings.Contains(strings.ToLower(result.Title), lowerKeyword)
+						if resultTitleMatched {
+							title = result.Title
+						} else {
+							continue
+						}
 					}
 				}
 			}

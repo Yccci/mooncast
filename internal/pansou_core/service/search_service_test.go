@@ -105,4 +105,33 @@ func TestMergeResultsByTypeInfers115FromURL(t *testing.T) {
 	if _, dropped := merged["others"]; dropped {
 		t.Fatalf("115cdn URL tagged others should not stay in others bucket: %+v", merged["others"])
 	}
+
+	only115 := mergeResultsByType(results, "测试电影", []string{"115"})
+	if len(only115["115"]) != 2 {
+		t.Fatalf("115-only filter expected 2 inferred 115 links, got %d: %+v", len(only115["115"]), only115["115"])
+	}
+	if _, keepQuark := only115["quark"]; keepQuark {
+		t.Fatalf("115-only filter should drop quark bucket: %+v", only115["quark"])
+	}
+}
+
+func TestMergeResultsByType115PrefixFallsBackToResultTitle(t *testing.T) {
+	results := []model.SearchResult{
+		{
+			UniqueID: "wanou-1",
+			Title:    "此刻的生活 4K",
+			Content:  "115链接：https://115cdn.com/s/swlife01?password=ab12",
+			Datetime: time.Now(),
+			Links: []model.Link{
+				{Type: "others", URL: "https://115cdn.com/s/swlife01?password=ab12", Password: "ab12"},
+			},
+		},
+	}
+	merged := mergeResultsByType(results, "此刻的生活", []string{"115"})
+	if len(merged["115"]) != 1 {
+		t.Fatalf("expected 115 prefix line to keep the share, got %d: %+v", len(merged["115"]), merged["115"])
+	}
+	if !strings.Contains(merged["115"][0].Note, "此刻的生活") {
+		t.Fatalf("expected result title as note, got %q", merged["115"][0].Note)
+	}
 }
