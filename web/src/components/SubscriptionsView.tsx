@@ -214,7 +214,7 @@ export const SubscriptionsView: React.FC<SubscriptionsViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto pb-10 space-y-5">
-      {onOpenLibrary && (
+      {onOpenLibrary && !scheduleOnly && (
         <div className="md:hidden bento-card rounded-3xl px-4 py-3 flex items-center gap-2">
           <button
             type="button"

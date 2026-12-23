@@ -303,7 +303,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     {h.episode_name || '正片'} · 已播 {Math.floor(h.position_sec / 60)} 分钟
                   </div>
                 </div>
-                {resumingFid === h.quark_fid ? (
+                {resumingFid === (h.quark_fid || String(h.id)) ? (
                   <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
                 ) : (
                   <Play className="w-4 h-4 text-[#2563EB] shrink-0" />

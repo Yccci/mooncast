@@ -268,6 +268,9 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
                 {tag}
               </span>
             ))}
+            {item.password && (
+              <span className="text-[11px] text-[var(--text-secondary)] whitespace-nowrap">提取码 {item.password}</span>
+            )}
             <span className="text-[11px] text-[var(--text-tertiary)] ml-1">
               {item.source} {item.datetime ? `· ${item.datetime}` : ''}
             </span>
