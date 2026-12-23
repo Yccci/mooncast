@@ -199,14 +199,55 @@ docker exec -it mooncast /app/mooncast -reset-admin-password 你的新密码
 
 #### 方式一：Docker Compose 一键部署（推荐通用 NAS / Linux 服务器）
 
-**1) 下载并启动**：在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载 `mooncast-v<版本号>-docker-kit.zip` 并解压启动：
+仓库里的示例文件是 [`deploy/docker/docker-compose.yml`](deploy/docker/docker-compose.yml)。复制到空目录即可启动，不必先下 zip。
+
+**Compose 配置示例**：
+
+```yaml
+# 月映 · MoonCast Docker Compose 示例
+#
+# 用法：
+#   mkdir -p mooncast && cp docker-compose.yml mooncast/ && cd mooncast
+#   docker compose up -d
+# 浏览器打开 http://<主机>:5220
+# 初始管理员账密：./data/init_credentials.txt
+#
+# 镜像：ghcr.io/xiaohui1/mooncast:latest（amd64 / arm64）
+# 改对外端口只改 ports 左侧，例如 "8080:5220"
+
+services:
+  mooncast:
+    image: ghcr.io/xiaohui1/mooncast:latest
+    container_name: mooncast
+    restart: unless-stopped
+    ports:
+      - "5220:5220"
+    extra_hosts:
+      # 容器内访问宿主机代理（后台可直接填 http://127.0.0.1:7890）
+      - "host.docker.internal:host-gateway"
+    environment:
+      - TZ=Asia/Shanghai
+      - MOONCAST_DATA=/data
+      - MOONCAST_LISTEN=:5220
+    volumes:
+      # 数据库、海报缓存、日志、初始密码都在这一目录
+      - ./data:/data
+```
+
+**1) 启动**：
 
 ```bash
+# 从本仓库复制示例（推荐）
+mkdir -p mooncast
+cp deploy/docker/docker-compose.yml mooncast/docker-compose.yml
+cd mooncast && docker compose up -d
+
+# 或下载 Releases 的 docker-kit.zip（含 compose 与 auto-update.sh）
 mkdir -p mooncast && unzip -q mooncast-v<版本号>-docker-kit.zip -d mooncast
 cd mooncast && chmod +x auto-update.sh && docker compose up -d
 ```
 
-**2) 数据持久化位置**：所有数据库（`mooncast.db`）、海报缓存与日志均保存在解压目录同级的 **`./data`** 文件夹中（对应容器内 `/data`）。
+**2) 数据持久化位置**：所有数据库（`mooncast.db`）、海报缓存与日志均保存在运行目录下的 **`./data`** 中（对应容器内 `/data`）。
 
 **3) 查看初始账号密码**：
 
@@ -214,10 +255,12 @@ cd mooncast && chmod +x auto-update.sh && docker compose up -d
 cat ./data/init_credentials.txt
 ```
 
-**4) 常用环境变量修改**（编辑 `docker-compose.yml` 中的 `environment` 或 `ports` 后执行 `docker compose up -d` 生效）：
-- `MOONCAST_DATA=/data`：容器内数据目录（一般保持默认即可，通过 `volumes: ./data:/data` 映射到宿主机）
-- `MOONCAST_LISTEN=:5220`：服务监听端口（如需改对外端口，直接改 `ports: "新端口:5220"` 更简单）
-- `TZ=Asia/Shanghai`：时区设置（影响自动追更定时与日志时间）
+**4) 常用字段**（改完后执行 `docker compose up -d` 生效）：
+- `ports: "5220:5220"`：对外访问端口。只改冒号左侧，例如 `"8080:5220"`
+- `MOONCAST_DATA=/data`：容器内数据目录（保持默认，靠 `volumes: ./data:/data` 映射到宿主机）
+- `MOONCAST_LISTEN=:5220`：容器内监听端口（保持 `:5220` 即可）
+- `TZ=Asia/Shanghai`：时区（影响自动追更与日志时间）
+- `extra_hosts`：让后台代理填 `http://127.0.0.1:7890` 时能转到宿主机网关
 
 ---
 

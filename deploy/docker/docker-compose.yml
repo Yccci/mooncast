@@ -1,3 +1,14 @@
+# 月映 · MoonCast Docker Compose 示例
+#
+# 用法：
+#   mkdir -p mooncast && cp docker-compose.yml mooncast/ && cd mooncast
+#   docker compose up -d
+# 浏览器打开 http://<主机>:5220
+# 初始管理员账密：./data/init_credentials.txt
+#
+# 镜像：ghcr.io/xiaohui1/mooncast:latest（amd64 / arm64）
+# 改对外端口只改 ports 左侧，例如 "8080:5220"
+
 services:
   mooncast:
     image: ghcr.io/xiaohui1/mooncast:latest
@@ -6,10 +17,12 @@ services:
     ports:
       - "5220:5220"
     extra_hosts:
+      # 容器内访问宿主机代理（后台可直接填 http://127.0.0.1:7890）
       - "host.docker.internal:host-gateway"
     environment:
       - TZ=Asia/Shanghai
       - MOONCAST_DATA=/data
       - MOONCAST_LISTEN=:5220
     volumes:
+      # 数据库、海报缓存、日志、初始密码都在这一目录
       - ./data:/data

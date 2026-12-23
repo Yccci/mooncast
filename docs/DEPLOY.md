@@ -27,11 +27,21 @@ docker exec -it mooncast /app/mooncast -reset-admin-password 你的新密码
 * `logs/`：按天分类的运行与播放诊断日志
 * `init_credentials.txt`：首次启动生成的初始管理员账密
 
+#### Compose 配置示例
+
+完整文件见仓库 [`deploy/docker/docker-compose.yml`](../deploy/docker/docker-compose.yml)，也可从 README「方式一」复制。把该文件放到空目录后执行 `docker compose up -d`。
+
 #### 下载、启动与查看初始密码
 
-在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载最新 `mooncast-v<版本号>-docker-kit.zip` 并解压启动：
+从本仓库复制示例，或在 [Releases](https://github.com/xiaohui1/mooncast/releases) 下载最新 `mooncast-v<版本号>-docker-kit.zip`：
 
 ```bash
+# 从仓库复制 compose 示例
+mkdir -p mooncast
+cp deploy/docker/docker-compose.yml mooncast/docker-compose.yml
+cd mooncast && docker compose up -d
+
+# 或使用 Release docker-kit（含 auto-update.sh）
 mkdir -p mooncast && unzip -q mooncast-v<版本号>-docker-kit.zip -d mooncast
 cd mooncast && chmod +x auto-update.sh && docker compose up -d
 ```
