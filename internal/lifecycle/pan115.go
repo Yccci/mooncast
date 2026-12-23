@@ -80,6 +80,9 @@ func (s *Service) prepare115(ctx context.Context, req PrepareRequest) (*PrepareR
 			break
 		}
 	}
+	for _, it := range chosen {
+		s.pan115.RememberSharePlay(pwdID, stoken, it.FID, it.FileName, it.Size)
+	}
 	cacheHours, _ := s.cachePolicy(ctx)
 	if cacheHours > 0 {
 		minHB := time.Now().Add(-time.Duration(cacheHours) * time.Hour).Unix()
@@ -146,12 +149,18 @@ func (s *Service) prepare115(ctx context.Context, req PrepareRequest) (*PrepareR
 	}
 	if _, err := s.pan115.SaveShareFiles(ctx, pwdID, stoken, sessFolder.ID, fromQuarkShareItems(chosen)); err != nil {
 		cleanupOnErr()
+		if hit, herr := s.prepare115SharePlay(ctx, req, title, pwdID, stoken, items, chosen, primaryShare); herr == nil {
+			return hit, nil
+		}
 		return nil, err
 	}
 
 	savedFiles, err := s.collectSavedFilesFrom(ctx, s.pan115, sessFolder.ID, "", 0)
 	if err != nil || len(savedFiles) == 0 {
 		cleanupOnErr()
+		if hit, herr := s.prepare115SharePlay(ctx, req, title, pwdID, stoken, items, chosen, primaryShare); herr == nil {
+			return hit, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -174,6 +183,9 @@ func (s *Service) prepare115(ctx context.Context, req PrepareRequest) (*PrepareR
 	}
 	if !foundVideo {
 		cleanupOnErr()
+		if hit, herr := s.prepare115SharePlay(ctx, req, title, pwdID, stoken, items, chosen, primaryShare); herr == nil {
+			return hit, nil
+		}
 		return nil, domain.Errorf(domain.CodeNotFound, "转存后未检测到可播放视频文件")
 	}
 
@@ -244,6 +256,76 @@ func (s *Service) prepare115(ctx context.Context, req PrepareRequest) (*PrepareR
 		Session:   sess,
 		Play:      playResp,
 		Subtitles: s.buildCloudSubtitles(ctx, savedFiles),
+	}, nil
+}
+
+func (s *Service) prepare115SharePlay(ctx context.Context, req PrepareRequest, title, pwdID, receiveCode string, items, chosen []quark.ShareFileItem, primaryShare quark.ShareFileItem) (*PrepareResponse, error) {
+	for _, it := range chosen {
+		s.pan115.RememberSharePlay(pwdID, receiveCode, it.FID, it.FileName, it.Size)
+	}
+	playResp, err := s.play.ResolvePlayWithHint(ctx, primaryShare.FID, req.ClientType, req.UserAgent, primaryShare.FileName, primaryShare.Size)
+	if err != nil {
+		return nil, err
+	}
+	displayTitle := strings.TrimSpace(req.TitleHint)
+	if displayTitle == "" {
+		displayTitle = strings.TrimSpace(title)
+	}
+	if displayTitle == "" {
+		displayTitle = primaryShare.FileName
+	}
+	var saved []database.SavedPreviewFile
+	var videoNames []string
+	var totalBytes int64
+	for _, it := range chosen {
+		saved = append(saved, database.SavedPreviewFile{
+			FID:        it.FID,
+			FileName:   it.FileName,
+			RelPath:    it.RelPath,
+			Size:       it.Size,
+			IsVideo:    it.IsVideo,
+			IsSubtitle: it.IsSubtitle,
+		})
+		totalBytes += it.Size
+		if it.IsVideo {
+			videoNames = append(videoNames, it.FileName)
+		}
+	}
+	if len(videoNames) == 0 {
+		for _, it := range items {
+			if it.IsVideo {
+				videoNames = append(videoNames, it.FileName)
+			}
+		}
+	}
+	if len(saved) == 0 {
+		return nil, domain.Errorf(domain.CodeNotFound, "该分享链接中暂无可直接播放的视频文件（可能为压缩包或非视频资源）")
+	}
+	now := time.Now().Unix()
+	sess := &database.PreviewSession{
+		ID:            uuid.NewString(),
+		UserID:        req.UserID,
+		VisitorID:     req.VisitorID,
+		ShareURL:      req.ShareURL,
+		SharePwd:      req.SharePwd,
+		SharePwdID:    pwdID,
+		PrimaryFID:    primaryShare.FID,
+		FileName:      displayTitle,
+		Files:         saved,
+		ShareFIDMap:   map[string]database.SavedPreviewFile{primaryShare.FID: saved[0]},
+		TotalBytes:    totalBytes,
+		MediaType:     inferMediaType(req.MediaType, displayTitle, videoNames, len(videoNames)),
+		Status:        "active",
+		LastHeartbeat: now,
+		CreatedAt:     now,
+	}
+	if err := s.db.CreatePreviewSession(ctx, sess); err != nil {
+		return nil, err
+	}
+	return &PrepareResponse{
+		Session:   sess,
+		Play:      playResp,
+		Subtitles: s.buildCloudSubtitles(ctx, saved),
 	}, nil
 }
 

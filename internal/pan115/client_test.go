@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -301,4 +302,163 @@ func TestQRStartAndPollConfirmed(t *testing.T) {
 	if poll.Status != "confirmed" || poll.Profile == nil || poll.Profile.Nickname != "测115" {
 		t.Fatalf("poll=%+v profile=%+v", poll, poll.Profile)
 	}
+}
+
+func TestCreateFolderNumericCIDAndEmptyList(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/add", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"errno":"0","cid":3019413153448206668,"cname":"sess"}`)
+	})
+	mux.HandleFunc("/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"count":0,"data":""}`)
+	})
+	c := testClient(t, mux)
+	folder, err := c.CreateFolder(context.Background(), "0", "sess")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if folder.ID != "3019413153448206668" {
+		t.Fatalf("cid=%q", folder.ID)
+	}
+	items, err := c.ListFiles(context.Background(), folder.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("items=%v", items)
+	}
+}
+
+func TestGetFileInfoNumericID(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/get_info", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"data":[{"file_id":3019443868571279910,"file_name":"ep01.mkv","file_size":1024,"pick_code":"pc01","file_category":"1"}]}`)
+	})
+	c := testClient(t, mux)
+	info, err := c.GetFileInfo(context.Background(), "3019443868571279910")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ID != "3019443868571279910" || info.Name != "ep01.mkv" || info.Size != 1024 {
+		t.Fatalf("info=%+v", info)
+	}
+}
+
+func TestResolveDownloadWebAPIAndSizeLimitFallback(t *testing.T) {
+	var chromeHits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/get_info", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"data":[{"file_id":"10001","file_name":"ep01.mkv","file_size":9999999999,"pick_code":"pc01"}]}`)
+	})
+	mux.HandleFunc("/files/download", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":false,"errno":50028,"error":"文件大小超出限制，请用电脑端下载"}`)
+	})
+	mux.HandleFunc("/app/chrome/downurl", func(w http.ResponseWriter, r *http.Request) {
+		chromeHits++
+		_, _ = io.WriteString(w, `{"state":true,"data":"not-valid-cipher"}`)
+	})
+	c := testClient(t, mux)
+	_, err := c.ResolveDownload(context.Background(), "10001", "")
+	if err == nil {
+		t.Fatal("expected chrome decrypt failure")
+	}
+	if chromeHits != 1 {
+		t.Fatalf("chrome hits=%d", chromeHits)
+	}
+}
+
+func TestResolveDownloadDirectFileURL(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/get_info", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"data":[{"file_id":"10001","file_name":"s.mp4","file_size":12,"pick_code":"pc01"}]}`)
+	})
+	mux.HandleFunc("/files/download", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"file_url":"https://cdn.115.com/a.mp4","file_name":"s.mp4","file_size":12}`)
+	})
+	c := testClient(t, mux)
+	dl, err := c.ResolveDownload(context.Background(), "10001", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dl.URL != "https://cdn.115.com/a.mp4" || dl.FileName != "s.mp4" {
+		t.Fatalf("dl=%+v", dl)
+	}
+}
+
+func TestSaveShareFilesCDNReceive(t *testing.T) {
+	var got url.Values
+	mux := http.NewServeMux()
+	mux.HandleFunc("/webapi/share/receive", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		got = r.PostForm
+		_, _ = io.WriteString(w, `{"state":true,"errno":0}`)
+	})
+	mux.HandleFunc("/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"count":1,"data":[{"fid":"20001","cid":"9","n":"ep01.mkv","s":10,"fc":1,"pc":"x"}]}`)
+	})
+	c := testClient(t, mux)
+	ids, err := c.SaveShareFiles(context.Background(), "swcode", "pa51", "9", []ShareFileItem{{FID: "10001", FileName: "ep01.mkv"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("share_code") != "swcode" || got.Get("receive_code") != "pa51" || got.Get("file_id") != "10001" || got.Get("cid") != "9" || got.Get("is_check") != "0" {
+		t.Fatalf("form=%v", got)
+	}
+	if len(ids) != 1 || ids[0] != "20001" {
+		t.Fatalf("ids=%v", ids)
+	}
+}
+
+func TestSaveShareFilesDuplicateReceive(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/webapi/share/receive", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":false,"errno":4100024,"error":"文件已接收，无需重复接收"}`)
+	})
+	mux.HandleFunc("/files", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"count":1,"data":[{"fid":"20002","n":"a.mkv","fc":1}]}`)
+	})
+	c := testClient(t, mux)
+	ids, err := c.SaveShareFiles(context.Background(), "swcode", "pa51", "9", []ShareFileItem{{FID: "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "20002" {
+		t.Fatalf("ids=%v", ids)
+	}
+}
+
+func TestSharePlayRememberAndResolve(t *testing.T) {
+	var hits int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/get_info", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":false,"errno":20018,"error":"文件不存在"}`)
+	})
+	mux.HandleFunc("/app/share/downurl", func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		_, _ = io.WriteString(w, `{"state":true,"data":"not-valid-cipher"}`)
+	})
+	c := testClient(t, mux)
+	c.RememberSharePlay("swcode", "pa51", "10001", "ep01.mkv", 12)
+	_, err := c.ResolveDownload(context.Background(), "10001", "")
+	if err == nil {
+		t.Fatal("expected decrypt failure after share downurl")
+	}
+	if hits != 1 {
+		t.Fatalf("share downurl hits=%d", hits)
+	}
+}
+
+func testClient(t *testing.T, mux *http.ServeMux) *Client {
+	t.Helper()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c, err := NewClient(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetHTTPClient(&http.Client{Transport: rewriteHost(srv)})
+	if err := c.SetCookie(context.Background(), "UID=u; CID=c; SEID=s; KID=k"); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

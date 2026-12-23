@@ -25,9 +25,11 @@ const (
 
 	webAPIBase   = "https://webapi.115.com"
 	cdnAPIBase   = "https://115cdn.com"
+	proAPIBase   = "https://proapi.115.com"
 	my115Base    = "https://my.115.com"
 	referer      = "https://115.com"
 	clientUA     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 115Browser/27.0.7.7"
+	ua115Browser = "Mozilla/5.0 115Browser/27.0.5.7"
 	listPageSize = 115
 
 	downloadURLTTLSeconds = 300
@@ -44,6 +46,15 @@ type Client struct {
 	cookieStatus string
 	cookieReason string
 	dirCache     map[string]string
+	sharePlay    map[string]sharePlayRef
+}
+
+type sharePlayRef struct {
+	ShareCode   string
+	ReceiveCode string
+	FileID      string
+	Name        string
+	Size        int64
 }
 
 func NewClient(db *database.DB, log *slog.Logger) (*Client, error) {
@@ -207,6 +218,7 @@ func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query ur
 	}
 	req.Header.Set("User-Agent", clientUA)
 	req.Header.Set("Referer", referer+"/")
+	req.Header.Set("Origin", referer)
 	req.Header.Set("Accept", "application/json, text/plain, */*")
 	if ck != "" {
 		req.Header.Set("Cookie", ck)
@@ -238,11 +250,11 @@ func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query ur
 }
 
 type apiEnvelope struct {
-	State any    `json:"state"`
-	Error string `json:"error"`
-	Errno int    `json:"errno"`
-	Msg   string `json:"msg"`
-	Code  int    `json:"code"`
+	State any     `json:"state"`
+	Error string  `json:"error"`
+	Errno flexInt `json:"errno"`
+	Msg   string  `json:"msg"`
+	Code  flexInt `json:"code"`
 }
 
 func (e apiEnvelope) ok() bool {
@@ -255,7 +267,7 @@ func (e apiEnvelope) ok() bool {
 		s := strings.ToLower(strings.TrimSpace(v))
 		return s == "true" || s == "1" || s == "ok"
 	default:
-		return e.Errno == 0 && e.Code == 0 && e.Error == ""
+		return int(e.Errno) == 0 && int(e.Code) == 0 && e.Error == ""
 	}
 }
 
@@ -266,7 +278,7 @@ func (e apiEnvelope) errMsg(fallback string) string {
 		}
 	}
 	if e.Errno != 0 {
-		return fallback + "（errno " + strconv.Itoa(e.Errno) + "）"
+		return fallback + "（errno " + strconv.Itoa(int(e.Errno)) + "）"
 	}
 	return fallback
 }
@@ -281,7 +293,7 @@ func (c *Client) checkEnvelope(raw []byte, fallback string) error {
 	}
 	msg := env.errMsg(fallback)
 	low := strings.ToLower(msg)
-	if strings.Contains(msg, "登录") || strings.Contains(msg, "cookie") || strings.Contains(low, "unlogin") || env.Errno == 99 {
+	if strings.Contains(msg, "登录") || strings.Contains(msg, "cookie") || strings.Contains(low, "unlogin") || int(env.Errno) == 99 {
 		return domain.Errorf(domain.CodeAuthExpired, "115 Cookie 已失效")
 	}
 	return domain.Errorf(domain.CodeDriverError, "%s", msg)
@@ -460,6 +472,124 @@ func (s *flexString) UnmarshalJSON(b []byte) error {
 	}
 	*s = flexString(string(b))
 	return nil
+}
+
+type flexInt int
+
+func (n *flexInt) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || string(b) == "null" || string(b) == `""` {
+		*n = 0
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			*n = 0
+			return nil
+		}
+		v, err := strconv.Atoi(s)
+		if err != nil {
+			*n = 0
+			return nil
+		}
+		*n = flexInt(v)
+		return nil
+	}
+	var v int
+	if err := json.Unmarshal(b, &v); err != nil {
+		var f float64
+		if err2 := json.Unmarshal(b, &f); err2 != nil {
+			*n = 0
+			return nil
+		}
+		*n = flexInt(f)
+		return nil
+	}
+	*n = flexInt(v)
+	return nil
+}
+
+func decodeFileRows(raw json.RawMessage) []fileRow {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" || string(raw) == `""` || string(raw) == "[]" {
+		return nil
+	}
+	if raw[0] != '[' {
+		return nil
+	}
+	var rows []fileRow
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil
+	}
+	return rows
+}
+
+func collectHTTPURLs(v any) []string {
+	var out []string
+	seen := map[string]bool{}
+	var walk func(any)
+	walk = func(node any) {
+		switch t := node.(type) {
+		case string:
+			s := strings.TrimSpace(t)
+			if (strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")) && !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		case []any:
+			for _, item := range t {
+				walk(item)
+			}
+		case map[string]any:
+			for _, key := range []string{"url", "file_url", "download_url", "download_url_web", "download_url_web2"} {
+				if val, ok := t[key]; ok {
+					walk(val)
+				}
+			}
+			for _, val := range t {
+				walk(val)
+			}
+		}
+	}
+	walk(v)
+	return out
+}
+
+func parseRawJSON(raw []byte) any {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 {
+		return nil
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil
+	}
+	return v
+}
+
+func envelopeErrno(raw []byte) int {
+	var env apiEnvelope
+	if json.Unmarshal(raw, &env) != nil {
+		return 0
+	}
+	return int(env.Errno)
+}
+
+func isSizeLimitError(raw []byte) bool {
+	var env apiEnvelope
+	if json.Unmarshal(raw, &env) != nil {
+		return false
+	}
+	if int(env.Errno) == 50028 {
+		return true
+	}
+	msg := env.errMsg("")
+	return strings.Contains(msg, "文件大小超出限制") && strings.Contains(msg, "电脑端下载")
 }
 
 func anyToInt64(v any) int64 {

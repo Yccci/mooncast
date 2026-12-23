@@ -110,7 +110,7 @@ type shareFileRow struct {
 	PID  flexString `json:"pid"`
 	Name string     `json:"n"`
 	ICO  string     `json:"ico"`
-	FC   int        `json:"fc"`
+	FC   flexInt    `json:"fc"`
 	Size any        `json:"s"`
 	PC   flexString `json:"pc"`
 }
@@ -344,16 +344,69 @@ func (c *Client) SaveShareFiles(ctx context.Context, shareCode, receiveCode, toD
 		"receive_code": {receiveCode},
 		"file_id":      {strings.Join(ids, ",")},
 		"cid":          {target},
+		"is_check":     {"0"},
 	}
-	raw, err := c.doJSON(ctx, http.MethodPost, webAPIBase+"/share/receive", nil, form, nil)
+	raw, err := c.doJSON(ctx, http.MethodPost, cdnAPIBase+"/webapi/share/receive", nil, form, nil)
 	if err != nil {
-		return nil, err
+		raw, err = c.doJSON(ctx, http.MethodPost, webAPIBase+"/share/receive", nil, form, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cerr := c.checkEnvelope(raw, "转存 115 分享失败"); cerr != nil {
-		return nil, mapShareError(cerr)
+		if !isDuplicateReceive(raw) {
+			return nil, mapShareError(cerr)
+		}
 	}
-	// 转存后 fid 会变，交由调用方 list 目标目录收集。
-	return nil, nil
+	return c.waitSavedFileIDs(ctx, target, len(ids))
+}
+
+func isDuplicateReceive(raw []byte) bool {
+	if envelopeErrno(raw) == 4100024 {
+		return true
+	}
+	var env apiEnvelope
+	if json.Unmarshal(raw, &env) != nil {
+		return false
+	}
+	msg := env.errMsg("")
+	for _, hint := range []string{"文件已接收", "无需重复接收", "已接收，无需重复接收"} {
+		if strings.Contains(msg, hint) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) waitSavedFileIDs(ctx context.Context, dirID string, minCount int) ([]string, error) {
+	if minCount < 1 {
+		minCount = 1
+	}
+	deadline := time.Now().Add(6 * time.Second)
+	var last []string
+	for {
+		items, err := c.ListFiles(ctx, dirID)
+		if err == nil {
+			ids := make([]string, 0, len(items))
+			for _, it := range items {
+				if id := strings.TrimSpace(it.ID); id != "" {
+					ids = append(ids, id)
+				}
+			}
+			last = ids
+			if len(ids) >= minCount {
+				return ids, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return last, nil
+		}
+		select {
+		case <-ctx.Done():
+			return last, ctx.Err()
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
 }
 
 func (c *Client) SaveShareFilesBySubDir(ctx context.Context, shareCode, receiveCode, rootDirFID, _ string, items []ShareFileItem, _ map[string]string, _ []ShareFileItem) ([]string, error) {
