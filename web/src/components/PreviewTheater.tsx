@@ -67,6 +67,7 @@ import {
   attachNativeStallWatchdog,
   resetVideoElement,
 } from '../utils/hlsPlayer';
+import { initialQuality, orderedQualities, nextQuality, isHlsStream, supportsMseCodec, probeVideoCodec, browserCodecSamples, type PlaybackRoute, type HlsRoute, type CodecProbe } from '../utils/playbackCapabilities';
 import {
   buildDefaultSubtitleSearchQuery,
   convertSubtitleToVttText,
@@ -184,15 +185,24 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [sessionState, setSessionState] = useState<PreviewSession | undefined>(input.session);
   const [playData, setPlayData] = useState<PlayResponse>(input.play);
   const [currentFid, setCurrentFid] = useState<string>(input.play.file_id);
-  const [selectedRes, setSelectedRes] = useState<string>(
-    input.play.recommended_resolution || input.play.transcodes?.[0]?.resolution || ''
-  );
+  const [selectedRes, setSelectedRes] = useState<string>(() => initialQuality(input.play));
+  const [hlsRoute, setHlsRoute] = useState<HlsRoute>('auto');
+  const [playbackRoute, setPlaybackRoute] = useState<PlaybackRoute>('direct');
+  const [codecProbe, setCodecProbe] = useState<CodecProbe | null>(null);
+  const [codecSamples, setCodecSamples] = useState('');
+  const [audioCodec, setAudioCodec] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState<string[]>([]);
+  const playbackNotifyRef = useRef(onNotify);
+  useEffect(() => { playbackNotifyRef.current = onNotify; }, [onNotify]);
   const [switchingEp, setSwitchingEp] = useState(false);
   const [switchingEpLabel, setSwitchingEpLabel] = useState('');
   const [playErr, setPlayErr] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const autoFallbackRef = useRef<Set<string>>(new Set());
+  const failedQualitiesRef = useRef<Set<string>>(new Set());
+  const failedRoutesRef = useRef<Set<string>>(new Set());
+  const fallbackPendingRef = useRef(false);
+  const activeRouteRef = useRef<PlaybackRoute>('direct');
 
   // Sibling share folder items (auto-fetched from cached inspect if missing)
   const [shareEpisodes, setShareEpisodes] = useState<ShareFileItem[]>(input.shareEpisodes || []);
@@ -1042,9 +1052,56 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   ]);
 
   const activeStream: TranscodeStream | undefined = useMemo(() => {
-    if (!playData.transcodes?.length) return undefined;
-    return playData.transcodes.find((t) => t.resolution === selectedRes) || playData.transcodes[0];
+    if (selectedRes === 'original' && playData.original) return undefined;
+    return playData.transcodes?.find(t => t.resolution === selectedRes) || orderedQualities(playData)[0];
   }, [playData, selectedRes]);
+
+  const resetQualityAttempts = useCallback(() => {
+    failedQualitiesRef.current.clear();
+    failedRoutesRef.current.clear();
+    setFailedAttempts([]);
+    fallbackPendingRef.current = false;
+    setHlsRoute('auto');
+  }, []);
+
+  const rememberPlaybackPosition = useCallback(() => {
+    const t = videoRef.current?.currentTime;
+    if (t !== undefined && Number.isFinite(t) && t > 0) pendingResumeRef.current = t;
+  }, []);
+
+  const fallbackPlayback = useCallback((reason: string, allowAlternativeRoute = true): boolean => {
+    if (fallbackPendingRef.current) return true;
+    const video = videoRef.current;
+    const res = activeStream?.resolution || 'original';
+    const route = activeRouteRef.current;
+    const routeKey = res + ':' + route;
+    if (!failedRoutesRef.current.has(routeKey)) {
+      setFailedAttempts(prev => [...prev, res + ' / ' + route + '：' + reason].slice(-12));
+    }
+    failedRoutesRef.current.add(routeKey);
+    if (allowAlternativeRoute && video && isHlsStream(activeStream)) {
+      const alternate: HlsRoute | undefined =
+        route === 'mse' && video.canPlayType('application/vnd.apple.mpegurl') ? 'native-hls'
+        : route === 'native-hls' && Hls.isSupported() ? 'mse' : undefined;
+      if (alternate && !failedRoutesRef.current.has(res + ':' + alternate)) {
+        fallbackPendingRef.current = true;
+        rememberPlaybackPosition();
+        setHlsRoute(alternate);
+        playbackNotifyRef.current('当前播放路径异常，尝试同画质的另一播放路径');
+        return true;
+      }
+    }
+    failedQualitiesRef.current.add(res);
+    const next = nextQuality(playData, res, failedQualitiesRef.current);
+    if (!next) return false;
+    fallbackPendingRef.current = true;
+    rememberPlaybackPosition();
+    setHlsRoute('auto');
+    setSelectedRes(next);
+    const label = playData.transcodes?.find(q => q.resolution === next)?.label || '原画';
+    playbackNotifyRef.current(reason + '，尝试 ' + label);
+    return true;
+  }, [activeStream, playData, rememberPlaybackPosition]);
 
 
   // Load skip marks & resume position
@@ -1193,7 +1250,13 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    fallbackPendingRef.current = false;
+    let disposed = false;
+    let probeSerial = 0;
     setPlayErr('');
+    setCodecProbe(null);
+    setAudioCodec('');
+    setCodecSamples(browserCodecSamples(video));
     setNextCountdown(null);
     setSkipDismissed(null);
     setEmbeddedHlsSubs([]);
@@ -1210,11 +1273,17 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       return;
     }
 
-    const isHLS =
-      activeStream &&
-      (activeStream.format === 'm3u8' ||
-        activeStream.format === 'hls' ||
-        activeStream.url.toLowerCase().includes('.m3u8'));
+    const isHLS = isHlsStream(activeStream);
+    const nativeHls = Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
+    const mseHls = Hls.isSupported();
+    // Prefer the existing MSE path in Edge/Chrome. Native HLS is an alternative only if advertised.
+    const route: PlaybackRoute = isHLS
+      ? (hlsRoute === 'native-hls' && nativeHls ? 'native-hls'
+        : hlsRoute === 'mse' && mseHls ? 'mse'
+        : mseHls ? 'mse' : nativeHls ? 'native-hls' : 'direct')
+      : 'direct';
+    activeRouteRef.current = route;
+    setPlaybackRoute(route);
 
     const syncNativeTracks = () => {
       const found: SubtitleOption[] = [];
@@ -1238,6 +1307,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     let stopWatchdog: (() => void) | null = null;
 
     const handleHardReload = (resumeSec: number) => {
+      if (disposed || fallbackPendingRef.current) return;
       pendingResumeRef.current = resumeSec;
       flashOSD('检测到缓冲中断，已自动恢复播放');
       setReloadNonce((n) => n + 1);
@@ -1256,6 +1326,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       }
     };
 
+    const inspectHlsCodec = (hls: Hls, codec: string, audio: string) => {
+      if (disposed) return;
+      if (audio) setAudioCodec(audio);
+      if (!codec) return;
+      const level = hls.levels[hls.currentLevel] || hls.levels.find(item => item.videoCodec === codec) || hls.levels[0];
+      const frameRate = Number((level?.attrs as unknown as Record<string, unknown> | undefined)?.['FRAME-RATE']);
+      const serial = ++probeSerial;
+      void probeVideoCodec(video, codec, level?.width || activeStream?.width || 0, level?.height || activeStream?.height || 0, level?.bitrate || 0, frameRate, 'mse')
+        .then(info => { if (!disposed && serial === probeSerial) setCodecProbe(info); })
+        .catch(() => {});
+    };
+
     if (!activeStream && playData.original) {
       const directSrc = appendReloadCacheBust(playData.original.stream_302_url, reloadNonce);
       video.src = directSrc;
@@ -1267,19 +1349,34 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       });
     } else if (activeStream && isHLS) {
       const hlsSrc = activeStream.m3u8_url || activeStream.stream_302_url;
-      if (Hls.isSupported()) {
+      if (route === 'mse') {
         const managedSrc = appendReloadCacheBust(hlsSrc, reloadNonce);
         const managed = attachManagedHls({
           video,
           src: managedSrc,
           isExternalSeeking: () => scrubPctRef.current !== null,
           onManifestParsed: (hls) => {
+            if (disposed) return;
+            const levels = hls.levels || [];
+            // hls.js may not know the codec until demuxing a media-only playlist.
+            const known = levels.filter(level => Boolean(level.videoCodec));
+            if (known.length && known.length === levels.length &&
+                known.every(level => supportsMseCodec(level.videoCodec || '') === false)) {
+              if (!fallbackPlayback('MSE 不支持清单声明的视频编码')) {
+                setPlayErr('所有可用播放路径均失败：MSE 不支持清单声明的视频编码');
+              }
+              return;
+            }
+            const level = known.find(item => supportsMseCodec(item.videoCodec || '') !== false);
+            if (level) inspectHlsCodec(hls, level.videoCodec || '', level.audioCodec || '');
             video.play().catch(() => {});
             syncHlsSubtitles(hls);
           },
           onSubtitleTracksUpdated: syncHlsSubtitles,
+          onBufferCodecs: inspectHlsCodec,
           onHardReload: handleHardReload,
           onFatalError: (data) => {
+            if (disposed) return;
             const res = activeStream.resolution;
             const msg = `云端 HLS 流加载失败 (${data.type}: ${data.details})`;
             api.reportPlayerLog({
@@ -1295,23 +1392,13 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               page_origin: window.location.origin,
               detail: String(data.details || ''),
             });
-            const attemptKey = `${currentFid}:${res}`;
-            if ((res === '4k' || res === '2k') && !autoFallbackRef.current.has(attemptKey)) {
-              const curIdx = (playData.transcodes || []).findIndex((q) => q.resolution === res);
-              const nextQ = curIdx >= 0 ? playData.transcodes?.[curIdx + 1] : undefined;
-              if (nextQ) {
-                autoFallbackRef.current.add(attemptKey);
-                setSelectedRes(nextQ.resolution);
-                onNotify(`${res.toUpperCase()} HLS 加载异常，已自动切换至 ${nextQ.label}`);
-                return;
-              }
-            }
+            if (fallbackPlayback('HLS ' + String(data.details || data.type))) return;
             setPlayErr(msg);
           },
         });
         hlsRef.current = managed.hls;
         destroyHls = managed.destroy;
-      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      } else if (route === 'native-hls') {
         const baseSafariSrc = activeStream.m3u8_url
           ? `${activeStream.m3u8_url}${activeStream.m3u8_url.includes('?') ? '&' : '?'}direct_ts=1`
           : activeStream.stream_302_url;
@@ -1324,7 +1411,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           onHardReload: handleHardReload,
         });
       } else {
-        setPlayErr('当前浏览器不支持 HLS 播放');
+        if (!fallbackPlayback('当前环境没有可用的 HLS 播放路径', false)) setPlayErr('当前环境没有可用的 HLS 播放路径，且其他档位均不可用');
       }
     } else if (activeStream) {
       const directSrc = appendReloadCacheBust(activeStream.stream_302_url, reloadNonce);
@@ -1338,13 +1425,14 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     }
 
     return () => {
+      disposed = true;
       video.textTracks.removeEventListener('addtrack', syncNativeTracks);
       stopWatchdog?.();
       destroyHls?.();
       hlsRef.current = null;
       resetVideoElement(video);
     };
-  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, onNotify, flashOSD]);
+  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, flashOSD, hlsRoute, fallbackPlayback]);
 
   // Apply volume, muted, rate
   useEffect(() => {
@@ -1455,11 +1543,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       setCurrentFid(res.play.file_id);
       setPlayData(res.play);
       if (res.subtitles?.length) setCloudSubtitles(res.subtitles);
-      setSelectedRes(res.play.recommended_resolution || res.play.transcodes?.[0]?.resolution || '');
+      resetQualityAttempts();
+      setSelectedRes(initialQuality(res.play));
       pendingResumeRef.current = 0;
       flashOSD(`已切换：${fileName}`);
     },
-    [sessionState?.id, effectiveShareUrl, effectiveSharePwd, input.title, flashOSD]
+    [sessionState?.id, effectiveShareUrl, effectiveSharePwd, input.title, flashOSD, resetQualityAttempts]
   );
 
   // Episode switcher (supports both already-saved FIDs and lazy on-demand share folder episodes!)
@@ -1477,7 +1566,8 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
             const nextPlay = await api.resolvePlay(ep.savedFid);
             setCurrentFid(ep.savedFid);
             setPlayData(nextPlay);
-            setSelectedRes(nextPlay.recommended_resolution || nextPlay.transcodes?.[0]?.resolution || '');
+            resetQualityAttempts();
+            setSelectedRes(initialQuality(nextPlay));
             pendingResumeRef.current = 0;
             flashOSD(`已切换：${ep.fileName}`);
             return;
@@ -1495,7 +1585,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         setSwitchingEpLabel('');
       }
     },
-    [switchingEp, currentFid, input.mode, switchViaPreviewShare, flashOSD, onNotify]
+    [switchingEp, currentFid, input.mode, switchViaPreviewShare, flashOSD, onNotify, resetQualityAttempts]
   );
 
   // Auto-next 5s countdown
@@ -2138,6 +2228,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               onError={(e) => {
                 const v = e.currentTarget;
                 const mediaErr = v.error;
+                if (!mediaErr || mediaErr.code === 1 || fallbackPendingRef.current) return;
                 const codeMap: Record<number, string> = {
                   1: 'MEDIA_ERR_ABORTED',
                   2: 'MEDIA_ERR_NETWORK',
@@ -2165,20 +2256,11 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                   page_origin: window.location.origin,
                 });
 
-                const attemptKey = `${currentFid}:${res}`;
-                if ((res === '4k' || res === '2k') && !autoFallbackRef.current.has(attemptKey)) {
-                  const curIdx = (playData.transcodes || []).findIndex((q) => q.resolution === res);
-                  const nextQ = curIdx >= 0 ? playData.transcodes?.[curIdx + 1] : undefined;
-                  if (nextQ) {
-                    autoFallbackRef.current.add(attemptKey);
-                    setSelectedRes(nextQ.resolution);
-                    onNotify(`${res.toUpperCase()} 档位加载异常 (${errName})，已自动切换至 ${nextQ.label}`);
-                    return;
-                  }
-                }
+                // HTMLMediaElement's error event is terminal; transient HLS errors are handled by hls.js.
+                if ((errCode === 2 || errCode === 3 || errCode === 4) && fallbackPlayback(errName)) return;
                 const friendlyErr =
                   errCode === 3 || errCode === 4
-                    ? '当前浏览器不支持该画质视频编码（常见于 Firefox 播放 4K/HDR/HEVC），建议切换较低清晰度、换用 Edge/Chrome，或使用桌面/安卓客户端原画播放'
+                    ? `所有可用档位尝试失败 [${errName}]。可能是编码、封装或播放地址异常；请查看播放诊断或使用客户端。`
                     : errCode === 2
                     ? '视频流网络连接中断，请检查网络或点击重试'
                     : `播放失败 [${errName}/${errCode}]，可在下方切换清晰度或唤起外部播放器`;
@@ -2278,6 +2360,17 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                               <Activity className="w-3 h-3 text-[#0A84FF]" /> 实时流遥测
                             </span>
                             <span>{activeStream?.format?.toUpperCase() || playData.container?.toUpperCase()}</span>
+                          </div>
+                          <div className="space-y-1 border-t border-white/10 pt-1">
+                            <div>播放路径：{playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
+                            <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
+                            <div className="break-all">音频编码：{audioCodec || '未知'}</div>
+                            {codecProbe && <div className="break-words">MSE：{codecProbe.mse === null ? '未知' : codecProbe.mse ? '支持' : '不支持'} · 解码评估：{codecProbe.supported === null ? '参数不足' : codecProbe.supported ? '支持' : '不支持'}{codecProbe.smooth !== null ? (codecProbe.smooth ? ' / 流畅' : ' / 可能卡顿') : ''}{codecProbe.powerEfficient !== null ? (codecProbe.powerEfficient ? ' / 高效' : ' / 非高效') : ''}</div>}
+                            <div className="break-words text-white/60">浏览器编码样例：{codecSamples || '未检测'}</div>
+                            {failedAttempts.length > 0 && <details className="break-words text-amber-200">
+                              <summary className="cursor-pointer">本次失败路径（{failedAttempts.length}）</summary>
+                              {failedAttempts.map((item, idx) => <div key={idx} className="mt-1">{item}</div>)}
+                            </details>}
                           </div>
                           <div className="flex justify-between">
                             <span className="text-white/50">分辨率</span>
@@ -2379,6 +2472,17 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           </span>
                           <span>{activeStream?.format?.toUpperCase() || playData.container?.toUpperCase()}</span>
                         </div>
+                          <div className="space-y-1 border-t border-white/10 pt-1">
+                            <div>播放路径：{playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
+                            <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
+                            <div className="break-all">音频编码：{audioCodec || '未知'}</div>
+                            {codecProbe && <div className="break-words">MSE：{codecProbe.mse === null ? '未知' : codecProbe.mse ? '支持' : '不支持'} · 解码评估：{codecProbe.supported === null ? '参数不足' : codecProbe.supported ? '支持' : '不支持'}{codecProbe.smooth !== null ? (codecProbe.smooth ? ' / 流畅' : ' / 可能卡顿') : ''}{codecProbe.powerEfficient !== null ? (codecProbe.powerEfficient ? ' / 高效' : ' / 非高效') : ''}</div>}
+                            <div className="break-words text-white/60">浏览器编码样例：{codecSamples || '未检测'}</div>
+                            {failedAttempts.length > 0 && <details className="break-words text-amber-200">
+                              <summary className="cursor-pointer">本次失败路径（{failedAttempts.length}）</summary>
+                              {failedAttempts.map((item, idx) => <div key={idx} className="mt-1">{item}</div>)}
+                            </details>}
+                          </div>
                         <div className="flex justify-between">
                           <span className="text-white/50">分辨率</span>
                           <span>{videoDim.w > 0 ? `${videoDim.w} × ${videoDim.h}` : '—'}</span>
@@ -2564,11 +2668,13 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                 }`}
               >
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span className="truncate">{playErr}</span>
+                <span className="min-w-0 break-words">{playErr}</span>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    resetQualityAttempts();
+                    rememberPlaybackPosition();
                     setReloadNonce((n) => n + 1);
                   }}
                   className="px-2.5 py-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] shrink-0 cursor-pointer"
@@ -2621,14 +2727,28 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         )}
                       </div>
                       <div className={isDrawerPopover ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-1' : 'space-y-1'}>
-                      {(playData.transcodes || []).map((q) => {
+                      {playData.original && (
+                        <button type="button" onClick={() => {
+                          resetQualityAttempts();
+                          rememberPlaybackPosition();
+                          setSelectedRes('original');
+                          setOpenPopover(null);
+                          setReloadNonce(n => n + 1);
+                        }} className={`w-full px-3 py-2 rounded-xl text-left text-[12px] cursor-pointer ${!activeStream ? 'bg-[#0A84FF] text-white' : 'hover:bg-white/10 text-white/85'}`}>
+                          原画
+                        </button>
+                      )}
+                      {orderedQualities(playData).map((q) => {
                         const active = activeStream?.resolution === q.resolution;
                         return (
                           <button
                             key={q.resolution}
                             type="button"
                             onClick={() => {
+                              resetQualityAttempts();
+                              rememberPlaybackPosition();
                               setSelectedRes(q.resolution);
+                              setReloadNonce(n => n + 1);
                               setOpenPopover(null);
                               flashOSD(`已切换 ${q.label}`);
                             }}
@@ -3126,7 +3246,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      {playData.transcodes?.length > 0 && (
+                      {(playData.transcodes?.length > 0 || Boolean(playData.original)) && (
                         <button
                           type="button"
                           onClick={() => togglePopover('quality')}
@@ -3134,7 +3254,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                             openPopover === 'quality' ? 'bg-[#0A84FF] text-white' : 'bg-white/15 text-white'
                           }`}
                         >
-                          {activeStream?.label || '画质'}
+                          {activeStream?.label || (playData.original ? '原画' : '画质')}
                         </button>
                       )}
                       <button
@@ -3301,7 +3421,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1 flex-nowrap shrink-0">
-                        {playData.transcodes?.length > 0 && (
+                        {(playData.transcodes?.length > 0 || Boolean(playData.original)) && (
                           <button
                             type="button"
                             onClick={() => togglePopover('quality')}
@@ -3309,7 +3429,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                               openPopover === 'quality' ? 'bg-[#0A84FF] text-white' : 'bg-white/10 hover:bg-white/20 text-white'
                             }`}
                           >
-                            {activeStream?.label || '画质'}
+                            {activeStream?.label || (playData.original ? '原画' : '画质')}
                           </button>
                         )}
                         {episodeList.length > 0 && (
@@ -3450,7 +3570,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       />
 
                       {/* In-player Quality Popover Button */}
-                      {playData.transcodes?.length > 0 && (
+                      {(playData.transcodes?.length > 0 || Boolean(playData.original)) && (
                         <button
                           type="button"
                           onClick={() => togglePopover('quality')}
@@ -3460,7 +3580,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                               : 'bg-white/10 hover:bg-white/20 text-white'
                           }`}
                         >
-                          {activeStream?.label || '画质'}
+                          {activeStream?.label || (playData.original ? '原画' : '画质')}
                         </button>
                       )}
 
