@@ -43,6 +43,7 @@ fun forkUrlFromSecret(raw: String, forkDefault: String, treatEncAsBlank: Boolean
 }
 val defaultSubUrl = forkUrlFromSecret(secretField("MOONCAST_DEFAULT_SUB_URL"), forkEndpointsUrl, treatEncAsBlank = true)
 val defaultUpdateUrl = forkUrlFromSecret(secretField("MOONCAST_UPDATE_URL"), forkReleaseApiUrl)
+val defaultManualServerUrl = "https://note.u102881.nyat.app:35132/"
 val versionParts = appVersionName
     .substringBefore('-')
     .substringBefore('+')
@@ -77,6 +78,8 @@ android {
         }
         buildConfigField("String", "DEFAULT_SUB_URL", "\"${escapeBuildConfig(defaultSubUrl)}\"")
         buildConfigField("String", "DEFAULT_UPDATE_URL", "\"${escapeBuildConfig(defaultUpdateUrl)}\"")
+        buildConfigField("String", "DEFAULT_MANUAL_SERVER_URL", "\"${escapeBuildConfig(defaultManualServerUrl)}\"")
+        resValue("string", "default_manual_server_url", defaultManualServerUrl)
     }
 
     flavorDimensions += "device"

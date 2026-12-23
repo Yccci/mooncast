@@ -7,6 +7,7 @@
 1. **Docker 部署支持应用内「立即更新」**：检测到新版本且 SHA-256 校验通过后，与 Linux 二进制安装一样下载、校验并替换当前进程，不再仅限检查更新。
 2. **Android 检查更新改为本 fork**：手机 / TV 客户端向 `Yccci/mooncast` 的 GitHub Release 查询，不再请求上游 Gitee `yueguang145/mooncast-endpoints`。
 3. **Android 默认订阅改为本 fork**：`DEFAULT_SUB_URL` 指向仓库内 `endpoints.json`（GitHub raw），不再请求上游 Gitee `yueguang145/mooncast-endpoints`。
+4. **Android 默认手动服务器地址**：首次安装预填 `https://note.u102881.nyat.app:35132/`。
 
 ## v1.1.1
 

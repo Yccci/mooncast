@@ -4,7 +4,7 @@
     <string name="tv_login_title">登录月映</string>
     <string name="tv_login_subtitle">填写服务器地址与账号密码直接登录</string>
     <string name="tv_login_server_label">服务器地址</string>
-    <string name="tv_login_server_hint">例如 http://192.168.1.8:5220</string>
+    <string name="tv_login_server_hint">例如 https://note.u102881.nyat.app:35132/</string>
     <string name="tv_login_username_label">用户名</string>
     <string name="tv_login_username_hint">请输入用户名</string>
     <string name="tv_login_password_label">密码</string>

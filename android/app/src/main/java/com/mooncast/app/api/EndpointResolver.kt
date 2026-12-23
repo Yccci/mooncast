@@ -216,6 +216,13 @@ class EndpointResolver(
             prefs.subscriptionUrl = defaultUrl
             DiagnosticLog.i("boot", "seeded/migrated default subscription url (legacyEnc=$isLegacyEnc)")
         }
+        if (!prefs.hasStoredManualServerUrl()) {
+            val manual = BuildConfig.DEFAULT_MANUAL_SERVER_URL.trim()
+            if (manual.isNotBlank()) {
+                prefs.manualServerUrl = manual
+                DiagnosticLog.i("boot", "seeded default manual server url")
+            }
+        }
     }
 
     private suspend fun tryResolveFromSubscription(
