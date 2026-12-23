@@ -152,10 +152,10 @@ func TestDanmakuLoadUsesLibrarySearchName(t *testing.T) {
 	if len(matchNames) < 2 {
 		t.Fatalf("match names: %v", matchNames)
 	}
-	if matchNames[0] != "庆余年.S01E01.mkv" {
-		t.Fatalf("tv fileName = %q, want 庆余年.S01E01.mkv", matchNames[0])
+	if matchNames[0] != "庆余年.S01E01" {
+		t.Fatalf("tv fileName = %q, want 庆余年.S01E01", matchNames[0])
 	}
-	if matchNames[1] != "流浪地球.mkv" {
-		t.Fatalf("movie fileName = %q, want 流浪地球.mkv", matchNames[1])
+	if matchNames[1] != "流浪地球" {
+		t.Fatalf("movie fileName = %q, want 流浪地球", matchNames[1])
 	}
 }

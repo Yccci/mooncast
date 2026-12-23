@@ -137,11 +137,11 @@ func TestBuildMatchFileName(t *testing.T) {
 	tests := []struct {
 		title, file, want string
 	}{
-		{"庆余年", "01.mkv", "庆余年.S01E01.mkv"},
-		{"庆余年", "E01.mkv", "庆余年.S01E01.mkv"},
-		{"庆余年", "第12集.mkv", "庆余年.S01E12.mkv"},
+		{"庆余年", "01.mkv", "庆余年.S01E01"},
+		{"庆余年", "E01.mkv", "庆余年.S01E01"},
+		{"庆余年", "第12集.mkv", "庆余年.S01E12"},
 		{"庆余年", "庆余年.S01E01.mkv", "庆余年.S01E01.mkv"},
-		{"流浪地球 豆瓣评分：7.9 蓝光珍藏版", "4K.mkv", "流浪地球.mkv"},
+		{"流浪地球 豆瓣评分：7.9 蓝光珍藏版", "4K.mkv", "流浪地球"},
 		{"流浪地球", "流浪地球.2019.1080p.mkv", "流浪地球.2019.1080p.mkv"},
 		{"", "01.mkv", "01.mkv"},
 	}
@@ -165,7 +165,7 @@ func TestLoadUsesTVAndMovieSearchNames(t *testing.T) {
 			mu.Lock()
 			matchNames = append(matchNames, body.FileName)
 			mu.Unlock()
-			if body.FileName == "庆余年.S01E01.mkv" || body.FileName == "流浪地球.mkv" {
+			if body.FileName == "庆余年.S01E01" || body.FileName == "流浪地球" {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"isMatched": true,
 					"matches": []map[string]any{{
@@ -216,14 +216,14 @@ func TestLoadUsesTVAndMovieSearchNames(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if !containsExact(matchNames, "庆余年.S01E01.mkv") {
-		t.Fatalf("tv match used %q, want 庆余年.S01E01.mkv", matchNames)
+	if !containsExact(matchNames, "庆余年.S01E01") {
+		t.Fatalf("tv match used %q, want 庆余年.S01E01", matchNames)
 	}
 	if containsExact(matchNames, "01.mkv") {
 		t.Fatalf("must not match on raw 01.mkv: %v", matchNames)
 	}
-	if !containsExact(matchNames, "流浪地球.mkv") {
-		t.Fatalf("movie match used %q, want 流浪地球.mkv", matchNames)
+	if !containsExact(matchNames, "流浪地球") {
+		t.Fatalf("movie match used %q, want 流浪地球", matchNames)
 	}
 }
 

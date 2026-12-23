@@ -17,7 +17,8 @@ var (
 )
 
 // buildMatchFileName turns the library/search title plus a disk filename into
-// the dandanplay fileNameOnly query. TV uses 剧名.SxxExx; movies use the search title.
+// the dandanplay fileNameOnly query. TV uses 剧名.SxxExx; movies use the search
+// title. Synthesized names have no video extension.
 func buildMatchFileName(title, fileName string) string {
 	title = strings.TrimSpace(title)
 	fileName = strings.TrimSpace(fileName)
@@ -29,15 +30,15 @@ func buildMatchFileName(title, fileName string) string {
 			if season < 1 {
 				season = 1
 			}
-			return fmt.Sprintf("%s.S%02dE%02d.mkv", search, season, ep)
+			return fmt.Sprintf("%s.S%02dE%02d", search, season, ep)
 		}
-		return search + ".mkv"
+		return search
 	}
 	if fileName != "" {
 		return fileName
 	}
 	if search != "" {
-		return search + ".mkv"
+		return search
 	}
 	return title
 }
