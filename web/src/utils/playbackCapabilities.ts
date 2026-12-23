@@ -29,7 +29,10 @@ export function orderedQualities(play: PlayResponse): TranscodeStream[] {
 }
 
 export function initialQuality(play: PlayResponse): string {
-  if (play.recommended_mode === 'original' && play.original) return 'original';
+  const originalUsable = Boolean(play.original && play.original.web_playable !== false);
+  if (play.recommended_mode === 'original' && originalUsable) return 'original';
+  // Prefer a server-authorized transcode when the source container cannot be
+  // consumed by HTML5 (notably MKV in Chromium/Edge).
   return orderedQualities(play)[0]?.resolution || (play.original ? 'original' : '');
 }
 
@@ -42,7 +45,7 @@ export function nextQuality(play: PlayResponse, current: string, failed: Readonl
   const index = ordered.findIndex(q => q.resolution === current);
   const candidates = index < 0 ? ordered : [...ordered.slice(index + 1), ...ordered.slice(0, index)];
   return candidates.find(q => q.resolution !== current && !failed.has(q.resolution))?.resolution
-    || (play.original && current !== 'original' && !failed.has('original') ? 'original' : undefined);
+    || (play.original && play.original.web_playable !== false && current !== 'original' && !failed.has('original') ? 'original' : undefined);
 }
 
 export interface CodecProbe {

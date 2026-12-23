@@ -1039,17 +1039,59 @@ func (h *Handler) streamOriginal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if h.logMgr != nil {
+			stage := route.Stage
+			if stage == "" {
+				stage = "server_original"
+			}
+			format := route.Format
+			if format == "" {
+				format = "original"
+			}
 			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
-				Level:        "ERROR",
-				Stage:        "server_original",
-				IP:           r.RemoteAddr,
-				FileID:       fid,
-				Format:       "original",
-				ErrorMessage: err.Error(),
-				UserAgent:    r.UserAgent(),
+				Level:            "ERROR",
+				Stage:            stage,
+				IP:               r.RemoteAddr,
+				FileID:           fid,
+				Format:           format,
+				Provider:         route.Provider,
+				LinkSource:       route.LinkSource,
+				HTTPStatus:       route.UpstreamStatus,
+				UpstreamHost:     route.TargetHost,
+				RequestMethod:    route.RequestMethod,
+				RequestRange:     route.RequestRange,
+				ResponseType:     route.ResponseType,
+				DurationMS:       route.DurationMS,
+				BytesTransferred: route.BytesTransferred,
+				Attempts:          route.Attempts,
+				ErrorMessage:     err.Error(),
+				UserAgent:        r.UserAgent(),
 			})
 		}
 		writeAppErr(w, err)
+		return
+	}
+	if route.TransferError != "" {
+		if h.logMgr != nil {
+			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
+				Level:            "ERROR",
+				Stage:            route.Stage,
+				IP:               r.RemoteAddr,
+				FileID:           fid,
+				Format:           route.Format,
+				Provider:         route.Provider,
+				LinkSource:       route.LinkSource,
+				HTTPStatus:       route.UpstreamStatus,
+				UpstreamHost:     route.TargetHost,
+				RequestMethod:    route.RequestMethod,
+				RequestRange:     route.RequestRange,
+				ResponseType:     route.ResponseType,
+				DurationMS:       route.DurationMS,
+				BytesTransferred: route.BytesTransferred,
+				Attempts:          route.Attempts,
+				ErrorMessage:     route.TransferError,
+				UserAgent:        r.UserAgent(),
+			})
+		}
 		return
 	}
 	h.recordPlaybackLog(r, fid, "", "", route)

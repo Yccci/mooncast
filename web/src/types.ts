@@ -253,7 +253,7 @@ export interface TranscodeStream {
 export interface OriginalStream {
   url: string;
   headers?: Record<string, string>;
-  web_playable: boolean;
+  web_playable?: boolean;
   stream_302_url: string;
 }
 
@@ -542,6 +542,16 @@ export interface PlayerLogPayload {
   resolution?: string;
   format?: string;
   stream_url?: string;
+  provider?: string;
+  link_source?: string;
+  http_status?: number;
+  upstream_host?: string;
+  request_method?: string;
+  request_range?: string;
+  response_type?: string;
+  duration_ms?: number;
+  bytes_transferred?: number;
+  attempts?: string;
   error_code?: number;
   error_name?: string;
   error_message: string;

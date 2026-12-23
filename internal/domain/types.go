@@ -101,6 +101,11 @@ type DownloadInfo struct {
 	Expiration time.Duration
 	Size       int64  `json:"size"`
 	FileName   string `json:"file_name"`
+	// Source identifies the 115 download endpoint used to obtain this URL.
+	// It is internal routing metadata and must never be serialized to clients.
+	Source string `json:"-"`
+	// FallbackReason records why the preferred resolver was bypassed.
+	FallbackReason string `json:"-"`
 }
 
 type AccountProfile struct {

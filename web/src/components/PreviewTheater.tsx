@@ -1273,6 +1273,36 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       return;
     }
 
+    if (!activeStream && playData.original?.web_playable === false) {
+      resetVideoElement(video);
+      const container = (playData.container || 'unknown').toUpperCase();
+      const message = playData.transcodes?.length
+        ? `浏览器不支持 ${container} 原画封装，请选择兼容的转码画质。`
+        : `浏览器无法直接播放 ${container} 原画；当前没有可用转码，请使用 MoonCast 原生客户端或外部播放器。`;
+      setPlayErr(message);
+      api.reportPlayerLog({
+        level: 'WARN',
+        stage: 'playback_capability',
+        file_id: currentFid,
+        file_name: playData.file_name,
+        resolution: 'original',
+        format: playData.container,
+        stream_url: playData.original.stream_302_url,
+        error_name: 'UNSUPPORTED_CONTAINER',
+        error_message: message,
+        page_origin: window.location.origin,
+        detail: JSON.stringify({
+          container: playData.container,
+          transcodeCount: playData.transcodes?.length || 0,
+          canPlayMP4: video.canPlayType('video/mp4'),
+          canPlayWebM: video.canPlayType('video/webm'),
+          canPlayMatroska: video.canPlayType('video/x-matroska'),
+          mediaSourceAvailable: typeof MediaSource !== 'undefined',
+        }),
+      }).catch(() => {});
+      return;
+    }
+
     const isHLS = isHlsStream(activeStream);
     const nativeHls = Boolean(video.canPlayType('application/vnd.apple.mpegurl'));
     const mseHls = Hls.isSupported();
@@ -2254,6 +2284,16 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                   network_state: v.networkState,
                   ready_state: v.readyState,
                   page_origin: window.location.origin,
+                  detail: JSON.stringify({
+                    container: playData.container || activeStream?.format || '',
+                    videoWidth: v.videoWidth,
+                    videoHeight: v.videoHeight,
+                    duration: Number.isFinite(v.duration) ? v.duration : null,
+                    currentTime: Number.isFinite(v.currentTime) ? Math.round(v.currentTime * 1000) / 1000 : null,
+                    canPlayMP4: v.canPlayType('video/mp4'),
+                    canPlayWebM: v.canPlayType('video/webm'),
+                    canPlayMatroska: v.canPlayType('video/x-matroska'),
+                  }),
                 });
 
                 // HTMLMediaElement's error event is terminal; transient HLS errors are handled by hls.js.
@@ -2728,14 +2768,20 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       </div>
                       <div className={isDrawerPopover ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-1' : 'space-y-1'}>
                       {playData.original && (
-                        <button type="button" onClick={() => {
-                          resetQualityAttempts();
-                          rememberPlaybackPosition();
-                          setSelectedRes('original');
-                          setOpenPopover(null);
-                          setReloadNonce(n => n + 1);
-                        }} className={`w-full px-3 py-2 rounded-xl text-left text-[12px] cursor-pointer ${!activeStream ? 'bg-[#0A84FF] text-white' : 'hover:bg-white/10 text-white/85'}`}>
-                          原画
+                        <button
+                          type="button"
+                          disabled={playData.original.web_playable === false}
+                          title={playData.original.web_playable === false ? `浏览器不支持 ${(playData.container || '该').toUpperCase()} 原画封装` : undefined}
+                          onClick={() => {
+                            resetQualityAttempts();
+                            rememberPlaybackPosition();
+                            setSelectedRes('original');
+                            setOpenPopover(null);
+                            setReloadNonce(n => n + 1);
+                          }}
+                          className={`w-full px-3 py-2 rounded-xl text-left text-[12px] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${!activeStream ? 'bg-[#0A84FF] text-white' : 'hover:bg-white/10 text-white/85'}`}
+                        >
+                          {playData.original.web_playable === false ? '原画（浏览器不支持）' : '原画'}
                         </button>
                       )}
                       {orderedQualities(playData).map((q) => {

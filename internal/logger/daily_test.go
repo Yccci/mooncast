@@ -501,3 +501,35 @@ func TestBuildModuleFacets_PlaybackRecordPinnedFirst(t *testing.T) {
 		t.Fatalf("expected remaining active modules sorted by count desc, got %+v", mods[:3])
 	}
 }
+
+
+func TestParsePlayerLogLineIncludes115DiagnosticsAndRedactsSecrets(t *testing.T) {
+	line := `{"ts":"2026-12-23 18:40:10","level":"ERROR","stage":"upstream_115","file_name":"episode.mkv","stream_url":"/api/v1/stream/original/123456789012?token=stream-secret&res=original","provider":"115","link_source":"chrome/downurl -> files/download","http_status":403,"upstream_host":"cdn.115.com","request_method":"GET","request_range":"bytes=0-1023","response_type":"text/html","duration_ms":812,"bytes_transferred":0,"attempts":"chrome/downurl:403;files/download:403","error_message":"115 CDN returned 403?auth_key=upstream-secret","detail":"token=detail-secret"}`
+	rec, ok := parsePlayerLogLine(line)
+	if !ok {
+		t.Fatal("expected structured player log")
+	}
+	for _, want := range []string{
+		"provider=115",
+		"link_source=chrome/downurl -> files/download",
+		"http_status=403",
+		"upstream_host=cdn.115.com",
+		"request_method=GET",
+		"range=bytes=0-1023",
+		"response_type=text/html",
+		"duration_ms=812",
+		"attempts=chrome/downurl:403;files/download:403",
+	} {
+		if !strings.Contains(rec.Detail, want) {
+			t.Fatalf("detail %q does not contain %q", rec.Detail, want)
+		}
+	}
+	for _, secret := range []string{"stream-secret", "upstream-secret", "detail-secret"} {
+		if strings.Contains(rec.Detail, secret) || strings.Contains(rec.Title, secret) {
+			t.Fatalf("sensitive URL value %q leaked: %+v", secret, rec)
+		}
+	}
+	if !strings.Contains(rec.Detail, "<redacted>") {
+		t.Fatalf("expected redacted marker in detail: %q", rec.Detail)
+	}
+}

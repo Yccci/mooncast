@@ -325,6 +325,30 @@ func (h *Handler) recordPlaybackLog(r *http.Request, fid, explicitUser, explicit
 	if route.TargetHost != "" {
 		parts = append(parts, "节点="+route.TargetHost)
 	}
+	if route.Provider != "" {
+		parts = append(parts, "网盘="+route.Provider)
+	}
+	if route.LinkSource != "" {
+		parts = append(parts, "取链="+route.LinkSource)
+	}
+	if route.UpstreamStatus > 0 {
+		parts = append(parts, fmt.Sprintf("上游HTTP=%d", route.UpstreamStatus))
+	}
+	if route.ResponseType != "" {
+		parts = append(parts, "响应类型="+route.ResponseType)
+	}
+	if route.RequestRange != "" {
+		parts = append(parts, "Range="+route.RequestRange)
+	}
+	if route.DurationMS > 0 {
+		parts = append(parts, fmt.Sprintf("耗时=%dms", route.DurationMS))
+	}
+	if route.BytesTransferred > 0 {
+		parts = append(parts, fmt.Sprintf("传输=%dB", route.BytesTransferred))
+	}
+	if route.Attempts != "" {
+		parts = append(parts, "重试="+route.Attempts)
+	}
 	parts = append(parts, "fid="+fid)
 	if ip != "" {
 		parts = append(parts, "ip="+ip)
