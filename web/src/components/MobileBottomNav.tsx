@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Compass, Search, Film, User as UserIcon } from 'lucide-react';
+import { House, Search, Film, User as UserIcon } from 'lucide-react';
 import type { NavTab, UserMe } from '../types';
 
 interface MobileBottomNavProps {
@@ -10,10 +10,9 @@ interface MobileBottomNavProps {
 }
 
 const TABS: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }>; requireAuth?: boolean }[] = [
-  { id: 'home', label: '首页', icon: Compass },
-  { id: 'explore', label: '搜片', icon: Search },
+  { id: 'home', label: '首页', icon: House },
+  { id: 'explore', label: '搜索', icon: Search },
   { id: 'library', label: '影库', icon: Film, requireAuth: true },
-  { id: 'history', label: '历史', icon: Clock, requireAuth: true },
   { id: 'mine', label: '我的', icon: UserIcon },
 ];
 
@@ -29,12 +28,13 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ active, user, 
           const isActive =
             it.id === active ||
             (it.id === 'library' && active === 'subscriptions') ||
-            (it.id === 'mine' && active === 'settings');
+            (it.id === 'mine' && (active === 'settings' || active === 'history'));
           const locked = Boolean(it.requireAuth && !user.authenticated);
           return (
             <button
               key={it.id}
               type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => {
                 if (locked) {
                   onOpenAuth();

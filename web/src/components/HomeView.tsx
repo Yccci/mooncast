@@ -1,14 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  Search,
   Star,
   Play,
   Loader2,
   Sparkles,
   Clock,
   ChevronRight,
-  Flame,
   Film,
 } from 'lucide-react';
 import { api, ApiError } from '../api';
@@ -46,7 +44,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [history, setHistory] = useState<WatchHistoryItem[]>([]);
-  const [spotKw, setSpotKw] = useState('');
   const [resumingFid, setResumingFid] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const markImageBroken = (src?: string) => {
@@ -175,29 +172,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="space-y-6 pb-12">
-      {/* Top Featured Douban Spotlight + Quick Search Bar */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-8 bento-card rounded-[26px] p-5 sm:p-6 relative overflow-hidden flex flex-col justify-between gap-4 min-h-[210px]">
+      {/* Featured title */}
+      <div className="relative overflow-hidden rounded-2xl bg-[var(--surface-subtle)] p-5 sm:p-8 flex flex-col justify-between gap-4 min-h-[210px] sm:min-h-[280px]">
           {heroItem?.poster_url && !brokenImages[heroItem.poster_url] && (
             <img
               src={heroItem.poster_url}
               alt=""
               aria-hidden
               onError={() => markImageBroken(heroItem.poster_url)}
-              className="absolute right-0 top-0 h-full w-1/2 object-cover opacity-15 blur-xl pointer-events-none select-none"
+              className="absolute right-0 top-0 h-full w-2/3 object-cover opacity-20 blur-2xl pointer-events-none select-none"
             />
           )}
 
           <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] text-[12px] font-medium">
-              <Flame className="w-3.5 h-3.5" /> 豆瓣热映发现
-            </span>
+            <span className="text-[13px] font-medium text-[var(--text-secondary)]">热门推荐</span>
             <button
               type="button"
               onClick={onGoSearch}
               className="text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
             >
-              前往搜片页 <ChevronRight className="w-3.5 h-3.5" />
+              搜索 <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
@@ -209,12 +203,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   alt={heroItem.title}
                   onClick={() => onSelectTitle(heroItem.title, heroItem.poster_url)}
                   onError={() => markImageBroken(heroItem.poster_url)}
-                  className="w-20 sm:w-24 aspect-[2/3] object-cover rounded-2xl shadow-lg cursor-pointer hover:scale-[1.03] transition-transform shrink-0"
+                  className="w-24 sm:w-36 aspect-[2/3] object-cover rounded-lg shadow-md cursor-pointer hover:scale-[1.03] transition-transform shrink-0"
                 />
               ) : (
                 <div
                   onClick={() => onSelectTitle(heroItem.title, heroItem.poster_url)}
-                  className="w-20 sm:w-24 aspect-[2/3] rounded-2xl subtle-chip flex flex-col items-center justify-center p-2 text-center shadow-lg cursor-pointer shrink-0"
+                  className="w-24 sm:w-36 aspect-[2/3] rounded-2xl subtle-chip flex flex-col items-center justify-center p-2 text-center shadow-lg cursor-pointer shrink-0"
                 >
                   <Film className="w-6 h-6 text-[var(--text-tertiary)] mb-1" />
                   <span className="text-[10px] text-[var(--text-secondary)] font-medium line-clamp-2">
@@ -224,7 +218,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               )}
               <div className="min-w-0 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-[20px] sm:text-[24px] font-bold tracking-tight truncate">
+                  <h1 className="text-[24px] sm:text-[32px] font-bold tracking-tight break-words">
                     {heroItem.title}
                   </h1>
                   {heroItem.rating > 0 && (
@@ -233,9 +227,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </span>
                   )}
                 </div>
-                <p className="text-[12px] text-[var(--text-secondary)] line-clamp-2">
-                  {heroItem.subtitle || heroItem.remarks || '豆瓣热门精选，点击即刻全网聚合搜索夸克 4K 资源'}
-                </p>
+                {heroItem.subtitle && (
+                  <p className="text-[13px] text-[var(--text-secondary)] line-clamp-2">{heroItem.subtitle}</p>
+                )}
                 <div className="pt-1 flex flex-wrap items-center gap-2">
                   <MacButton
                     variant="primary"
@@ -243,7 +237,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onClick={() => onSelectTitle(heroItem.title, heroItem.poster_url)}
                     className="min-h-[38px] lg:min-h-0"
                   >
-                    <Play className="w-3.5 h-3.5 fill-current" /> 立即搜源预览
+                    <Play className="w-3.5 h-3.5 fill-current" /> 搜索片源
                   </MacButton>
                   {heroItem.remarks && (
                     <span className="subtle-chip px-2.5 py-1 rounded-full text-[11px] text-[var(--text-secondary)]">
@@ -256,48 +250,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
           ) : (
             <div className="relative z-10 py-6 text-[13px] text-[var(--text-secondary)] flex items-center gap-2">
               {loading ? <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" /> : <Sparkles className="w-4 h-4 text-[#2563EB]" />}
-              {loading ? '正在同步豆瓣影视榜单...' : '直接输入片名即可搜索 112+ 夸克网盘资源'}
+              {loading ? '加载中…' : '暂无推荐影片'}
             </div>
           )}
-        </div>
-
-        {/* Right Spotlight Search Card */}
-        <div className="lg:col-span-4 bento-card rounded-[26px] p-5 sm:p-6 flex flex-col justify-between gap-4">
-          <div>
-            <h2 className="text-[15px] font-bold tracking-tight">直达夸克 4K 片源</h2>
-            <p className="text-[12px] text-[var(--text-secondary)] mt-1">
-              <span className="lg:hidden">点击上方或下方任意海报，</span>
-              <span className="hidden lg:inline">点击左侧或下方任意海报，</span>
-              自动携带片名进入搜片页并并发验活筛选可用直链。
-            </p>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (spotKw.trim()) {
-                onSelectTitle(spotKw.trim());
-              } else {
-                onGoSearch();
-              }
-            }}
-            className="space-y-2.5"
-          >
-            <div className="subtle-chip rounded-2xl px-3.5 py-2.5 flex items-center gap-2 focus-within:ring-2 focus-within:ring-[#2563EB]/40">
-              <Search className="w-4 h-4 text-[#2563EB] shrink-0" />
-              <input
-                type="text"
-                value={spotKw}
-                onChange={(e) => setSpotKw(e.target.value)}
-                placeholder="输入片名，如：两京十五日"
-                className="flex-1 min-w-0 bg-transparent text-[13px] outline-none"
-              />
-            </div>
-            <MacButton type="submit" variant="primary" size="sm" className="w-full min-h-[38px] lg:min-h-0">
-              <Search className="w-3.5 h-3.5" /> 搜索全网夸克资源
-            </MacButton>
-          </form>
-        </div>
       </div>
 
       {/* Continue Watching (authenticated users with history) */}
@@ -325,7 +280,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.985 }}
                 onClick={() => handleResumeHistory(h)}
-                disabled={resumingFid === h.quark_fid}
+                disabled={resumingFid === (h.quark_fid || String(h.id))}
                 className={`bento-card rounded-2xl p-3 items-center gap-3 text-left cursor-pointer ${
                   idx >= 2 ? 'hidden md:flex' : 'flex'
                 }`}
@@ -359,8 +314,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Douban Category Pills */}
+      {/* Recommendations */}
       <section className="space-y-4">
+        <h2 className="text-[18px] font-semibold">发现影视</h2>
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {tabs.map((t) => {
             const active = activeTab === t.id;
@@ -400,7 +356,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         ) : items.length === 0 ? (
           <div className="bento-card rounded-3xl py-16 text-center text-[13px] text-[var(--text-secondary)]">
-            该榜单暂未拉取到条目，可切换其他分类或点击顶部「搜片」直接检索
+            暂无影片，试试其他分类
           </div>
         ) : (
           <>
@@ -467,14 +423,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
               ))}
             </div>
 
-            <div ref={sentinelRef} className="py-5 flex items-center justify-center">
-              {hasMore ? (
+            <div ref={sentinelRef} className="py-5 flex items-center justify-center" aria-live="polite">
+              {loadingMore && (
                 <div className="inline-flex items-center gap-2 text-[12px] text-[var(--text-tertiary)]">
-                  <Loader2 className={`w-4 h-4 text-[#2563EB] ${loadingMore ? 'animate-spin' : 'opacity-50'}`} />
-                  <span>{loadingMore ? '正在自动加载更多榜单...' : '继续向下滚动自动加载更多'}</span>
+                  <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin" />
+                  加载中…
                 </div>
-              ) : (
-                <span className="text-[11px] text-[var(--text-tertiary)]">已展示当前分类全部榜单</span>
               )}
             </div>
           </>

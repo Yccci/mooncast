@@ -2,12 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
-  Sparkles,
   Copy,
   Check,
   Lock,
   FolderOpen,
-  Film,
   Loader2,
   RefreshCw,
   KeyRound,
@@ -48,16 +46,6 @@ interface ExploreViewProps {
   onConsumeExternalSearch?: () => void;
 }
 
-type PublicStatsData = {
-  plugin_count: number;
-  channel_count: number;
-  tg_reachable: boolean;
-};
-
-const PUBLIC_STATS_CACHE_TTL_MS = 5 * 60 * 1000;
-let cachedPublicStats: PublicStatsData | null = null;
-let cachedPublicStatsAt = 0;
-
 const AUTO_FILL_TARGET = 60;
 const SEARCH_PAGE_LIMIT = 20;
 const AUTO_FILL_DELAY_MS = 300;
@@ -65,9 +53,9 @@ const MAX_HISTORY_ITEMS = 20;
 const EMPTY_FILES: ShareFileItem[] = [];
 
 const SEARCH_STAGE_STEPS = [
-  { label: '聚合片源', text: '正在聚合全网影视片源…' },
-  { label: '并发验活', text: '正在温和并发验活夸克有效链接…' },
-  { label: '智能排序', text: '正在按画质、集数与真实体积智能排序…' },
+  { label: '搜索', text: '正在搜索片源…' },
+  { label: '检查', text: '正在检查片源…' },
+  { label: '整理', text: '正在整理结果…' },
 ] as const;
 
 const SKELETON_TITLE_WIDTHS = [
@@ -83,7 +71,7 @@ const SEARCH_FILTER_OPTIONS: ReadonlyArray<{ id: SearchResultFilter; label: stri
   { id: 'all', label: '综合推荐' },
   { id: 'smooth', label: '流畅优先 (<15GB)' },
   { id: '4k', label: '4K 高码' },
-  { id: 'dolby', label: '杜比视界' },
+  { id: 'dolby', label: 'HDR / 杜比视界' },
   { id: 'latest', label: '最新更新' },
 ];
 
@@ -421,7 +409,6 @@ function readSearchHistory(storageKey: string): string[] {
 
 export const ExploreView: React.FC<ExploreViewProps> = ({
   user,
-  onNavigate,
   onOpenAuth,
   onOpenTheater,
   onCollectedFolder,
@@ -439,12 +426,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [hasMore, setHasMore] = useState(false);
   const [items, setItems] = useState<SearchItem[]>([]);
   const [stats, setStats] = useState<SearchStats | null>(null);
-  const [publicStats, setPublicStats] = useState<PublicStatsData | null>(() =>
-    cachedPublicStats && Date.now() - cachedPublicStatsAt < PUBLIC_STATS_CACHE_TTL_MS
-      ? cachedPublicStats
-      : null
-  );
-
   const [expandedURL, setExpandedURL] = useState<string | null>(null);
   const [inspectingURL, setInspectingURL] = useState<string | null>(null);
   const [inspectedFiles, setInspectedFiles] = useState<Record<string, ShareFileItem[]>>({});
@@ -692,27 +673,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   );
 
   useEffect(() => {
-    if (cachedPublicStats && Date.now() - cachedPublicStatsAt < PUBLIC_STATS_CACHE_TTL_MS) {
-      setPublicStats(cachedPublicStats);
-      return;
-    }
-    let cancelled = false;
-    api
-      .publicStats()
-      .then((res) => {
-        cachedPublicStats = res;
-        cachedPublicStatsAt = Date.now();
-        if (!cancelled) {
-          setPublicStats(res);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
     return () => {
       cancelActiveSearch();
     };
@@ -769,19 +729,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  const greeting = useMemo(() => {
-    const h = new Date().getHours();
-    if (h < 12) return '上午好';
-    if (h < 18) return '下午好';
-    return '晚上好';
-  }, []);
-
-  const todayLabel = useMemo(() => {
-    const d = new Date();
-    const weeks = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
-    return `${d.getMonth() + 1}月${d.getDate()}日 · ${weeks[d.getDay()]}`;
   }, []);
 
   const scheduleAutoFill = useCallback(
@@ -1189,21 +1136,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             transition={{ type: 'spring', stiffness: 360, damping: 32 }}
             className="space-y-5"
           >
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {/* Left Main Greeting + Spotlight Bento Card */}
-              <div className="lg:col-span-8 bento-card rounded-[26px] p-6 sm:p-7 flex flex-col justify-between gap-6">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[12px] text-[var(--text-tertiary)] font-medium">{todayLabel}</div>
-                    <h1 className="text-[26px] sm:text-[30px] font-bold tracking-tight mt-1">
-                      {greeting}，{user.authenticated ? user.display_name || user.username : '月光映'}
-                    </h1>
-                  </div>
-                  <span className="px-3 py-1 rounded-full bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA] text-[12px] font-medium inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    云端 4K 阅后即焚
-                  </span>
-                </div>
+            <div className="max-w-2xl mx-auto pt-8 sm:pt-16 space-y-6">
+              <h1 className="text-[24px] sm:text-[30px] font-semibold text-center tracking-tight">搜索影视</h1>
 
                 <form
                   onSubmit={(e) => {
@@ -1222,9 +1156,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       placeholder={
                         guestSearchBlocked
                           ? '游客搜片已关闭，请先登录后搜索'
-                          : isNarrow
-                            ? '搜索电影、剧集、4K 资源...'
-                            : '搜索电影、剧集、4K 原盘 / 杜比视界...'
+                          : '搜索电影、剧集、动漫'
                       }
                       className="w-full min-w-0 bg-transparent text-[15px] outline-none placeholder:text-[var(--text-tertiary)] disabled:cursor-not-allowed"
                     />
@@ -1234,7 +1166,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       </kbd>
                     )}
                     <MacButton type="submit" variant="primary" size="sm">
-                      {guestSearchBlocked ? '登录后搜片' : '搜片'}
+                      {guestSearchBlocked ? '登录后搜索' : '搜索'}
                     </MacButton>
                   </div>
                 </form>
@@ -1243,7 +1175,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
                     <div className="flex items-center gap-2 min-w-0 text-[12.5px] text-amber-700 dark:text-amber-300">
                       <Lock className="w-4 h-4 shrink-0" />
-                      <span>管理员已关闭游客搜片与分享解析功能，请登录后使用。</span>
+                      <span>请登录后搜索影视</span>
                     </div>
                     <MacButton variant="primary" size="sm" onClick={onOpenAuth}>
                       立即登录
@@ -1297,78 +1229,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-                  {[
-                    { label: '搜索插件', value: publicStats?.plugin_count ?? 112 },
-                    { label: '聚合频道', value: publicStats?.channel_count ?? 140 },
-                    { label: '直连规格', value: '4K 302' },
-                    { label: 'NAS 代理流量', value: '0 MB' },
-                  ].map((m) => (
-                    <div key={m.label} className="subtle-chip rounded-2xl px-3.5 py-2.5">
-                      <div className="text-[11px] text-[var(--text-tertiary)]">{m.label}</div>
-                      <div className="text-[20px] font-bold tracking-tight mt-0.5">{m.value}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Right Engine Status Bento Card */}
-              <div className="lg:col-span-4 bento-card rounded-[26px] p-6 flex flex-col justify-between gap-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold">云端观影引擎</span>
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-500">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    {publicStats?.tg_reachable === false ? '插件在线' : '全通道就绪'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-4 py-1">
-                  <div className="relative w-16 h-16 shrink-0">
-                    <svg viewBox="0 0 64 64" className="w-full h-full -rotate-90">
-                      <circle cx="32" cy="32" r="26" stroke="currentColor" strokeOpacity="0.1" strokeWidth="6" fill="none" />
-                      <motion.circle
-                        cx="32"
-                        cy="32"
-                        r="26"
-                        stroke="#2563EB"
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                        fill="none"
-                        strokeDasharray={163.36}
-                        initial={{ strokeDashoffset: 163.36 }}
-                        animate={{ strokeDashoffset: 163.36 * 0.08 }}
-                        transition={{ duration: 0.9, ease: 'easeOut' }}
-                      />
-                    </svg>
-                    <div className="absolute inset-0 flex items-center justify-center text-[12px] font-bold">
-                      4K
-                    </div>
-                  </div>
-                  <div className="space-y-1 text-[12px]">
-                    <div className="font-semibold">QuarkTV 302 极速直连</div>
-                    <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
-                      搜索后临时转存试看，关闭即刻清除网盘与回收站；收藏才刮削入库。
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex gap-2">
-                  {user.authenticated ? (
-                    <>
-                      <MacButton className="flex-1" size="sm" onClick={() => onNavigate('library')}>
-                        <Film className="w-3.5 h-3.5 text-[#2563EB]" /> 我的影库
-                      </MacButton>
-                      <MacButton className="flex-1" size="sm" onClick={() => onNavigate('history')}>
-                        <Clock className="w-3.5 h-3.5 text-amber-500" /> 继续观看
-                      </MacButton>
-                    </>
-                  ) : (
-                    <MacButton variant="primary" className="w-full" size="sm" onClick={onOpenAuth}>
-                      <ShieldCheck className="w-3.5 h-3.5" /> 登录开通私人影库与追更
-                    </MacButton>
-                  )}
-                </div>
-              </div>
             </div>
           </motion.div>
         ) : (
@@ -1404,33 +1264,18 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       if (searchHistory.length > 0) setHistoryOpen(true);
                     }}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="继续搜索夸克影视资源..."
+                    placeholder="搜索影视"
                     className="w-full min-w-0 bg-transparent text-[14px] outline-none"
                   />
                 </form>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  {stats && (
-                    <div className="hidden sm:flex items-center gap-2 text-[12px] text-[var(--text-secondary)] px-1">
-                      <span>
-                        命中 <strong className="text-[#2563EB]">{stats.total}</strong> 条
-                      </span>
-                      {typeof stats.verified_count === 'number' && stats.verified_count > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 font-medium">
-                          已验活 {stats.verified_count}
-                        </span>
-                      )}
-                      {typeof stats.filtered_invalid === 'number' && stats.filtered_invalid > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-300 font-medium">
-                          已过滤 {stats.filtered_invalid} 条失效链接
-                        </span>
-                      )}
-                    </div>
-                  )}
+                  <span className="hidden sm:inline text-[12px] text-[var(--text-secondary)]" aria-live="polite">
+                    {items.length} 个片源
+                  </span>
                   {autoFilling && (
-                    <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA] text-[11.5px] font-medium">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      后台补齐更多资源中… 已就绪 {items.length} 条
+                    <span className="hidden sm:inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                      <Loader2 className="w-3 h-3 animate-spin" /> 搜索中…
                     </span>
                   )}
                   <MacButton size="sm" onClick={() => runSearch(query, true)} disabled={searching}>
@@ -1442,34 +1287,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </MacButton>
                 </div>
 
-                {/* Mobile compact stats & background autofill status */}
-                {(stats || autoFilling) && (
-                  <div className="flex sm:hidden w-full items-center flex-wrap gap-1.5 px-2 pt-0.5 text-[11px] text-[var(--text-secondary)]">
-                    {stats && (
-                      <>
-                        <span>
-                          命中 <strong className="text-[#2563EB]">{stats.total}</strong>
-                        </span>
-                        {typeof stats.verified_count === 'number' && stats.verified_count > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 font-medium">
-                            已验活 {stats.verified_count}
-                          </span>
-                        )}
-                        {typeof stats.filtered_invalid === 'number' && stats.filtered_invalid > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-amber-500/12 text-amber-600 dark:text-amber-300 font-medium">
-                            过滤失效 {stats.filtered_invalid}
-                          </span>
-                        )}
-                      </>
-                    )}
-                    {autoFilling && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA] font-medium">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        补齐中 · 已就绪 {items.length} 条
-                      </span>
-                    )}
-                  </div>
-                )}
+                <div className="flex sm:hidden w-full items-center gap-2 px-2 text-[12px] text-[var(--text-secondary)]" aria-live="polite">
+                  <span>{items.length} 个片源</span>
+                  {autoFilling && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> 搜索中…</span>}
+                </div>
               </div>
 
               {/* Search History Dropdown */}
@@ -1617,7 +1438,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             {!searching && autoFilling && items.length === 0 && (
               <div className="bento-card rounded-3xl py-16 flex flex-col items-center justify-center gap-2.5 text-[14px] text-[var(--text-secondary)]">
                 <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
-                <span>正在后台验活补齐有效影视资源...</span>
+                <span>正在搜索更多片源…</span>
               </div>
             )}
 
@@ -1696,12 +1517,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 {autoFilling ? (
                   <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full subtle-chip border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)]">
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />
-                    <span>后台补齐更多资源中… 已就绪 {items.length} 条</span>
+                    <span>正在搜索更多片源…</span>
                   </div>
                 ) : loadingMore ? (
                   <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full subtle-chip border border-[var(--border-hairline)] text-[12.5px] text-[var(--text-secondary)] shadow-sm">
                     <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
-                    <span>正在验活加载更多资源...</span>
+                    <span>加载中…</span>
                   </div>
                 ) : hasMore ? (
                   <MacButton variant="secondary" size="sm" onClick={() => loadMore()}>

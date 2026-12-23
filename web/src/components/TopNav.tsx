@@ -46,11 +46,8 @@ interface NavDef {
 
 const NAV_ITEMS: NavDef[] = [
   { id: 'home', label: '首页', icon: Compass },
-  { id: 'explore', label: '搜片', icon: Search },
   { id: 'library', label: '影库', icon: Film, requireAuth: true },
   { id: 'subscriptions', label: '追更', icon: Tv, requireAuth: true },
-  { id: 'history', label: '历史', icon: Clock, requireAuth: true },
-  { id: 'settings', label: '管理', icon: SlidersHorizontal, adminOnly: true },
 ];
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -144,7 +141,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         </button>
 
         {/* Center Top Navigation Tabs (Desktop) */}
-        <nav className="hidden md:flex items-center gap-1 p-1 rounded-full subtle-chip shrink-0">
+        <nav className="hidden md:flex items-center gap-1 shrink-0" aria-label="主导航">
           {visibleItems.map((it) => {
             const Icon = it.icon;
             const isActive = active === it.id;
@@ -166,7 +163,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                   <motion.span
                     layoutId="topnav-active-pill"
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className="absolute inset-0 rounded-full bg-white dark:bg-[#2563EB] shadow-sm border border-black/5 dark:border-transparent"
+                    className="absolute inset-0 rounded-full bg-[#2563EB]/10 dark:bg-white/10"
                   />
                 )}
                 <Icon className="relative z-10 w-3.5 h-3.5" />
@@ -192,13 +189,15 @@ export const TopNav: React.FC<TopNavProps> = ({
             }}
             className="hidden sm:flex items-center gap-2 rounded-full subtle-chip px-3 py-1.5 w-36 lg:w-52 focus-within:ring-2 focus-within:ring-[#2563EB]/40 transition-all"
           >
-            <Search className="w-3.5 h-3.5 text-[var(--text-tertiary)] shrink-0" />
+            <button type="submit" aria-label="搜索影视" title="搜索影视" className="shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[#2563EB]">
+              <Search className="w-4 h-4" />
+            </button>
             <input
               ref={inputRef}
               type="text"
               value={kw}
               onChange={(e) => setKw(e.target.value)}
-              placeholder="搜影视 / 4K 资源..."
+              placeholder="搜索影视"
               className="flex-1 min-w-0 bg-transparent text-[12px] outline-none placeholder:text-[var(--text-tertiary)]"
             />
             <kbd className="hidden lg:inline-flex px-1.5 py-0.5 text-[10px] text-[var(--text-tertiary)] bg-black/5 dark:bg-white/10 rounded">
@@ -206,7 +205,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             </kbd>
           </form>
 
-          {nativeShell && (
+          {nativeShell && !user.authenticated && (
             <button
               type="button"
               onClick={() => onNativeSettings?.()}
@@ -217,21 +216,21 @@ export const TopNav: React.FC<TopNavProps> = ({
             </button>
           )}
 
-          <button
+          {!user.authenticated && <button
             type="button"
             onClick={() => onToggleTheme(!dark)}
-            title={dark ? '切换至柔雾亮色' : '切换至黑曜石深色'}
+            title={dark ? '浅色模式' : '深色模式'}
             className="w-9 h-9 sm:w-8 sm:h-8 rounded-full subtle-chip subtle-chip-hover flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
           >
             {dark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[#2563EB]" />}
-          </button>
+          </button>}
 
-          {nativeShell && (
+          {nativeShell && !user.authenticated && (
             <button
               type="button"
               onClick={() => onNativeSettings?.()}
-              title="客户端设置（线路 / 播放器 / 检查更新）"
-              className="hidden sm:inline-flex px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] whitespace-nowrap cursor-pointer shrink-0"
+              title="客户端设置"
+              className="hidden md:inline-flex px-2.5 py-1 min-h-[32px] rounded-full subtle-chip subtle-chip-hover text-[11px] font-medium text-[#2563EB] whitespace-nowrap cursor-pointer shrink-0"
             >
               客户端设置
             </button>
@@ -283,6 +282,24 @@ export const TopNav: React.FC<TopNavProps> = ({
                       </span>
                     </div>
                   </div>
+
+                  <button type="button" onClick={() => { setAccountMenuOpen(false); onSelectTab('history'); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left">
+                    <Clock className="w-4 h-4 text-[#2563EB]" /> 观看历史
+                  </button>
+                  {user.role === 'admin' && (
+                    <button type="button" onClick={() => { setAccountMenuOpen(false); onSelectTab('settings'); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left">
+                      <SlidersHorizontal className="w-4 h-4 text-[#2563EB]" /> 系统管理
+                    </button>
+                  )}
+                  <button type="button" onClick={() => { setAccountMenuOpen(false); onToggleTheme(!dark); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left">
+                    {dark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-[#2563EB]" />}
+                    {dark ? '浅色模式' : '深色模式'}
+                  </button>
+                  {nativeShell && (
+                    <button type="button" onClick={() => { setAccountMenuOpen(false); onNativeSettings?.(); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left">
+                      <Settings className="w-4 h-4 text-[#2563EB]" /> 客户端设置
+                    </button>
+                  )}
 
                   {onOpenJoinRoom && (
                     <button

@@ -100,10 +100,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     <div className="max-w-5xl mx-auto pb-16 space-y-5">
       <div className="bento-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[16px] font-bold">个人观影历史</h2>
-          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-            每位用户的观影进度均独立隔离存储并支持多端同步
-          </p>
+          <h2 className="text-[16px] font-bold">观看历史</h2>
         </div>
         {hasMissingPosters && (
           <MacButton
