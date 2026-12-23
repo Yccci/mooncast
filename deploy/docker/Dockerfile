@@ -10,18 +10,22 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
 ARG TARGETOS
 ARG TARGETARCH
-ARG VERSION=1.3.0
+# VERSION / MOONCAST_VERSION from CI; empty falls back to the repo VERSION file (not 1.3.0).
+ARG VERSION
+ARG MOONCAST_VERSION
 ARG COMMIT=release
 WORKDIR /app
-COPY go.mod go.sum ./
+COPY go.mod go.sum VERSION ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY --from=web-builder /app/internal/server/dist ./internal/server/dist
 RUN OS="${TARGETOS:-$(go env GOOS)}" && \
     ARCH="${TARGETARCH:-$(go env GOARCH)}" && \
+    VER="${VERSION:-${MOONCAST_VERSION:-}}" && \
+    VER="$(printf '%s' "${VER:-$(tr -d ' \r\n' < VERSION)}")" && \
     CGO_ENABLED=0 GOOS="$OS" GOARCH="$ARCH" go build \
-    -ldflags="-s -w -X mooncast/internal/updater.Version=${VERSION} -X mooncast/internal/updater.Commit=${COMMIT}" \
+    -ldflags="-s -w -X mooncast/internal/updater.Version=${VER} -X mooncast/internal/updater.Commit=${COMMIT}" \
     -o /out/mooncast ./cmd/mooncast && \
     machine_hex=$(dd if=/out/mooncast bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n') && \
     case "$ARCH" in \
