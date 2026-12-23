@@ -355,7 +355,7 @@ func (s *Service) driveForURL(shareURL string) (d shareDrive, libRoot, tmpRoot f
 		if err := s.require115(); err != nil {
 			return nil, nil, nil, err
 		}
-		return pan115Drive{s.pan115}, s.Library115RootPath, s.Tmp115RootPath, nil
+		return pan115Drive{s.pan115}, s.LibraryRootPath, s.TmpRootPath, nil
 	}
 	if s.quark == nil {
 		return nil, nil, nil, domain.Errorf(domain.CodeInternal, "夸克客户端未初始化")

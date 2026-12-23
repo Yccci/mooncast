@@ -432,8 +432,6 @@ export interface SettingsResponse {
   guest_search_enabled?: boolean;
   tmp_quark_path?: string;
   library_quark_path?: string;
-  tmp_115_path?: string;
-  library_115_path?: string;
   guest_hourly_limit?: string;
   guest_daily_limit?: string;
   guest_max_concurrent?: string;

@@ -2949,8 +2949,6 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"guest_search_enabled":  strings.TrimSpace(all["guest_search_enabled"]) != "0" && !strings.EqualFold(strings.TrimSpace(all["guest_search_enabled"]), "false"),
 		"tmp_quark_path":        all["tmp_quark_path"],
 		"library_quark_path":    all["library_quark_path"],
-		"tmp_115_path":          all["tmp_115_path"],
-		"library_115_path":      all["library_115_path"],
 		"has_115_cookie":        p115ck != "",
 		"pan115_cookie_preview": p115preview,
 		"pan115_cookie_status":  p115status,
@@ -3041,8 +3039,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		GuestSearchEnabled   *bool     `json:"guest_search_enabled"`
 		TmpQuarkPath         *string   `json:"tmp_quark_path"`
 		LibraryQuarkPath     *string   `json:"library_quark_path"`
-		Tmp115Path           *string   `json:"tmp_115_path"`
-		Library115Path       *string   `json:"library_115_path"`
 		GuestHourlyLimit     *string   `json:"guest_hourly_limit"`
 		GuestDailyLimit      *string   `json:"guest_daily_limit"`
 		GuestMaxConcurrent   *string   `json:"guest_max_concurrent"`
@@ -3119,12 +3115,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.LibraryQuarkPath != nil {
 		kv["library_quark_path"] = strings.TrimSpace(*body.LibraryQuarkPath)
-	}
-	if body.Tmp115Path != nil {
-		kv["tmp_115_path"] = strings.TrimSpace(*body.Tmp115Path)
-	}
-	if body.Library115Path != nil {
-		kv["library_115_path"] = strings.TrimSpace(*body.Library115Path)
 	}
 	if body.GuestMaxResolution != nil {
 		r := strings.ToLower(strings.TrimSpace(*body.GuestMaxResolution))

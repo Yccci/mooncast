@@ -24,10 +24,8 @@ import (
 )
 
 const (
-	DefaultTmpRootPath        = "/_MoonCast_Tmp"
-	DefaultLibraryRootPath    = "/MoonCast_Library"
-	DefaultTmp115RootPath     = "/_MoonCast_Tmp_115"
-	DefaultLibrary115RootPath = "/MoonCast_Library_115"
+	DefaultTmpRootPath     = "/_MoonCast_Tmp"
+	DefaultLibraryRootPath = "/MoonCast_Library"
 )
 
 func normalizeQuarkPath(raw, fallback string) string {
@@ -57,13 +55,11 @@ func (s *Service) LibraryRootPath(ctx context.Context) string {
 }
 
 func (s *Service) Tmp115RootPath(ctx context.Context) string {
-	v, _ := s.db.GetSetting(ctx, "tmp_115_path")
-	return normalizeQuarkPath(v, DefaultTmp115RootPath)
+	return s.TmpRootPath(ctx)
 }
 
 func (s *Service) Library115RootPath(ctx context.Context) string {
-	v, _ := s.db.GetSetting(ctx, "library_115_path")
-	return normalizeQuarkPath(v, DefaultLibrary115RootPath)
+	return s.LibraryRootPath(ctx)
 }
 
 func (s *Service) cachePolicy(ctx context.Context) (hours int, maxBytes int64) {

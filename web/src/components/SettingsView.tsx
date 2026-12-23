@@ -111,8 +111,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [guestSearchEnabled, setGuestSearchEnabled] = useState(true);
   const [tmpQuarkPath, setTmpQuarkPath] = useState('/_MoonCast_Tmp');
   const [libraryQuarkPath, setLibraryQuarkPath] = useState('/MoonCast_Library');
-  const [tmp115Path, setTmp115Path] = useState('/_MoonCast_Tmp_115');
-  const [library115Path, setLibrary115Path] = useState('/MoonCast_Library_115');
   const [guestHourlyLimit, setGuestHourlyLimit] = useState('3');
   const [guestDailyLimit, setGuestDailyLimit] = useState('8');
   const [guestMaxConcurrent, setGuestMaxConcurrent] = useState('1');
@@ -262,8 +260,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       setGuestSearchEnabled(s.guest_search_enabled !== false);
       setTmpQuarkPath(s.tmp_quark_path || '/_MoonCast_Tmp');
       setLibraryQuarkPath(s.library_quark_path || '/MoonCast_Library');
-      setTmp115Path(s.tmp_115_path || '/_MoonCast_Tmp_115');
-      setLibrary115Path(s.library_115_path || '/MoonCast_Library_115');
       setGuestHourlyLimit(s.guest_hourly_limit || '3');
       setGuestDailyLimit(s.guest_daily_limit || '8');
       setGuestMaxConcurrent(s.guest_max_concurrent || '1');
@@ -732,8 +728,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         guest_search_enabled: guestSearchEnabled,
         tmp_quark_path: tmpQuarkPath,
         library_quark_path: libraryQuarkPath,
-        tmp_115_path: tmp115Path,
-        library_115_path: library115Path,
         guest_hourly_limit: guestHourlyLimit,
         guest_daily_limit: guestDailyLimit,
         guest_max_concurrent: guestMaxConcurrent,
@@ -1457,7 +1451,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <div className="min-w-0 flex-1">
                     <h3 className="text-[15px] font-semibold">网盘存储路径与临时缓存池</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
-                      夸克与 115 路径分开配置；路径带 / 为多级目录，不带为根目录；追更与收藏不建 u_xxx 子文件夹
+                      夸克与 115 共用这对路径，各自在对应网盘建同名目录；路径带 / 为多级目录，不带为根目录；追更与收藏不建 u_xxx 子文件夹
                     </p>
                   </div>
                 </div>
@@ -1468,7 +1462,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
 
               <form onSubmit={handleSaveSys} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">夸克临时预览路径</label>
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">临时预览路径</label>
                   <input
                     value={tmpQuarkPath}
                     onChange={(e) => setTmpQuarkPath(e.target.value)}
@@ -1477,29 +1471,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">夸克追更与收藏根路径</label>
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">追更与收藏根路径</label>
                   <input
                     value={libraryQuarkPath}
                     onChange={(e) => setLibraryQuarkPath(e.target.value)}
                     placeholder="/MoonCast_Library"
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">115 临时预览路径</label>
-                  <input
-                    value={tmp115Path}
-                    onChange={(e) => setTmp115Path(e.target.value)}
-                    placeholder="/_MoonCast_Tmp_115"
-                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">115 追更与收藏根路径</label>
-                  <input
-                    value={library115Path}
-                    onChange={(e) => setLibrary115Path(e.target.value)}
-                    placeholder="/MoonCast_Library_115"
                     className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
                   />
                 </div>
