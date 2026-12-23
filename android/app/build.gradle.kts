@@ -8,9 +8,9 @@ plugins {
 
 val versionFile = rootProject.file("../VERSION")
 val appVersionName: String = if (versionFile.exists()) {
-    versionFile.readText().trim().ifEmpty { "2.0.0" }
+    versionFile.readText().trim().ifEmpty { "2.0.1" }
 } else {
-    "2.0.0"
+    "2.0.1"
 }
 
 val localProps = Properties().apply {
