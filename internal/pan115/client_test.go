@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -30,6 +31,21 @@ func TestParseShareURL(t *testing.T) {
 	}
 	if code != "swabc123" || pwd != "ab12" {
 		t.Fatalf("code=%q pwd=%q", code, pwd)
+	}
+	dirty := "https://115cdn.com/s/swlhgkr3h33?password=pa51%20%E6%8F%90%E5%8F%96%E7%A0%81:%20pa51"
+	code, pwd, err = ParseShareURL(dirty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != "swlhgkr3h33" || pwd != "pa51" {
+		t.Fatalf("dirty url code=%q pwd=%q", code, pwd)
+	}
+	if NormalizeReceiveCode("pa51 提取码: pa51") != "pa51" {
+		t.Fatal("normalize dirty receive code")
+	}
+	clean, _, _, err := CanonicalShareURL(dirty)
+	if err != nil || clean != "https://115cdn.com/s/swlhgkr3h33?password=pa51" {
+		t.Fatalf("canonical=%q err=%v", clean, err)
 	}
 	if !IsShareURL("https://115cdn.com/s/swxyz") {
 		t.Fatal("115cdn should match")
@@ -102,6 +118,86 @@ func TestInspectShareFiles(t *testing.T) {
 	if len(items) != 1 || !items[0].IsVideo || items[0].FID != "10001" {
 		t.Fatalf("items=%+v", items)
 	}
+}
+
+func TestInspectShareFilesDirtyPasswordNumericCID(t *testing.T) {
+	const folderID = "3019413153448206668"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/webapi/share/snap", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("receive_code") != "pa51" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"state": false, "error": "访问码错误", "errno": 4100008, "data": map[string]any{}})
+			return
+		}
+		cid := r.URL.Query().Get("cid")
+		if cid == "0" || cid == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"state": true,
+				"data": map[string]any{
+					"count":     1,
+					"shareinfo": map[string]any{"share_title": "凡人修仙传"},
+					"list": []map[string]any{
+						{"cid": folderID, "pid": "0", "n": "凡人修仙传", "s": 0, "fc": 0},
+					},
+				},
+			})
+			return
+		}
+		_, _ = io.WriteString(w, `{"state":true,"data":{"count":1,"list":[{"fid":"3019443868571279910","cid":3019413153448206668,"pid":null,"n":"S01E01.mp4","s":1024,"fc":1,"ico":"mp4","pc":null}]}}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	c, err := NewClient(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetHTTPClient(&http.Client{Transport: rewriteHost(srv)})
+
+	dirty := "https://115cdn.com/s/swlhgkr3h33?password=pa51%20%E6%8F%90%E5%8F%96%E7%A0%81:%20pa51"
+	title, code, _, items, err := c.InspectShareFiles(context.Background(), dirty, "pa51 提取码: pa51")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title != "凡人修仙传" || code != "swlhgkr3h33" {
+		t.Fatalf("title=%q code=%q", title, code)
+	}
+	if len(items) != 1 || !items[0].IsVideo || items[0].FID != "3019443868571279910" {
+		t.Fatalf("items=%+v", items)
+	}
+}
+
+func TestLiveInspectSanitized(t *testing.T) {
+	if os.Getenv("MOONCAST_LIVE_115") == "" {
+		t.Skip("set MOONCAST_LIVE_115=1 to hit 115 share snap")
+	}
+	c, err := NewClient(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirty := "https://115cdn.com/s/swlhgkr3h33?password=pa51%20%E6%8F%90%E5%8F%96%E7%A0%81:%20pa51"
+	title, code, _, items, err := c.InspectShareFiles(context.Background(), dirty, "pa51 提取码: pa51")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != "swlhgkr3h33" || len(items) == 0 || !items[0].IsVideo {
+		t.Fatalf("title=%q code=%q n=%d items=%+v", title, code, len(items), items)
+	}
+	t.Logf("dirty-url title=%s files=%d first=%s", title, len(items), items[0].FileName)
+
+	title2, _, _, items2, err := c.InspectShareFiles(context.Background(), "https://115cdn.com/s/swhqwhw36c8?password=bc57", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	videos := 0
+	for _, it := range items2 {
+		if it.IsVideo {
+			videos++
+		}
+	}
+	if videos < 2 {
+		t.Fatalf("fanren videos=%d title=%s", videos, title2)
+	}
+	t.Logf("fanren title=%s videos=%d", title2, videos)
 }
 
 func TestCheckSharePublic(t *testing.T) {

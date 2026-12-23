@@ -1,6 +1,7 @@
 package pan115
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -177,11 +178,15 @@ func (c *Client) waitLimit(ctx context.Context) error {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, rawURL string, query url.Values, form url.Values, out any) ([]byte, error) {
+	return c.doJSONAuth(ctx, method, rawURL, query, form, out, true)
+}
+
+func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query url.Values, form url.Values, out any, requireCookie bool) ([]byte, error) {
 	if err := c.waitLimit(ctx); err != nil {
 		return nil, err
 	}
 	ck := c.CurrentCookie()
-	if ck == "" {
+	if requireCookie && ck == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "未配置 115 Cookie")
 	}
 	full := rawURL
@@ -203,7 +208,9 @@ func (c *Client) doJSON(ctx context.Context, method, rawURL string, query url.Va
 	req.Header.Set("User-Agent", clientUA)
 	req.Header.Set("Referer", referer+"/")
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("Cookie", ck)
+	if ck != "" {
+		req.Header.Set("Cookie", ck)
+	}
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
@@ -431,6 +438,27 @@ func (s *sizeNode) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	s.Size = anyToInt64(json.RawMessage(b))
+	return nil
+}
+
+// flexString accepts JSON string, number, or null without losing integer digits.
+type flexString string
+
+func (s *flexString) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || string(b) == "null" {
+		*s = ""
+		return nil
+	}
+	if b[0] == '"' {
+		var v string
+		if err := json.Unmarshal(b, &v); err != nil {
+			return err
+		}
+		*s = flexString(v)
+		return nil
+	}
+	*s = flexString(string(b))
 	return nil
 }
 

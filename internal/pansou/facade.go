@@ -704,6 +704,17 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 	for _, lk := range links {
 		u := strings.TrimSpace(lk.URL)
 		is115 := pan115.IsShareURL(u)
+		pwd := strings.TrimSpace(lk.Password)
+		if is115 {
+			if clean, _, urlPwd, cerr := pan115.CanonicalShareURL(u); cerr == nil {
+				u = clean
+				if urlPwd != "" {
+					pwd = urlPwd
+				} else {
+					pwd = pan115.NormalizeReceiveCode(pwd)
+				}
+			}
+		}
 		if u == "" || (!strings.Contains(u, "pan.quark.cn") && !is115) {
 			continue
 		}
@@ -743,7 +754,7 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		}
 		items = append(items, SearchItem{
 			URL:            u,
-			Password:       strings.TrimSpace(lk.Password),
+			Password:       pwd,
 			Title:          title,
 			Source:         lk.Source,
 			PanType:        panType,

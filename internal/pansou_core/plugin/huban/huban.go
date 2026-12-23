@@ -82,7 +82,7 @@ func init() {
 var (
 	// 密码提取正则表达式
 	passwordRegex    = regexp.MustCompile(`\?pwd=([0-9a-zA-Z]+)`)
-	password115Regex = regexp.MustCompile(`password=([0-9a-zA-Z]+)`)
+	password115Regex = regexp.MustCompile(`password=([0-9a-zA-Z]{3,8})`)
 
 	// 详情页ID提取正则表达式
 	detailIDRegex = regexp.MustCompile(`/id/(\d+)`)

@@ -183,8 +183,8 @@ type InspectResult struct {
 
 func (s *Service) InspectShare(ctx context.Context, shareURL, passcode string) (*InspectResult, error) {
 	if pan115.IsShareURL(shareURL) {
-		if err := s.require115(); err != nil {
-			return nil, err
+		if s.pan115 == nil {
+			return nil, domain.Errorf(domain.CodeValidation, "115 网盘未启用")
 		}
 		title, pwdID, _, pItems, err := s.pan115.InspectShareFiles(ctx, shareURL, passcode)
 		if err != nil {
