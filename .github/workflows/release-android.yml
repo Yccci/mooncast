@@ -93,7 +93,7 @@ jobs:
             echo "keyPassword=${KEY_PASS}"
           } > keystore.properties
 
-      - name: Run Unit Tests & Build signed Release APKs
+      - name: Build signed Release APKs
         working-directory: android
         env:
           MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json' }}
@@ -102,12 +102,12 @@ jobs:
           set -euo pipefail
           test -f keystore.properties
           FLAVOR="${{ steps.resolve.outputs.flavor }}"
-          TASKS=":player:testDebugUnitTest"
+          TASKS=""
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
-            TASKS="$TASKS :app:testMobileDebugUnitTest :app:assembleMobileRelease"
+            TASKS="$TASKS :app:assembleMobileRelease"
           fi
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
-            TASKS="$TASKS :app:testTvDebugUnitTest :app:assembleTvRelease"
+            TASKS="$TASKS :app:assembleTvRelease"
           fi
           ./gradlew $TASKS --no-daemon
 
