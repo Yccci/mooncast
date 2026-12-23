@@ -1,16 +1,18 @@
 {
   "name": "mooncast-web",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build"
   },
   "dependencies": {
+    "@mediabunny/ac3": "1.65.2",
     "framer-motion": "^12.0.0",
     "hls.js": "^1.5.18",
     "lucide-react": "^0.475.0",
+    "mediabunny": "1.65.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",

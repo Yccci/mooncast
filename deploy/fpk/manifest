@@ -1,5 +1,5 @@
 appname=mooncast
-version=2.0.0
+version=2.0.2
 display_name=月映 · MoonCast
 desc=私人夸克云影院：多源高并发验活搜片、临时预览缓存池、302 极速直连、豆瓣/TMDB 双源海报刮削与文件夹级自动追更。
 source=thirdparty
@@ -12,4 +12,4 @@ checkport=false
 desktop_uidir=ui
 desktop_applaunchname=mooncast.main
 ctl_stop=true
-changelog=v2.0.0：Web 导航、搜索、影库、追更与管理后台体验升级。
+changelog=v2.0.2：网页增强解码、115 原画取链修复与播放诊断增强。

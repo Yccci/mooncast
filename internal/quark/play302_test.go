@@ -421,3 +421,31 @@ func TestRewriteM3U8Manifest_UsesSegTsExtension(t *testing.T) {
 		t.Fatal("seg0 token must verify against bound (url, fid, res, idx)")
 	}
 }
+
+
+func Test115ClassificationDoesNotDependOnCookieAndMkvIsNotWebPlayable(t *testing.T) {
+	p := NewPlayService(nil, nil)
+	const fid = "3590377961104082381"
+	if !p.is115FID(fid) {
+		t.Fatal("numeric 115 file ID must be classified even when the client/Cookie is absent")
+	}
+	if _, err := p.ResolvePlayWithHint(context.Background(), fid, "web", "", "episode.mkv", 1024); err == nil || !strings.Contains(err.Error(), "115") {
+		t.Fatalf("expected explicit 115 configuration error, got %v", err)
+	}
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"episode.mkv", false},
+		{"episode.avi", false},
+		{"episode.mp4", true},
+		{"episode.m4v", true},
+		{"episode.webm", true},
+		{"unknown", false},
+	}
+	for _, tc := range cases {
+		if got := isWebPlayableContainer(tc.name); got != tc.want {
+			t.Errorf("isWebPlayableContainer(%q)=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

@@ -1,7 +1,35 @@
 import type { PlayResponse, TranscodeStream } from '../types';
 
-export type PlaybackRoute = 'direct' | 'mse' | 'native-hls';
-export type HlsRoute = 'auto' | 'mse' | 'native-hls';
+export type PlaybackRoute = 'direct' | 'mse' | 'native-hls' | 'mediabunny';
+export type HlsRoute = 'auto' | PlaybackRoute;
+export type DecodeMode = 'auto' | 'native' | 'enhanced';
+
+export function enhancedAvailable(): boolean {
+  return typeof window !== 'undefined' && window.isSecureContext &&
+    typeof VideoDecoder !== 'undefined' && typeof AudioContext !== 'undefined';
+}
+
+/** The server's web_playable flag is a hint, not a prohibition. */
+export function chooseFileRoute(mode: DecodeMode, format: string, nativeSupport: string, enhanced: boolean, webPlayable?: boolean): 'direct' | 'mediabunny' {
+  if (!enhanced || mode === 'native') return 'direct';
+  if (mode === 'enhanced') return 'mediabunny';
+  const container = format.toLowerCase().replace(/^\./, '');
+  if (/^(mkv|avi|mov|ts|m2ts|flv|rmvb|mpg|mpeg)$/.test(container)) {
+    return nativeSupport ? 'direct' : 'mediabunny';
+  }
+  return webPlayable === false && !nativeSupport ? 'mediabunny' : 'direct';
+}
+
+export function nativeContainerSupport(video: HTMLVideoElement, format: string): string {
+  const mime: Record<string, string> = {
+    mkv: 'video/x-matroska', avi: 'video/x-msvideo', mov: 'video/quicktime',
+    mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm',
+    ts: 'video/mp2t', m2ts: 'video/mp2t', ogv: 'video/ogg',
+    flv: 'video/x-flv', mpg: 'video/mpeg', mpeg: 'video/mpeg',
+  };
+  const type = mime[format.toLowerCase().replace(/^\./, '')];
+  return type ? video.canPlayType(type) : '';
+}
 
 const qualityRanks: Record<string, number> = {
   dolby_vision: 2161, 'dolby-vision': 2161, dovi: 2161,
@@ -30,6 +58,7 @@ export function orderedQualities(play: PlayResponse): TranscodeStream[] {
 
 export function initialQuality(play: PlayResponse): string {
   if (play.recommended_mode === 'original' && play.original) return 'original';
+  // Container compatibility is handled by the playback engine, not by hiding original quality.
   return orderedQualities(play)[0]?.resolution || (play.original ? 'original' : '');
 }
 

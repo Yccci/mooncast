@@ -112,7 +112,9 @@ func (c *Client) resolveChromeDownload(ctx context.Context, pickCode, ua string,
 	if size == 0 {
 		size = meta.size
 	}
-	return c.downloadInfo(urls[0], playUA, name, size), nil
+	dl := c.downloadInfo(urls[0], playUA, name, size)
+	dl.Source = "chrome/downurl"
+	return dl, nil
 }
 
 // ResolveShareDownload 按 OpenList 115 分享播放：proapi share/downurl，不先转存。
@@ -141,7 +143,9 @@ func (c *Client) ResolveShareDownload(ctx context.Context, shareCode, receiveCod
 		return nil, domain.Errorf(domain.CodeDriverError, "115 未返回下载链接")
 	}
 	meta := extractFileMeta(parseRawJSON(decoded))
-	return c.downloadInfo(urls[0], shareDownurlUA(ua), meta.name, meta.size), nil
+	dl := c.downloadInfo(urls[0], shareDownurlUA(ua), meta.name, meta.size)
+	dl.Source = "share/downurl"
+	return dl, nil
 }
 
 type fileMeta struct {

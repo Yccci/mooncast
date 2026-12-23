@@ -21,6 +21,7 @@ var (
 	defaultRetention   = 14
 	maxLegacyLogBytes  = int64(50 << 20)
 	keepLegacyTailByte = int64(1 << 20)
+	sensitivePlayerLogParamRe = regexp.MustCompile(`(?i)(\b(?:token|access_token|auth_key|sec_access|sec_auth|sec_tok|password)=)[^&\s#]+`)
 
 	KnownModules = []string{
 		"播放记录", "安全防护", "账号鉴权", "预览会话", "影库收藏", "共享房间",
@@ -61,24 +62,38 @@ func RequestActorFromContext(ctx context.Context) (user, ip string) {
 }
 
 type PlayerLogEntry struct {
-	Timestamp    string `json:"ts"`
-	Level        string `json:"level"`
-	Stage        string `json:"stage"`
-	User         string `json:"user,omitempty"`
-	IP           string `json:"ip,omitempty"`
-	FileID       string `json:"file_id,omitempty"`
-	FileName     string `json:"file_name,omitempty"`
-	Resolution   string `json:"resolution,omitempty"`
-	Format       string `json:"format,omitempty"`
-	StreamURL    string `json:"stream_url,omitempty"`
-	ErrorCode    int    `json:"error_code,omitempty"`
-	ErrorName    string `json:"error_name,omitempty"`
-	ErrorMessage string `json:"error_message"`
-	NetworkState int    `json:"network_state,omitempty"`
-	ReadyState   int    `json:"ready_state,omitempty"`
-	PageOrigin   string `json:"page_origin,omitempty"`
-	UserAgent    string `json:"ua,omitempty"`
-	Detail       string `json:"detail,omitempty"`
+	Timestamp        string `json:"ts"`
+	Level            string `json:"level"`
+	Stage            string `json:"stage"`
+	User             string `json:"user,omitempty"`
+	IP               string `json:"ip,omitempty"`
+	FileID           string `json:"file_id,omitempty"`
+	FileName         string `json:"file_name,omitempty"`
+	Resolution       string `json:"resolution,omitempty"`
+	Format           string `json:"format,omitempty"`
+	StreamURL        string `json:"stream_url,omitempty"`
+	Provider          string `json:"provider,omitempty"`
+	LinkSource        string `json:"link_source,omitempty"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
+	UpstreamHost      string `json:"upstream_host,omitempty"`
+	RequestMethod     string `json:"request_method,omitempty"`
+	RequestRange      string `json:"request_range,omitempty"`
+	ResponseType      string `json:"response_type,omitempty"`
+	DurationMS        int64  `json:"duration_ms,omitempty"`
+	BytesTransferred  int64  `json:"bytes_transferred,omitempty"`
+	Attempts           string `json:"attempts,omitempty"`
+	ErrorCode         int    `json:"error_code,omitempty"`
+	ErrorName         string `json:"error_name,omitempty"`
+	ErrorMessage      string `json:"error_message"`
+	NetworkState      int    `json:"network_state,omitempty"`
+	ReadyState        int    `json:"ready_state,omitempty"`
+	PageOrigin        string `json:"page_origin,omitempty"`
+	UserAgent         string `json:"ua,omitempty"`
+	Detail            string `json:"detail,omitempty"`
+}
+
+func redactPlayerLogValue(value string) string {
+	return sensitivePlayerLogParamRe.ReplaceAllString(value, `${1}<redacted>`)
 }
 
 type LogDaySummary struct {
@@ -280,6 +295,11 @@ func (m *Manager) LogPlayerEvent(entry PlayerLogEntry) {
 	if entry.Stage == "" {
 		entry.Stage = "player"
 	}
+	// Stream URLs can contain short-lived playback tokens or cloud-drive
+	// authorization parameters. Never persist those values in diagnostic logs.
+	entry.StreamURL = redactPlayerLogValue(entry.StreamURL)
+	entry.ErrorMessage = redactPlayerLogValue(entry.ErrorMessage)
+	entry.Detail = redactPlayerLogValue(entry.Detail)
 	b, err := json.Marshal(entry)
 	if err != nil {
 		return
@@ -294,6 +314,16 @@ func (m *Manager) LogPlayerEvent(entry PlayerLogEntry) {
 			"fid", entry.FileID,
 			"file", entry.FileName,
 			"res", entry.Resolution,
+			"provider", entry.Provider,
+			"link_source", entry.LinkSource,
+			"http_status", entry.HTTPStatus,
+			"upstream_host", entry.UpstreamHost,
+			"request_method", entry.RequestMethod,
+			"request_range", entry.RequestRange,
+			"response_type", entry.ResponseType,
+			"duration_ms", entry.DurationMS,
+			"bytes_transferred", entry.BytesTransferred,
+			"attempts", entry.Attempts,
 			"code", entry.ErrorCode,
 			"err", entry.ErrorMessage,
 		)
@@ -1079,13 +1109,13 @@ func parsePlayerLogLine(ln string) (LogRecord, bool) {
 	if user == "" {
 		user = "system"
 	}
-	title := e.ErrorMessage
+	title := redactPlayerLogValue(e.ErrorMessage)
 	if e.FileName != "" {
 		resLabel := ""
 		if e.Resolution != "" {
 			resLabel = " [" + strings.ToUpper(e.Resolution) + "]"
 		}
-		title = fmt.Sprintf("%s%s · %s", e.FileName, resLabel, e.ErrorMessage)
+		title = fmt.Sprintf("%s%s · %s", e.FileName, resLabel, redactPlayerLogValue(e.ErrorMessage))
 	}
 	var parts []string
 	if e.Stage != "" {
@@ -1101,13 +1131,43 @@ func parsePlayerLogLine(ln string) (LogRecord, bool) {
 		parts = append(parts, "format="+e.Format)
 	}
 	if e.StreamURL != "" {
-		parts = append(parts, "url="+e.StreamURL)
+		parts = append(parts, "url="+redactPlayerLogValue(e.StreamURL))
+	}
+	if e.Provider != "" {
+		parts = append(parts, "provider="+e.Provider)
+	}
+	if e.LinkSource != "" {
+		parts = append(parts, "link_source="+e.LinkSource)
+	}
+	if e.HTTPStatus > 0 {
+		parts = append(parts, fmt.Sprintf("http_status=%d", e.HTTPStatus))
+	}
+	if e.UpstreamHost != "" {
+		parts = append(parts, "upstream_host="+e.UpstreamHost)
+	}
+	if e.RequestMethod != "" {
+		parts = append(parts, "request_method="+e.RequestMethod)
+	}
+	if e.RequestRange != "" {
+		parts = append(parts, "range="+e.RequestRange)
+	}
+	if e.ResponseType != "" {
+		parts = append(parts, "response_type="+e.ResponseType)
+	}
+	if e.DurationMS > 0 {
+		parts = append(parts, fmt.Sprintf("duration_ms=%d", e.DurationMS))
+	}
+	if e.BytesTransferred > 0 {
+		parts = append(parts, fmt.Sprintf("bytes_transferred=%d", e.BytesTransferred))
+	}
+	if e.Attempts != "" {
+		parts = append(parts, "attempts="+e.Attempts)
 	}
 	if e.PageOrigin != "" {
 		parts = append(parts, "origin="+e.PageOrigin)
 	}
 	if e.Detail != "" {
-		parts = append(parts, "detail="+e.Detail)
+		parts = append(parts, "detail="+redactPlayerLogValue(e.Detail))
 	}
 	if e.IP != "" {
 		parts = append(parts, "ip="+e.IP)

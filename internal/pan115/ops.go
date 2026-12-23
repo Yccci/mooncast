@@ -237,11 +237,18 @@ func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domai
 	return c.resolveDownload(ctx, fileID, ua, false)
 }
 
+// ResolveProxyDownload prefers OpenList's encrypted Chrome downurl endpoint,
+// while retaining the account Cookie in the returned headers for server-side
+// streaming. The caller must never expose these headers to a client.
+func (c *Client) ResolveProxyDownload(ctx context.Context, fileID, ua string) (*domain.DownloadInfo, error) {
+	return c.resolveDownload(ctx, fileID, ua, true)
+}
+
 // ResolveNativeDownload issues a per-file CDN URL, following the Link pattern
 // used by OpenList's 115 drivers. Only non-secret playback headers are returned.
 // Account cookies stay on the server; a CDN that requires them must fail closed.
 func (c *Client) ResolveNativeDownload(ctx context.Context, fileID string) (*domain.DownloadInfo, error) {
-	dl, err := c.resolveDownload(ctx, fileID, clientUA, true)
+	dl, err := c.ResolveProxyDownload(ctx, fileID, clientUA)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +337,12 @@ func (c *Client) resolveDownload(ctx context.Context, fileID, ua string, preferC
 	if size == 0 && info != nil {
 		size = info.Size
 	}
-	return c.downloadInfo(urls[0], ua, name, size), nil
+	dl := c.downloadInfo(urls[0], ua, name, size)
+	dl.Source = "files/download"
+	if preferChrome && chromeErr != nil {
+		dl.FallbackReason = "chrome/downurl:resolve_error"
+	}
+	return dl, nil
 }
 
 func (c *Client) CreateFolder(ctx context.Context, parentID, name string) (*domain.FileItem, error) {

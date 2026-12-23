@@ -157,8 +157,37 @@ func NewPlayService(client *Client, tv *TVService) *PlayService {
 
 func (p *PlayService) SetPan115(c *pan115.Client) { p.pan115 = c }
 
+// is115FID classifies the provider from the stable file-ID shape only.
+// Credential availability is validated separately so a missing 115 Cookie
+// can never misroute a numeric 115 ID into the Quark driver.
 func (p *PlayService) is115FID(fid string) bool {
-	return p.pan115 != nil && p.pan115.HasCookie() && pan115.LooksLikeFileID(fid)
+	return pan115.LooksLikeFileID(fid)
+}
+
+func (p *PlayService) require115Client(fid string) error {
+	if !p.is115FID(fid) {
+		return nil
+	}
+	if p.pan115 == nil {
+		return domain.Errorf(domain.CodeDriverError, "检测到 115 文件 ID，但 115 驱动未初始化")
+	}
+	if !p.pan115.HasCookie() {
+		return domain.Errorf(domain.CodeAuthExpired, "检测到 115 文件 ID，但尚未配置 115 Cookie")
+	}
+	return nil
+}
+
+// isWebPlayableContainer is deliberately conservative: a familiar extension
+// does not prove codec support, but Matroska/AVI and other containers are not
+// reliable HTML5 sources in Chromium browsers.
+func isWebPlayableContainer(fileName string) bool {
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(strings.TrimSpace(fileName))), ".")
+	switch ext {
+	case "mp4", "m4v", "webm":
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *PlayService) getStreamClient() *http.Client {
@@ -209,6 +238,9 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 	fid = strings.TrimSpace(fid)
 	if fid == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "file_id 不能为空")
+	}
+	if err := p.require115Client(fid); err != nil {
+		return nil, err
 	}
 
 	fileName := strings.TrimSpace(knownName)
@@ -276,7 +308,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 				orig = &OriginalStream{
 					URL:            "",
 					Headers:        nil,
-					WebPlayable:    false,
+					WebPlayable:    isWebPlayableContainer(fileName),
 					DirectNoCookie: true,
 					Stream302URL:   fmt.Sprintf("/api/v1/stream/302/%s?mode=original&token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
 				}
@@ -315,7 +347,9 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 				// only a file-scoped CDN link and non-secret headers, never account cookies.
 				dlInfo, dlErr = p.pan115.ResolveNativeDownload(ctx, fid)
 			} else {
-				dlInfo, dlErr = p.pan115.ResolveDownload(ctx, fid, clientUA)
+				// Use the same OpenList-compatible Chrome downurl-first resolver
+				// as the subsequent server-side stream request.
+				dlInfo, dlErr = p.pan115.ResolveProxyDownload(ctx, fid, clientUA)
 			}
 			if dlErr == nil && dlInfo != nil {
 				if fileName == "" && dlInfo.FileName != "" {
@@ -333,7 +367,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 						}
 					}
 					orig = &OriginalStream{
-						WebPlayable:    false,
+						WebPlayable:    isWebPlayableContainer(fileName),
 						DirectNoCookie: true,
 						DirectURL:      dlInfo.URL,
 						DirectHeaders:  headers,
@@ -341,7 +375,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 					// No Stream302URL or proxy URL: native playback must not fall back to NAS.
 				} else {
 					orig = &OriginalStream{
-						WebPlayable:    false,
+						WebPlayable:    isWebPlayableContainer(fileName),
 						DirectNoCookie: false,
 						Stream302URL:   fmt.Sprintf("/api/v1/stream/original/%s?token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
 					}
@@ -361,7 +395,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 				orig = &OriginalStream{
 					URL:            "",
 					Headers:        nil,
-					WebPlayable:    false,
+					WebPlayable:    isWebPlayableContainer(fileName),
 					DirectNoCookie: false,
 					Stream302URL:   fmt.Sprintf("/api/v1/stream/original/%s?token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
 				}
@@ -435,11 +469,22 @@ func (p *PlayService) VerifyToken(ctx context.Context, fid, tok string) bool {
 }
 
 type StreamRouteInfo struct {
-	LinkKind   string
-	DetailKind string
-	Resolution string
-	Format     string
-	TargetHost string
+	LinkKind        string
+	DetailKind      string
+	Resolution      string
+	Format          string
+	TargetHost      string
+	Provider        string
+	Stage           string
+	LinkSource      string
+	UpstreamStatus  int
+	ResponseType    string
+	RequestMethod   string
+	RequestRange    string
+	DurationMS      int64
+	BytesTransferred int64
+	Attempts        string
+	TransferError   string
 }
 
 func shortStreamFormat(raw string) string {
@@ -472,6 +517,9 @@ func (p *PlayService) Serve302(w http.ResponseWriter, r *http.Request, fid, reso
 func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, fid, resolution, mode string) (StreamRouteInfo, error) {
 	ctx := r.Context()
 	if strings.EqualFold(mode, "original") {
+		if p.is115FID(fid) {
+			return p.ServeOriginalProxyWithRoute(w, r, fid)
+		}
 		if p.tv != nil {
 			if dl, err := p.tv.ResolveOriginalDownload(ctx, fid); err == nil && dl != nil && strings.TrimSpace(dl.URL) != "" {
 				redirectURL := normalizeRedirectScheme(dl.URL, isHTTPSRequest(r))
@@ -552,46 +600,149 @@ func (p *PlayService) ServeOriginalProxy(w http.ResponseWriter, r *http.Request,
 
 func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http.Request, fid string) (StreamRouteInfo, error) {
 	ctx := r.Context()
+	started := time.Now()
+	provider := "quark"
+	if p.is115FID(fid) {
+		provider = "115"
+	}
+	detailKind := "夸克 Cookie 原画流"
+	if provider == "115" {
+		detailKind = "115 CDN 原画流"
+	}
+	route := StreamRouteInfo{
+		LinkKind:      "NAS代理",
+		DetailKind:    detailKind,
+		Resolution:    "original",
+		Provider:      provider,
+		Stage:         "resolve_" + provider,
+		RequestMethod: r.Method,
+		RequestRange:  strings.TrimSpace(r.Header.Get("Range")),
+	}
+	setElapsed := func() {
+		route.DurationMS = time.Since(started).Milliseconds()
+	}
 	var dl *domain.DownloadInfo
 	var err error
-	if p.is115FID(fid) {
-		dl, err = p.pan115.ResolveDownload(ctx, fid, clientUA)
+	if provider == "115" {
+		if err = p.require115Client(fid); err == nil {
+			dl, err = p.pan115.ResolveProxyDownload(ctx, fid, clientUA)
+		}
 	} else if p.client != nil {
 		dl, err = p.client.ResolveDownload(ctx, fid, clientUA)
 	} else {
-		return StreamRouteInfo{}, domain.Errorf(domain.CodeInternal, "网盘客户端未初始化")
+		err = domain.Errorf(domain.CodeInternal, "夸克网盘客户端未初始化")
 	}
 	if err != nil {
-		return StreamRouteInfo{}, sanitizeErrURL(err)
+		setElapsed()
+		return route, sanitizeErrURL(err)
 	}
 	if dl == nil || strings.TrimSpace(dl.URL) == "" {
-		return StreamRouteInfo{}, domain.Errorf(domain.CodeDriverError, "网盘未返回原画下载链接")
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.URL, nil)
-	if err != nil {
-		return StreamRouteInfo{}, domain.Wrap(domain.CodeInternal, sanitizeErrURL(err))
-	}
-	for k, vals := range dl.Headers {
-		for _, v := range vals {
-			req.Header.Add(k, v)
+		setElapsed()
+		if provider == "115" {
+			return route, domain.Errorf(domain.CodeDriverError, "115 未返回原画下载链接")
 		}
+		return route, domain.Errorf(domain.CodeDriverError, "夸克未返回原画下载链接")
 	}
-	if rng := strings.TrimSpace(r.Header.Get("Range")); rng != "" {
-		req.Header.Set("Range", rng)
+	route.LinkSource = dl.Source
+	if route.LinkSource == "" {
+		route.LinkSource = "download"
+	}
+	if dl.FallbackReason != "" {
+		route.Attempts = dl.FallbackReason + " -> " + route.LinkSource
+	}
+	route.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
+	if route.Format == "" {
+		route.Format = "original"
+	}
+	route.TargetHost = targetHostOf(dl.URL)
+	route.Stage = "upstream_" + provider
+
+	doDownload := func(info *domain.DownloadInfo) (*http.Response, error) {
+		req, reqErr := http.NewRequestWithContext(ctx, r.Method, info.URL, nil)
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		for k, vals := range info.Headers {
+			for _, v := range vals {
+				req.Header.Add(k, v)
+			}
+		}
+		if rng := strings.TrimSpace(r.Header.Get("Range")); rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		if ifRange := strings.TrimSpace(r.Header.Get("If-Range")); ifRange != "" {
+			req.Header.Set("If-Range", ifRange)
+		}
+		req.Header.Set("Accept-Encoding", "identity")
+		return p.getStreamClient().Do(req)
 	}
 
-	resp, err := p.getStreamClient().Do(req)
+	resp, err := doDownload(dl)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return StreamRouteInfo{}, nil
+			setElapsed()
+			return route, nil
 		}
-		return StreamRouteInfo{}, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(err))
+		setElapsed()
+		return route, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(err))
+	}
+	setResponseDiagnostics := func(response *http.Response) {
+		if response == nil {
+			return
+		}
+		route.UpstreamStatus = response.StatusCode
+		route.ResponseType = response.Header.Get("Content-Type")
+		if response.Request != nil && response.Request.URL != nil {
+			route.TargetHost = response.Request.URL.Hostname()
+		}
+	}
+	setResponseDiagnostics(resp)
+
+	// A 115 Chrome downurl can be rejected independently of the older web
+	// download URL. Retry that one case with the legacy endpoint, preserving
+	// the same Range and server-held Cookie headers.
+	if provider == "115" && resp.StatusCode == http.StatusForbidden && dl.Source == "chrome/downurl" {
+		resp.Body.Close()
+		route.Attempts = "chrome/downurl:403"
+		fallback, fallbackErr := p.pan115.ResolveDownload(ctx, fid, clientUA)
+		switch {
+		case fallbackErr != nil:
+			route.Attempts += ";files/download:resolve_error"
+			setElapsed()
+			return route, domain.Errorf(domain.CodeDriverError, "115 Chrome 下载直链返回 HTTP 403，备用 files/download 取链失败：%v", sanitizeErrURL(fallbackErr))
+		case fallback == nil || strings.TrimSpace(fallback.URL) == "":
+			route.Attempts += ";files/download:no_url"
+			setElapsed()
+			return route, domain.Errorf(domain.CodeDriverError, "115 Chrome 下载直链返回 HTTP 403，备用 files/download 未返回直链")
+		case fallback.URL == dl.URL:
+			route.Attempts += ";files/download:same_url"
+			setElapsed()
+			return route, domain.Errorf(domain.CodeDriverError, "115 原画 CDN 请求失败 HTTP 403，备用下载地址与主地址相同")
+		default:
+			fallbackResp, fallbackErr := doDownload(fallback)
+			if fallbackErr != nil {
+				route.Attempts += ";files/download:request_error"
+				setElapsed()
+				if errors.Is(fallbackErr, context.Canceled) || ctx.Err() != nil {
+					return route, nil
+				}
+				return route, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(fallbackErr))
+			}
+			dl = fallback
+			resp = fallbackResp
+			route.LinkSource = "chrome/downurl -> " + firstNonEmptySource(fallback.Source, "files/download")
+			route.Attempts += ";files/download:" + strconv.Itoa(fallbackResp.StatusCode)
+			setResponseDiagnostics(resp)
+		}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return StreamRouteInfo{}, domain.Errorf(domain.CodeDriverError, "夸克原画拉取失败 HTTP %d", resp.StatusCode)
+		setElapsed()
+		if provider == "115" {
+			return route, domain.Errorf(domain.CodeDriverError, "115 原画 CDN 拉取失败 HTTP %d", resp.StatusCode)
+		}
+		return route, domain.Errorf(domain.CodeDriverError, "夸克原画拉取失败 HTTP %d", resp.StatusCode)
 	}
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
@@ -614,19 +765,26 @@ func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http
 	w.WriteHeader(resp.StatusCode)
 
 	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, resp.Body)
+		n, copyErr := io.Copy(w, resp.Body)
+		route.BytesTransferred = n
+		if copyErr != nil && ctx.Err() == nil {
+			route.TransferError = sanitizeErrURL(copyErr).Error()
+		}
 	}
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
 	if ext == "" {
 		ext = "original"
 	}
-	return StreamRouteInfo{
-		LinkKind:   "NAS代理",
-		DetailKind: "Cookie原画流",
-		Resolution: "original",
-		Format:     ext,
-		TargetHost: targetHostOf(dl.URL),
-	}, nil
+	route.Format = ext
+	setElapsed()
+	return route, nil
+}
+
+func firstNonEmptySource(source, fallback string) string {
+	if strings.TrimSpace(source) != "" {
+		return source
+	}
+	return fallback
 }
 
 func m3u8CacheKey(fid, wantRes string, wantHTTPS bool) string {
