@@ -2764,6 +2764,9 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	var enabledPlugins, channels []string
 	_ = json.Unmarshal([]byte(all["pansou_plugins"]), &enabledPlugins)
 	_ = json.Unmarshal([]byte(all["pansou_channels"]), &channels)
+	if channels == nil {
+		channels = []string{}
+	}
 	tvStatus, _ := h.tv.GetStatus(r.Context())
 	psStats := h.pansou.Stats()
 
@@ -2819,6 +2822,7 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"pansou_stats":           psStats,
 		"pansou_enabled_plugins": enabledPlugins,
 		"pansou_all_plugins":     h.pansou.ListAllRegisteredPluginNames(),
+		"pansou_channels":        channels,
 		"pansou_channels_count":  len(channels),
 		"danmu_enabled":          all["danmu_enabled"] != "0",
 		"danmu_api_base":         strings.TrimSpace(all["danmu_api_base"]),
@@ -2852,6 +2856,7 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		LogRetentionDays     *string   `json:"log_retention_days"`
 		PanSouProxy          *string   `json:"pansou_proxy"`
 		PanSouEnabledPlugins []string  `json:"pansou_enabled_plugins"`
+		PanSouChannels       *[]string `json:"pansou_channels"`
 		AllowRegister        *bool     `json:"allow_register"`
 		TmpQuarkPath         *string   `json:"tmp_quark_path"`
 		LibraryQuarkPath     *string   `json:"library_quark_path"`
@@ -2976,6 +2981,16 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	if body.PanSouEnabledPlugins != nil {
 		raw, _ := json.Marshal(body.PanSouEnabledPlugins)
 		kv["pansou_plugins"] = string(raw)
+		needPanSouReload = true
+	}
+	if body.PanSouChannels != nil {
+		names, err := pansou.NormalizeTelegramChannels(*body.PanSouChannels)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "validation", err.Error())
+			return
+		}
+		raw, _ := json.Marshal(names)
+		kv["pansou_channels"] = string(raw)
 		needPanSouReload = true
 	}
 	if body.DanmuEnabled != nil {

@@ -451,6 +451,7 @@ export interface SettingsResponse {
   pansou_stats: SearchStats;
   pansou_enabled_plugins: string[];
   pansou_all_plugins: string[];
+  pansou_channels?: string[];
   pansou_channels_count: number;
   danmu_enabled?: boolean;
   danmu_api_base?: string;

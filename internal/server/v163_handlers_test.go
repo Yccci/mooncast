@@ -336,6 +336,50 @@ func TestRescrapeAutoMergeAndSplitSeasonHandlers(t *testing.T) {
 	}
 }
 
+func TestSettingsTelegramChannelsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	db, _, _, router, adminTok, userTok := setupV163TestServer(t, false)
+
+	rec := doJSONReq(router, http.MethodPut, "/api/v1/settings", userTok, `{"pansou_channels":["tgsearchers7"]}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin channel update, got %d", rec.Code)
+	}
+
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/settings", adminTok, `{"pansou_channels":["https://t.me/s/tgsearchers7","@TGSearchers7"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update channels failed: %d %s", rec.Code, rec.Body.String())
+	}
+	stored, err := db.GetSetting(ctx, "pansou_channels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored != `["tgsearchers7"]` {
+		t.Fatalf("stored pansou_channels = %s", stored)
+	}
+
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/settings", adminTok, `{"pansou_channels":["no"]}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid channel, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doJSONReq(router, http.MethodGet, "/api/v1/settings", adminTok, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("getSettings failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var settingsResp struct {
+		Data struct {
+			Channels []string `json:"pansou_channels"`
+			Count    int      `json:"pansou_channels_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &settingsResp); err != nil {
+		t.Fatal(err)
+	}
+	if settingsResp.Data.Count != 1 || len(settingsResp.Data.Channels) != 1 || settingsResp.Data.Channels[0] != "tgsearchers7" {
+		t.Fatalf("channels = %+v", settingsResp.Data)
+	}
+}
+
 func TestAdminStorageDetailsEndpoint(t *testing.T) {
 	ctx := context.Background()
 	db, _, _, router, adminTok, userTok := setupV163TestServer(t, false)
