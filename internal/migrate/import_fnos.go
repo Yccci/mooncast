@@ -22,14 +22,14 @@ import (
 
 type SeedConfig struct {
 	LitePan struct {
-		QuarkCookie    string `json:"quark_cookie"`
-		TMDBAPIKey     string `json:"mo_tmdb_api_key"`
-		TMDBAPIHost    string `json:"mo_tmdb_api_host"`
-		TMDBImageHost  string `json:"mo_tmdb_image_host"`
-		TMDBLanguage   string `json:"mo_tmdb_language"`
-		ProxyURL       string `json:"mo_proxy_url"`
-		ProxyEnabled   string `json:"mo_proxy_enabled"`
-		AdminUsername  string `json:"admin_username"`
+		QuarkCookie   string `json:"quark_cookie"`
+		TMDBAPIKey    string `json:"mo_tmdb_api_key"`
+		TMDBAPIHost   string `json:"mo_tmdb_api_host"`
+		TMDBImageHost string `json:"mo_tmdb_image_host"`
+		TMDBLanguage  string `json:"mo_tmdb_language"`
+		ProxyURL      string `json:"mo_proxy_url"`
+		ProxyEnabled  string `json:"mo_proxy_enabled"`
+		AdminUsername string `json:"admin_username"`
 	} `json:"litepan"`
 	QuarkTV struct {
 		DeviceID            string `json:"device_id"`
@@ -169,30 +169,31 @@ func EnsureInitialized(ctx context.Context, db *database.DB, dataDir string, log
 			}
 
 			kv := map[string]string{
-				"quark_cookie":                seed.LitePan.QuarkCookie,
-				"quarktv_device_id":           seed.QuarkTV.DeviceID,
-				"quarktv_refresh_token":       seed.QuarkTV.RefreshToken,
-				"quarktv_access_token":        seed.QuarkTV.AccessToken,
-				"quarktv_token_expires_at":    strconv.FormatInt(seed.QuarkTV.TokenExpiresAt, 10),
-				"quarktv_uid":                 seed.QuarkTV.TVUID,
-				"quarktv_nickname":            seed.QuarkTV.TVNickname,
+				"quark_cookie":                 seed.LitePan.QuarkCookie,
+				"quarktv_device_id":            seed.QuarkTV.DeviceID,
+				"quarktv_refresh_token":        seed.QuarkTV.RefreshToken,
+				"quarktv_access_token":         seed.QuarkTV.AccessToken,
+				"quarktv_token_expires_at":     strconv.FormatInt(seed.QuarkTV.TokenExpiresAt, 10),
+				"quarktv_uid":                  seed.QuarkTV.TVUID,
+				"quarktv_nickname":             seed.QuarkTV.TVNickname,
 				"quarktv_preferred_resolution": res,
-				"quarktv_allow_dolby":         allowDolby,
-				"tmdb_api_key":                seed.LitePan.TMDBAPIKey,
-				"tmdb_api_host":               apiHost,
-				"tmdb_image_host":             imgHost,
-				"tmdb_language":               lang,
-				"tmdb_proxy_url":              workingProxy,
-				"pansou_plugins":              string(pluginsJSON),
-				"pansou_channels":             string(channelsJSON),
-				"pansou_proxy":                pansouProxy,
-				"pansou_max_concurrency":      strconv.Itoa(maxConc),
-				"pansou_max_pages":            strconv.Itoa(maxPages),
-				"pansou_cache_ttl":            strconv.Itoa(cacheTTL),
-				"admin_username":              username,
-				"preview_ttl_minutes":         "30",
-				"auth_enabled":                "1",
-				"seed_imported":               "1",
+				"quarktv_allow_dolby":          allowDolby,
+				"tmdb_api_key":                 seed.LitePan.TMDBAPIKey,
+				"tmdb_api_host":                apiHost,
+				"tmdb_image_host":              imgHost,
+				"tmdb_language":                lang,
+				"tmdb_proxy_url":               workingProxy,
+				"pansou_plugins":               string(pluginsJSON),
+				"pansou_channels":              string(channelsJSON),
+				"pansou_known_channels":        string(channelsJSON),
+				"pansou_proxy":                 pansouProxy,
+				"pansou_max_concurrency":       strconv.Itoa(maxConc),
+				"pansou_max_pages":             strconv.Itoa(maxPages),
+				"pansou_cache_ttl":             strconv.Itoa(cacheTTL),
+				"admin_username":               username,
+				"preview_ttl_minutes":          "30",
+				"auth_enabled":                 "1",
+				"seed_imported":                "1",
 			}
 			if err := db.SetSettingsBatch(ctx, kv); err != nil {
 				return err
@@ -264,7 +265,7 @@ func EnsureInitialized(ctx context.Context, db *database.DB, dataDir string, log
 			log.Info("已生成初始登录凭据", "username", user, "file", credPath)
 		}
 	}
-		if v, _ := db.GetSetting(ctx, "allow_register"); v == "" {
+	if v, _ := db.GetSetting(ctx, "allow_register"); v == "" {
 		_ = db.SetSetting(ctx, "allow_register", "1")
 	}
 	if cnt, err := db.CountUsers(ctx); err == nil && cnt == 0 {

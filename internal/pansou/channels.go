@@ -73,3 +73,31 @@ func normalizeTelegramChannel(raw string) (string, error) {
 	}
 	return s, nil
 }
+
+// MergeKnownAndEnabled 合并标签目录与当前开启的频道。
+// 开启名单必须是合法用户名；未出现在目录里的开启项会补进目录，关掉的仍留在目录里。
+func MergeKnownAndEnabled(known, enabled []string) (all, on []string, err error) {
+	all, err = NormalizeTelegramChannels(known)
+	if err != nil {
+		return nil, nil, err
+	}
+	on, err = NormalizeTelegramChannels(enabled)
+	if err != nil {
+		return nil, nil, err
+	}
+	have := make(map[string]struct{}, len(all)+len(on))
+	for _, name := range all {
+		have[name] = struct{}{}
+	}
+	for _, name := range on {
+		if _, ok := have[name]; ok {
+			continue
+		}
+		if len(all)+1 > maxTelegramChannels {
+			return nil, nil, fmt.Errorf("频道最多 %d 个", maxTelegramChannels)
+		}
+		have[name] = struct{}{}
+		all = append(all, name)
+	}
+	return all, on, nil
+}

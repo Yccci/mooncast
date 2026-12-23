@@ -2887,11 +2887,12 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	var enabledPlugins, channels []string
+	var enabledPlugins []string
 	_ = json.Unmarshal([]byte(all["pansou_plugins"]), &enabledPlugins)
-	_ = json.Unmarshal([]byte(all["pansou_channels"]), &channels)
-	if channels == nil {
-		channels = []string{}
+	channels := settingStringSlice(all["pansou_channels"])
+	known := settingStringSlice(all["pansou_known_channels"])
+	if len(known) == 0 && len(channels) > 0 {
+		known = append([]string{}, channels...)
 	}
 	tvStatus, _ := h.tv.GetStatus(r.Context())
 	psStats := h.pansou.Stats()
@@ -2950,6 +2951,7 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"pansou_stats":           psStats,
 		"pansou_enabled_plugins": enabledPlugins,
 		"pansou_all_plugins":     h.pansou.ListAllRegisteredPluginNames(),
+		"pansou_known_channels":  known,
 		"pansou_channels":        channels,
 		"pansou_channels_count":  len(channels),
 		"danmu_enabled":          all["danmu_enabled"] != "0",
@@ -2957,6 +2959,19 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"has_danmu_token":        strings.TrimSpace(all["danmu_api_token"]) != "",
 		"danmu_token_preview":    maskDanmuToken(all["danmu_api_token"]),
 	})
+}
+
+func settingStringSlice(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{}
+	}
+	var out []string
+	_ = json.Unmarshal([]byte(raw), &out)
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 func maskDanmuToken(v string) string {
@@ -2985,6 +3000,7 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		PanSouProxy          *string   `json:"pansou_proxy"`
 		PanSouEnabledPlugins []string  `json:"pansou_enabled_plugins"`
 		PanSouChannels       *[]string `json:"pansou_channels"`
+		PanSouKnownChannels  *[]string `json:"pansou_known_channels"`
 		AllowRegister        *bool     `json:"allow_register"`
 		RequireLogin         *bool     `json:"require_login"`
 		GuestSearchEnabled   *bool     `json:"guest_search_enabled"`
@@ -3132,14 +3148,32 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		kv["pansou_plugins"] = string(raw)
 		needPanSouReload = true
 	}
-	if body.PanSouChannels != nil {
-		names, err := pansou.NormalizeTelegramChannels(*body.PanSouChannels)
+	if body.PanSouKnownChannels != nil || body.PanSouChannels != nil {
+		allSettings, err := h.db.GetAllSettings(r.Context())
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+		knownSrc := settingStringSlice(allSettings["pansou_known_channels"])
+		enabledSrc := settingStringSlice(allSettings["pansou_channels"])
+		if len(knownSrc) == 0 {
+			knownSrc = append([]string{}, enabledSrc...)
+		}
+		if body.PanSouKnownChannels != nil {
+			knownSrc = *body.PanSouKnownChannels
+		}
+		if body.PanSouChannels != nil {
+			enabledSrc = *body.PanSouChannels
+		}
+		known, enabled, err := pansou.MergeKnownAndEnabled(knownSrc, enabledSrc)
 		if err != nil {
 			writeJSONError(w, http.StatusBadRequest, "validation", err.Error())
 			return
 		}
-		raw, _ := json.Marshal(names)
-		kv["pansou_channels"] = string(raw)
+		rawKnown, _ := json.Marshal(known)
+		rawEnabled, _ := json.Marshal(enabled)
+		kv["pansou_known_channels"] = string(rawKnown)
+		kv["pansou_channels"] = string(rawEnabled)
 		needPanSouReload = true
 	}
 	if body.DanmuEnabled != nil {

@@ -361,10 +361,23 @@ func TestSettingsTelegramChannelsRoundTrip(t *testing.T) {
 	if stored != `["tgsearchers7"]` {
 		t.Fatalf("stored pansou_channels = %s", stored)
 	}
+	storedKnown, err := db.GetSetting(ctx, "pansou_known_channels")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storedKnown != `["tgsearchers7"]` {
+		t.Fatalf("stored pansou_known_channels = %s", storedKnown)
+	}
 
 	rec = doJSONReq(router, http.MethodPut, "/api/v1/settings", adminTok, `{"pansou_channels":["no"]}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid channel, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doJSONReq(router, http.MethodPut, "/api/v1/settings", adminTok,
+		`{"pansou_known_channels":["tgsearchers7","example_channel"],"pansou_channels":["example_channel"]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update known/enabled failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	rec = doJSONReq(router, http.MethodGet, "/api/v1/settings", adminTok, "")
@@ -373,6 +386,7 @@ func TestSettingsTelegramChannelsRoundTrip(t *testing.T) {
 	}
 	var settingsResp struct {
 		Data struct {
+			Known    []string `json:"pansou_known_channels"`
 			Channels []string `json:"pansou_channels"`
 			Count    int      `json:"pansou_channels_count"`
 		} `json:"data"`
@@ -380,7 +394,9 @@ func TestSettingsTelegramChannelsRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &settingsResp); err != nil {
 		t.Fatal(err)
 	}
-	if settingsResp.Data.Count != 1 || len(settingsResp.Data.Channels) != 1 || settingsResp.Data.Channels[0] != "tgsearchers7" {
+	if settingsResp.Data.Count != 1 ||
+		len(settingsResp.Data.Channels) != 1 || settingsResp.Data.Channels[0] != "example_channel" ||
+		len(settingsResp.Data.Known) != 2 || settingsResp.Data.Known[0] != "tgsearchers7" || settingsResp.Data.Known[1] != "example_channel" {
 		t.Fatalf("channels = %+v", settingsResp.Data)
 	}
 }
