@@ -2683,12 +2683,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                     <div className={isDrawerPopover ? 'w-full flex-1 min-h-0 flex flex-col' : 'w-72 sm:w-80 max-h-72 flex flex-col'}>
                       <div className="px-3.5 py-2 border-b border-white/10 flex items-center justify-between text-[11px] text-white/60 shrink-0">
                         <span>选集（{episodeList.length}）</span>
-                        {isDrawerPopover ? (
+                        {isDrawerPopover && (
                           <button type="button" onClick={() => setOpenPopover(null)} className="text-white/60 hover:text-white cursor-pointer">
                             <X className="w-3.5 h-3.5" />
                           </button>
-                        ) : (
-
                         )}
                       </div>
                       {isDrawerPopover ? (
