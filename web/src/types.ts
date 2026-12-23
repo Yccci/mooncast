@@ -152,6 +152,7 @@ export interface SearchItem {
   password: string;
   title: string;
   source: string;
+  pan_type?: string;
   datetime: string;
   tags: string[];
   score: number;
@@ -431,6 +432,8 @@ export interface SettingsResponse {
   guest_search_enabled?: boolean;
   tmp_quark_path?: string;
   library_quark_path?: string;
+  tmp_115_path?: string;
+  library_115_path?: string;
   guest_hourly_limit?: string;
   guest_daily_limit?: string;
   guest_max_concurrent?: string;
@@ -441,6 +444,10 @@ export interface SettingsResponse {
   quark_cookie_preview: string;
   quark_cookie_status?: string;
   quark_cookie_reason?: string;
+  has_115_cookie?: boolean;
+  pan115_cookie_preview?: string;
+  pan115_cookie_status?: string;
+  pan115_cookie_reason?: string;
   quarktv: QuarkTVStatus;
   fnos_media_url?: string;
   has_fnos_cookie?: boolean;

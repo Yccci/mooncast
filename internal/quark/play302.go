@@ -21,6 +21,7 @@ import (
 
 	"mooncast/internal/domain"
 	"mooncast/internal/httpx"
+	"mooncast/internal/pan115"
 )
 
 type OriginalStream struct {
@@ -134,6 +135,7 @@ type cachedM3U8Segments struct {
 type PlayService struct {
 	client *Client
 	tv     *TVService
+	pan115 *pan115.Client
 
 	streamOnce   sync.Once
 	streamClient *http.Client
@@ -151,6 +153,12 @@ func NewPlayService(client *Client, tv *TVService) *PlayService {
 		m3u8Cache:   make(map[string]cachedM3U8Segments),
 		m3u8KeyLock: make(map[string]*sync.Mutex),
 	}
+}
+
+func (p *PlayService) SetPan115(c *pan115.Client) { p.pan115 = c }
+
+func (p *PlayService) is115FID(fid string) bool {
+	return p.pan115 != nil && p.pan115.HasCookie() && pan115.LooksLikeFileID(fid)
 }
 
 func (p *PlayService) getStreamClient() *http.Client {
@@ -210,11 +218,16 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 
 	var qualities []StreamingQuality
 	var tvErr error
-	if p.tv != nil {
+	if p.tv != nil && !p.is115FID(fid) {
 		qualities, _, tvErr = p.tv.ResolveQualities(ctx, fid)
 	}
 
-	if fileName == "" && p.client != nil {
+	if fileName == "" && p.is115FID(fid) {
+		if info, infoErr := p.pan115.GetFileInfo(ctx, fid); infoErr == nil && info != nil {
+			fileName = info.Name
+			fileSize = info.Size
+		}
+	} else if fileName == "" && p.client != nil {
 		if info, infoErr := p.client.GetFileInfo(ctx, fid); infoErr == nil && info != nil {
 			fileName = info.Name
 			fileSize = info.Size
@@ -249,7 +262,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 	nativeClient := isNativeClientType(clientType)
 	needOrig := nativeClient || len(transcodes) == 0
 	if needOrig {
-		if p.tv != nil {
+		if p.tv != nil && !p.is115FID(fid) {
 			var tvOrigInfo *domain.DownloadInfo
 			tvOrigInfo, tvOrigErr = p.tv.ResolveOriginalDownload(ctx, fid)
 			if tvOrigErr == nil && tvOrigInfo != nil && strings.TrimSpace(tvOrigInfo.URL) != "" {
@@ -271,7 +284,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 		}
 
 		// 已登录原生客户端：签发 PC 高速直链（JSON 仅数 KB），视频字节由手机直连 CDN。
-		if trustedDirect && nativeClient && p.client != nil {
+		if trustedDirect && nativeClient && p.client != nil && !p.is115FID(fid) {
 			if dlInfo, pcErr := p.client.ResolvePCDownload(ctx, fid); pcErr == nil && dlInfo != nil && strings.TrimSpace(dlInfo.URL) != "" {
 				if fileName == "" && dlInfo.FileName != "" {
 					fileName = dlInfo.FileName
@@ -295,7 +308,26 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 			}
 		}
 
-		if orig == nil && p.client != nil && !nativeClient {
+		if orig == nil && p.is115FID(fid) {
+			var dlInfo *domain.DownloadInfo
+			dlInfo, dlErr = p.pan115.ResolveDownload(ctx, fid, clientUA)
+			if dlErr == nil && dlInfo != nil {
+				if fileName == "" && dlInfo.FileName != "" {
+					fileName = dlInfo.FileName
+					ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(fileName)), ".")
+				}
+				if fileSize == 0 && dlInfo.Size > 0 {
+					fileSize = dlInfo.Size
+				}
+				orig = &OriginalStream{
+					URL:            "",
+					Headers:        nil,
+					WebPlayable:    false,
+					DirectNoCookie: false,
+					Stream302URL:   fmt.Sprintf("/api/v1/stream/original/%s?token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
+				}
+			}
+		} else if orig == nil && p.client != nil && !nativeClient {
 			var dlInfo *domain.DownloadInfo
 			dlInfo, dlErr = p.client.ResolveDownload(ctx, fid, clientUA)
 			if dlErr == nil && dlInfo != nil {
@@ -499,16 +531,21 @@ func (p *PlayService) ServeOriginalProxy(w http.ResponseWriter, r *http.Request,
 }
 
 func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http.Request, fid string) (StreamRouteInfo, error) {
-	if p.client == nil {
-		return StreamRouteInfo{}, domain.Errorf(domain.CodeInternal, "夸克客户端未初始化")
-	}
 	ctx := r.Context()
-	dl, err := p.client.ResolveDownload(ctx, fid, clientUA)
+	var dl *domain.DownloadInfo
+	var err error
+	if p.is115FID(fid) {
+		dl, err = p.pan115.ResolveDownload(ctx, fid, clientUA)
+	} else if p.client != nil {
+		dl, err = p.client.ResolveDownload(ctx, fid, clientUA)
+	} else {
+		return StreamRouteInfo{}, domain.Errorf(domain.CodeInternal, "网盘客户端未初始化")
+	}
 	if err != nil {
 		return StreamRouteInfo{}, sanitizeErrURL(err)
 	}
 	if dl == nil || strings.TrimSpace(dl.URL) == "" {
-		return StreamRouteInfo{}, domain.Errorf(domain.CodeDriverError, "夸克未返回原画下载链接")
+		return StreamRouteInfo{}, domain.Errorf(domain.CodeDriverError, "网盘未返回原画下载链接")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.URL, nil)
@@ -979,7 +1016,6 @@ func rewriteKeyURI(line string, base *url.URL, wantHTTPS bool, formatter func(st
 	}
 	return line[:idx+5] + abs + rest[end:]
 }
-
 
 func (p *PlayService) SignSubtitleURL(ctx context.Context, fid string) string {
 	tok := SignStreamToken(p.streamSecret(ctx), fid, 4*time.Hour)

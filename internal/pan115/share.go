@@ -1,0 +1,358 @@
+package pan115
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"mooncast/internal/domain"
+)
+
+var (
+	re115Share = regexp.MustCompile(`(?i)https?://(?:(?:www\.)?115\.com|115cdn\.com|(?:www\.)?anxia\.com)/s/([A-Za-z0-9]+)`)
+	re115Pwd   = regexp.MustCompile(`(?i)(?:[?&]|#|&amp;)(?:password|pwd)=([A-Za-z0-9]{3,8})`)
+)
+
+// IsShareURL 识别 115 / 115cdn / anxia 分享链接。
+func IsShareURL(raw string) bool {
+	return re115Share.FindStringSubmatch(strings.TrimSpace(raw)) != nil
+}
+
+func ParseShareURL(rawURL string) (shareCode, passcode string, err error) {
+	u := strings.TrimSpace(rawURL)
+	if u == "" {
+		return "", "", domain.Errorf(domain.CodeValidation, "分享链接不能为空")
+	}
+	m := re115Share.FindStringSubmatch(u)
+	if len(m) < 2 {
+		return "", "", domain.Errorf(domain.CodeValidation, "无法从链接中识别 115 分享码")
+	}
+	shareCode = m[1]
+	if pm := re115Pwd.FindStringSubmatch(u); len(pm) >= 2 {
+		passcode = pm[1]
+	} else if i := strings.Index(u, "#"); i >= 0 {
+		frag := strings.TrimSpace(u[i+1:])
+		if j := strings.IndexAny(frag, "&?"); j >= 0 {
+			frag = frag[:j]
+		}
+		if reSimple115Pwd.MatchString(frag) {
+			passcode = frag
+		}
+	}
+	return shareCode, passcode, nil
+}
+
+var reSimple115Pwd = regexp.MustCompile(`^[A-Za-z0-9]{3,8}$`)
+
+type shareFileRow struct {
+	FID  string `json:"fid"`
+	CID  string `json:"cid"`
+	PID  string `json:"pid"`
+	Name string `json:"n"`
+	ICO  string `json:"ico"`
+	FC   int    `json:"fc"`
+	Size any    `json:"s"`
+	PC   string `json:"pc"`
+}
+
+func (r shareFileRow) isDir() bool {
+	if r.FC == 1 {
+		return false
+	}
+	if r.FC == 0 {
+		return true
+	}
+	fid := strings.TrimSpace(r.FID)
+	return fid == "" || fid == "0"
+}
+
+func (r shareFileRow) id() string {
+	if r.isDir() {
+		if id := strings.TrimSpace(r.CID); id != "" {
+			return id
+		}
+	}
+	if id := strings.TrimSpace(r.FID); id != "" && id != "0" {
+		return id
+	}
+	return strings.TrimSpace(r.CID)
+}
+
+type shareSnapData struct {
+	Count     int            `json:"count"`
+	NextOff   int            `json:"next_offset"`
+	List      []shareFileRow `json:"list"`
+	ShareInfo struct {
+		ShareTitle string `json:"share_title"`
+		ShareState int    `json:"share_state"`
+	} `json:"shareinfo"`
+}
+
+func (c *Client) snapShare(ctx context.Context, shareCode, receiveCode, cid string, offset int) (*shareSnapData, error) {
+	if strings.TrimSpace(cid) == "" {
+		cid = "0"
+	}
+	q := url.Values{
+		"share_code":   {shareCode},
+		"receive_code": {receiveCode},
+		"cid":          {cid},
+		"limit":        {"115"},
+		"offset":       {strconv.Itoa(offset)},
+		"asc":          {"0"},
+		"format":       {"json"},
+	}
+	var out struct {
+		apiEnvelope
+		Data shareSnapData `json:"data"`
+	}
+	raw, err := c.doJSON(ctx, http.MethodGet, cdnAPIBase+"/webapi/share/snap", q, nil, &out)
+	if err != nil {
+		raw, err = c.doJSON(ctx, http.MethodGet, webAPIBase+"/share/snap", q, nil, &out)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cerr := c.checkEnvelope(raw, "解析 115 分享失败"); cerr != nil {
+		return nil, mapShareError(cerr)
+	}
+	return &out.Data, nil
+}
+
+func mapShareError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	low := strings.ToLower(msg)
+	for _, pat := range []string{"过期", "取消", "不存在", "删除", "失效", "违规"} {
+		if strings.Contains(msg, pat) || strings.Contains(low, pat) {
+			return domain.Errorf(domain.CodeNotFound, "%s", msg)
+		}
+	}
+	return err
+}
+
+type ShareFileItem struct {
+	FID           string `json:"fid"`
+	FileName      string `json:"file_name"`
+	Size          int64  `json:"size"`
+	IsDir         bool   `json:"is_dir"`
+	ShareFidToken string `json:"share_fid_token"`
+	RelPath       string `json:"rel_path"`
+	IsVideo       bool   `json:"is_video"`
+	IsSubtitle    bool   `json:"is_subtitle"`
+}
+
+func isVideoFilename(name string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(name))) {
+	case ".mp4", ".mkv", ".avi", ".ts", ".mov", ".wmv", ".flv", ".webm", ".m2ts", ".rmvb", ".mpg", ".mpeg", ".m4v":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSubtitleFilename(name string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(name))) {
+	case ".srt", ".ass", ".ssa", ".vtt":
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Client) listShareDir(ctx context.Context, shareCode, receiveCode, cid string) ([]ShareFileItem, error) {
+	var all []ShareFileItem
+	offset := 0
+	for {
+		data, err := c.snapShare(ctx, shareCode, receiveCode, cid, offset)
+		if err != nil {
+			return nil, err
+		}
+		if len(data.List) == 0 {
+			break
+		}
+		for _, row := range data.List {
+			isDir := row.isDir()
+			id := row.id()
+			if id == "" {
+				continue
+			}
+			name := strings.TrimSpace(row.Name)
+			all = append(all, ShareFileItem{
+				FID:           id,
+				FileName:      name,
+				Size:          anyToInt64(row.Size),
+				IsDir:         isDir,
+				ShareFidToken: strings.TrimSpace(row.PC),
+				RelPath:       name,
+				IsVideo:       !isDir && isVideoFilename(name),
+				IsSubtitle:    !isDir && isSubtitleFilename(name),
+			})
+		}
+		offset += len(data.List)
+		if data.Count > 0 && offset >= data.Count {
+			break
+		}
+		if len(data.List) < 115 {
+			break
+		}
+	}
+	return all, nil
+}
+
+func (c *Client) InspectShareFiles(ctx context.Context, shareURL, passcode string) (title, shareCode, stoken string, items []ShareFileItem, err error) {
+	shareCode, urlPwd, err := ParseShareURL(shareURL)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	if strings.TrimSpace(passcode) == "" {
+		passcode = urlPwd
+	}
+	data, err := c.snapShare(ctx, shareCode, passcode, "0", 0)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	title = strings.TrimSpace(data.ShareInfo.ShareTitle)
+	top, err := c.listShareDir(ctx, shareCode, passcode, "0")
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	var result []ShareFileItem
+	var walk func(list []ShareFileItem, prefix string, depth int) error
+	walk = func(list []ShareFileItem, prefix string, depth int) error {
+		for _, it := range list {
+			rel := it.FileName
+			if prefix != "" {
+				rel = prefix + "/" + it.FileName
+			}
+			it.RelPath = rel
+			if !it.IsDir {
+				result = append(result, it)
+				continue
+			}
+			if depth >= 2 {
+				result = append(result, it)
+				continue
+			}
+			sub, serr := c.listShareDir(ctx, shareCode, passcode, it.FID)
+			if serr != nil || len(sub) == 0 {
+				result = append(result, it)
+				continue
+			}
+			if err := walk(sub, rel, depth+1); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := walk(top, "", 0); err != nil {
+		return "", "", "", nil, err
+	}
+	if title == "" && len(result) > 0 {
+		title = result[0].FileName
+	}
+	return title, shareCode, passcode, result, nil
+}
+
+func (c *Client) SaveShareFiles(ctx context.Context, shareCode, receiveCode, toDirFID string, items []ShareFileItem) ([]string, error) {
+	if len(items) == 0 {
+		return nil, domain.Errorf(domain.CodeValidation, "请选择至少一个要转存的文件")
+	}
+	ids := make([]string, 0, len(items))
+	for _, it := range items {
+		if id := strings.TrimSpace(it.FID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, domain.Errorf(domain.CodeValidation, "请选择至少一个要转存的文件")
+	}
+	target := strings.TrimSpace(toDirFID)
+	if target == "" {
+		target = "0"
+	}
+	form := url.Values{
+		"share_code":   {shareCode},
+		"receive_code": {receiveCode},
+		"file_id":      {strings.Join(ids, ",")},
+		"cid":          {target},
+	}
+	raw, err := c.doJSON(ctx, http.MethodPost, webAPIBase+"/share/receive", nil, form, nil)
+	if err != nil {
+		return nil, err
+	}
+	if cerr := c.checkEnvelope(raw, "转存 115 分享失败"); cerr != nil {
+		return nil, mapShareError(cerr)
+	}
+	// 转存后 fid 会变，交由调用方 list 目标目录收集。
+	return nil, nil
+}
+
+func (c *Client) SaveShareFilesBySubDir(ctx context.Context, shareCode, receiveCode, rootDirFID, _ string, items []ShareFileItem, _ map[string]string, _ []ShareFileItem) ([]string, error) {
+	return c.SaveShareFiles(ctx, shareCode, receiveCode, rootDirFID, items)
+}
+
+// CheckSharePublic 不依赖管理员 Cookie 的分享验活（搜片过滤用）。
+func CheckSharePublic(ctx context.Context, httpClient *http.Client, shareURL, password string) (ok bool, reason string, shareSize int64) {
+	code, urlPwd, err := ParseShareURL(shareURL)
+	if err != nil {
+		return false, "无效 115 分享链接", 0
+	}
+	if strings.TrimSpace(password) == "" {
+		password = urlPwd
+	}
+	q := url.Values{
+		"share_code":   {code},
+		"receive_code": {password},
+		"cid":          {"0"},
+		"limit":        {"20"},
+		"offset":       {"0"},
+		"format":       {"json"},
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 6 * time.Second}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdnAPIBase+"/webapi/share/snap?"+q.Encode(), nil)
+	if err != nil {
+		return false, "构造请求失败", 0
+	}
+	req.Header.Set("User-Agent", clientUA)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Referer", "https://115cdn.com/s/"+code+"?password="+password+"&")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return false, "请求超时或网络波动", 0
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	var env apiEnvelope
+	if json.Unmarshal(body, &env) != nil {
+		return false, "115 分享接口返回异常", 0
+	}
+	if !env.ok() {
+		msg := env.errMsg("115 分享无效")
+		return false, msg, 0
+	}
+	var parsed struct {
+		Data struct {
+			Count int `json:"count"`
+			List  []struct {
+				Size any `json:"s"`
+			} `json:"list"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(body, &parsed)
+	var total int64
+	for _, it := range parsed.Data.List {
+		total += anyToInt64(it.Size)
+	}
+	return true, "", total
+}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"mooncast/internal/httpx"
+	"mooncast/internal/pan115"
 )
 
 type CheckState string
@@ -221,6 +222,28 @@ func containsAnyFold(text string, subs ...string) bool {
 	return false
 }
 
+func (c *QuarkLinkChecker) check115(ctx context.Context, rawURL, password string) (state CheckState, reason string, shareSize int64, itemCap int) {
+	pwdID := canonicalShareKey(rawURL)
+	if state, reason, shareSize, itemCap, hit := c.getCached(pwdID, password); hit {
+		return state, reason, shareSize, itemCap
+	}
+	ok, reason, shareSize := pan115.CheckSharePublic(ctx, c.http, rawURL, password)
+	if ok {
+		c.setCachedWithSize(pwdID, password, checkStateOK, "", shareSize)
+		return checkStateOK, "", shareSize, 0
+	}
+	low := strings.ToLower(reason)
+	if strings.Contains(reason, "超时") || strings.Contains(reason, "波动") || strings.Contains(reason, "异常") {
+		return checkStateUncertain, reason, 0, 0
+	}
+	if strings.Contains(reason, "访问码") || strings.Contains(low, "password") {
+		c.setCached(pwdID, password, checkStateLocked, reason)
+		return checkStateLocked, reason, 0, 0
+	}
+	c.setCached(pwdID, password, checkStateBad, reason)
+	return checkStateBad, reason, 0, 0
+}
+
 // CheckOne 检测单条夸克分享链接状态：token 校验 + detail 文件列表复核。
 func (c *QuarkLinkChecker) CheckOne(ctx context.Context, rawURL, password string) (CheckState, string) {
 	st, reason, _, _ := c.CheckOneWithMeta(ctx, rawURL, password)
@@ -229,6 +252,9 @@ func (c *QuarkLinkChecker) CheckOne(ctx context.Context, rawURL, password string
 
 // CheckOneWithMeta 检测单条夸克分享链接状态并返回总分享体积（字节）与真实文件数上限。
 func (c *QuarkLinkChecker) CheckOneWithMeta(ctx context.Context, rawURL, password string) (state CheckState, reason string, shareSize int64, itemCap int) {
+	if pan115.IsShareURL(rawURL) {
+		return c.check115(ctx, rawURL, password)
+	}
 	pwdID := canonicalQuarkKey(rawURL)
 	if pwdID == "" || pwdID == rawURL {
 		return checkStateBad, "无效夸克分享链接", 0, 0

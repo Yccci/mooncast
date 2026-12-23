@@ -250,6 +250,11 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
                 <KeyRound className="w-3 h-3" /> {item.password}
               </span>
             )}
+            {(item.pan_type === '115' || /115\.com|115cdn\.com|anxia\.com/i.test(item.url || '')) && (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-orange-500/12 text-orange-600 dark:text-orange-400">
+                115
+              </span>
+            )}
           </div>
           <div className="mt-2 flex items-center flex-wrap gap-1.5">
             {item.verified && (
