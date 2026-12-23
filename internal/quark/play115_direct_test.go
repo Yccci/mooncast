@@ -79,3 +79,26 @@ func Test115NativeOriginalUsesDirectURLWithoutAccountCookie(t *testing.T) {
 		t.Fatal("guest resolution cap must still remove original")
 	}
 }
+
+func Test115NativeOriginalDoesNotFallBackToNASOnResolutionFailure(t *testing.T) {
+	c, err := pan115.NewClient(nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetCookie(context.Background(), "UID=u; CID=c; SEID=s; KID=k"); err != nil {
+		t.Fatal(err)
+	}
+	c.SetHTTPClient(&http.Client{Transport: pan115DirectTestTransport(func(r *http.Request) (*http.Response, error) {
+		body := `{"state":false,"error":"download unavailable"}`
+		if r.URL.Path == "/files/get_info" {
+			body = `{"state":true,"data":[{"file_id":"123456789012","file_name":"video.mkv","file_size":1024,"pick_code":"pc01"}]}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})})
+	p := NewPlayService(nil, nil)
+	p.SetPan115(c)
+	res, err := p.ResolvePlayWithHint(context.Background(), "123456789012", "tv", "", "video.mkv", 1024)
+	if err == nil || res != nil {
+		t.Fatal("115 native direct resolution failure must not return a NAS stream")
+	}
+}
