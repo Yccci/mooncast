@@ -13,6 +13,56 @@ import (
 	"mooncast/internal/pan115/m115"
 )
 
+// downloadLinkHeaders keeps per-link cookies on the server, not in the account
+// settings or shared cookie jar. 115driver's DownloadWithUA also combines the
+// actual request headers and the cookies returned by the download endpoint.
+type downloadLinkHeaders struct {
+	headers http.Header
+	responseCookieCount int
+}
+
+func buildDownloadLinkHeaders(sent http.Header, cookies []*http.Cookie) downloadLinkHeaders {
+	h := make(http.Header)
+	for _, name := range []string{"User-Agent", "Referer", "Origin", "Cookie"} {
+		if value := sent.Get(name); value != "" {
+			h.Set(name, value)
+		}
+	}
+	// Send only name=value pairs, never Set-Cookie attributes. Replace an
+	// existing cookie of the same name with the value from this response.
+	request := &http.Request{Header: h}
+	merged := request.Cookies()
+	for _, cookie := range cookies {
+		if cookie == nil || cookie.Name == "" {
+			continue
+		}
+		for i := 0; i < len(merged); {
+			if merged[i].Name == cookie.Name {
+				merged = append(merged[:i], merged[i+1:]...)
+			} else {
+				i++
+			}
+		}
+		if cookie.MaxAge >= 0 && (cookie.Expires.IsZero() || cookie.Expires.After(time.Now())) {
+			merged = append(merged, &http.Cookie{Name: cookie.Name, Value: cookie.Value})
+		}
+	}
+	if len(cookies) > 0 {
+		h.Del("Cookie")
+		for _, cookie := range merged {
+			request.AddCookie(cookie)
+		}
+	}
+	return downloadLinkHeaders{headers: h, responseCookieCount: len(cookies)}
+}
+
+func applyDownloadLinkHeaders(dl *domain.DownloadInfo, link downloadLinkHeaders) {
+	if link.headers != nil {
+		dl.Headers = link.headers
+	}
+	dl.ResponseCookieCount = link.responseCookieCount
+}
+
 func (c *Client) downloadInfo(dl, ua, name string, size int64) *domain.DownloadInfo {
 	headers := http.Header{}
 	headers.Set("Cookie", c.CurrentCookie())
@@ -49,14 +99,14 @@ func shareDownurlUA(ua string) string {
 	return ua115Browser
 }
 
-func (c *Client) postEncrypted(ctx context.Context, endpoint string, payload []byte, key m115.Key) ([]byte, error) {
+func (c *Client) postEncrypted(ctx context.Context, endpoint string, payload []byte, key m115.Key, link *downloadLinkHeaders) ([]byte, error) {
 	form := url.Values{"data": {m115.Encode(payload, key)}}
 	q := url.Values{"t": {strconv.FormatInt(time.Now().Unix(), 10)}}
 	var out struct {
 		apiEnvelope
 		Data flexString `json:"data"`
 	}
-	raw, err := c.doJSON(ctx, http.MethodPost, endpoint, q, form, &out)
+	raw, err := c.doJSONWithLinkHeaders(ctx, http.MethodPost, endpoint, q, form, &out, true, link)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +141,8 @@ func (c *Client) resolveChromeDownload(ctx context.Context, pickCode, ua string,
 	if strings.TrimSpace(ua) != "" {
 		playUA = ua
 	}
-	decoded, err := c.postEncrypted(ctx, proAPIBase+"/app/chrome/downurl", params, key)
+	var link downloadLinkHeaders
+	decoded, err := c.postEncrypted(ctx, proAPIBase+"/app/chrome/downurl", params, key, &link)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +165,7 @@ func (c *Client) resolveChromeDownload(ctx context.Context, pickCode, ua string,
 	}
 	dl := c.downloadInfo(urls[0], playUA, name, size)
 	dl.Source = "chrome/downurl"
+	applyDownloadLinkHeaders(dl, link)
 	return dl, nil
 }
 
@@ -134,7 +186,8 @@ func (c *Client) ResolveShareDownload(ctx context.Context, shareCode, receiveCod
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err)
 	}
-	decoded, err := c.postEncrypted(ctx, proAPIBase+"/app/share/downurl", params, key)
+	var link downloadLinkHeaders
+	decoded, err := c.postEncrypted(ctx, proAPIBase+"/app/share/downurl", params, key, &link)
 	if err != nil {
 		return nil, err
 	}
@@ -145,6 +198,7 @@ func (c *Client) ResolveShareDownload(ctx context.Context, shareCode, receiveCod
 	meta := extractFileMeta(parseRawJSON(decoded))
 	dl := c.downloadInfo(urls[0], shareDownurlUA(ua), meta.name, meta.size)
 	dl.Source = "share/downurl"
+	applyDownloadLinkHeaders(dl, link)
 	return dl, nil
 }
 

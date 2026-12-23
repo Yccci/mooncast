@@ -111,7 +111,7 @@ func Test115NativeOriginalDoesNotFallBackToNASOnResolutionFailure(t *testing.T) 
 func Test115WebOriginalUses115ResolverAndReportsCDN403(t *testing.T) {
 	var sawCookie, sawRange, sawUA bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawCookie = strings.Contains(r.Header.Get("Cookie"), "UID=u")
+		sawCookie = strings.Contains(r.Header.Get("Cookie"), "UID=u") && strings.Contains(r.Header.Get("Cookie"), "cdn_ticket=mock-ticket")
 		sawRange = r.Header.Get("Range") == "bytes=0-1023"
 		sawUA = strings.Contains(r.Header.Get("User-Agent"), "115Browser")
 		w.Header().Set("Content-Type", "text/html")
@@ -142,9 +142,13 @@ func Test115WebOriginalUses115ResolverAndReportsCDN403(t *testing.T) {
 		default:
 			t.Fatalf("unexpected 115 API path: %s", r.URL.Path)
 		}
+		headers := make(http.Header)
+		if r.URL.Path == "/files/download" {
+			headers.Add("Set-Cookie", "cdn_ticket=mock-ticket; Path=/; HttpOnly")
+		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
-			Header:     make(http.Header),
+			Header:     headers,
 			Body:       io.NopCloser(strings.NewReader(body)),
 			Request:    r,
 		}, nil

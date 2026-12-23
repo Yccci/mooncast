@@ -106,6 +106,8 @@ type DownloadInfo struct {
 	Source string `json:"-"`
 	// FallbackReason records why the preferred resolver was bypassed.
 	FallbackReason string `json:"-"`
+	// Count only; do not serialize per-link cookies or their values into diagnostics.
+	ResponseCookieCount int `json:"-"`
 }
 
 type AccountProfile struct {

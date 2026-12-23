@@ -462,3 +462,64 @@ func testClient(t *testing.T, mux *http.ServeMux) *Client {
 	}
 	return c
 }
+
+
+func TestDownloadLinkHeadersPreserveResponseCookies(t *testing.T) {
+	h := http.Header{"User-Agent": {"signed-UA"}, "Cookie": {"UID=u; SEID=old; remove=1"}, "Content-Type": {"application/x-www-form-urlencoded"}}
+	link := buildDownloadLinkHeaders(h, []*http.Cookie{
+		{Name: "SEID", Value: "new"},
+		{Name: "cdn_ticket", Value: "short-lived", Path: "/", HttpOnly: true},
+		{Name: "remove", MaxAge: -1},
+	})
+	if link.responseCookieCount != 3 || link.headers.Get("User-Agent") != "signed-UA" {
+		t.Fatal("link metadata not preserved")
+	}
+	req := &http.Request{Header: link.headers}
+	for name, value := range map[string]string{"UID": "u", "SEID": "new", "cdn_ticket": "short-lived"} {
+		cookie, err := req.Cookie(name)
+		if err != nil || cookie.Value != value {
+			t.Fatalf("missing or incorrect cookie %s", name)
+		}
+	}
+	if _, err := req.Cookie("remove"); err == nil {
+		t.Fatal("deleted cookie remained")
+	}
+	if link.headers.Get("Content-Type") != "" || strings.Contains(link.headers.Get("Cookie"), "HttpOnly") || strings.Contains(link.headers.Get("Cookie"), "Path=") {
+		t.Fatal("unexpected request header or Set-Cookie attribute")
+	}
+	if h.Get("Cookie") != "UID=u; SEID=old; remove=1" {
+		t.Fatal("source header was modified")
+	}
+}
+
+func TestResolveDownloadCapturesPerLinkCookie(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/get_info", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"data":[{"file_id":"10001","file_name":"s.mp4","file_size":12,"pick_code":"pc01"}]}`)
+	})
+	mux.HandleFunc("/app/chrome/downurl", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":false,"error":"mock legacy fallback"}`)
+	})
+	mux.HandleFunc("/files/download", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "cdn_ticket", Value: "short-lived", Path: "/", HttpOnly: true})
+		_, _ = io.WriteString(w, `{"state":true,"file_url":"https://cdn.115.com/a.mp4","file_name":"s.mp4","file_size":12}`)
+	})
+	c := testClient(t, mux)
+	proxy, err := c.ResolveProxyDownload(context.Background(), "10001", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proxy.ResponseCookieCount != 1 || !strings.Contains(proxy.Headers.Get("Cookie"), "cdn_ticket=short-lived") || proxy.Headers.Get("User-Agent") != clientUA {
+		t.Fatal("missing signed CDN request headers")
+	}
+	if strings.Contains(c.CurrentCookie(), "cdn_ticket") {
+		t.Fatal("per-link cookie leaked into account settings")
+	}
+	native, err := c.ResolveNativeDownload(context.Background(), "10001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if native.Headers.Get("Cookie") != "" || native.Headers.Get("User-Agent") != clientUA {
+		t.Fatal("native response must not disclose cookies or change signing UA")
+	}
+}

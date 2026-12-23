@@ -193,6 +193,10 @@ func (c *Client) doJSON(ctx context.Context, method, rawURL string, query url.Va
 }
 
 func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query url.Values, form url.Values, out any, requireCookie bool) ([]byte, error) {
+	return c.doJSONWithLinkHeaders(ctx, method, rawURL, query, form, out, requireCookie, nil)
+}
+
+func (c *Client) doJSONWithLinkHeaders(ctx context.Context, method, rawURL string, query url.Values, form url.Values, out any, requireCookie bool, link *downloadLinkHeaders) ([]byte, error) {
 	if err := c.waitLimit(ctx); err != nil {
 		return nil, err
 	}
@@ -245,6 +249,13 @@ func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query ur
 		if err := json.Unmarshal(raw, out); err != nil {
 			return raw, domain.Errorf(domain.CodeDriverError, "115 接口返回异常")
 		}
+	}
+	if link != nil {
+		sent := req.Header
+		if resp.Request != nil {
+			sent = resp.Request.Header
+		}
+		*link = buildDownloadLinkHeaders(sent, resp.Cookies())
 	}
 	return raw, nil
 }

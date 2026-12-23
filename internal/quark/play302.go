@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -656,6 +657,12 @@ func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http
 	}
 	route.TargetHost = targetHostOf(dl.URL)
 	route.Stage = "upstream_" + provider
+	if provider == "115" {
+		if route.Attempts != "" {
+			route.Attempts += ";"
+		}
+		route.Attempts += fmt.Sprintf("%s:set_cookie_count=%d", route.LinkSource, dl.ResponseCookieCount)
+	}
 
 	doDownload := func(info *domain.DownloadInfo) (*http.Response, error) {
 		req, reqErr := http.NewRequestWithContext(ctx, r.Method, info.URL, nil)
@@ -703,7 +710,7 @@ func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http
 	// the same Range and server-held Cookie headers.
 	if provider == "115" && resp.StatusCode == http.StatusForbidden && dl.Source == "chrome/downurl" {
 		resp.Body.Close()
-		route.Attempts = "chrome/downurl:403"
+		route.Attempts += ";chrome/downurl:403"
 		fallback, fallbackErr := p.pan115.ResolveDownload(ctx, fid, clientUA)
 		switch {
 		case fallbackErr != nil:
@@ -714,11 +721,16 @@ func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http
 			route.Attempts += ";files/download:no_url"
 			setElapsed()
 			return route, domain.Errorf(domain.CodeDriverError, "115 Chrome 下载直链返回 HTTP 403，备用 files/download 未返回直链")
-		case fallback.URL == dl.URL:
-			route.Attempts += ";files/download:same_url"
+		case fallback.URL == dl.URL && reflect.DeepEqual(fallback.Headers, dl.Headers):
+			route.Attempts += fmt.Sprintf(";%s:same_url_same_headers,set_cookie_count=%d", firstNonEmptySource(fallback.Source, "files/download"), fallback.ResponseCookieCount)
 			setElapsed()
-			return route, domain.Errorf(domain.CodeDriverError, "115 原画 CDN 请求失败 HTTP 403，备用下载地址与主地址相同")
+			return route, domain.Errorf(domain.CodeDriverError, "115 原画 CDN 请求失败 HTTP 403，备用地址和请求头均相同")
 		default:
+			// The same signed URL can have a different per-link Cookie.
+			route.Attempts += fmt.Sprintf(";%s:set_cookie_count=%d", firstNonEmptySource(fallback.Source, "files/download"), fallback.ResponseCookieCount)
+			if fallback.URL == dl.URL {
+				route.Attempts += ",same_url_different_headers"
+			}
 			fallbackResp, fallbackErr := doDownload(fallback)
 			if fallbackErr != nil {
 				route.Attempts += ";files/download:request_error"

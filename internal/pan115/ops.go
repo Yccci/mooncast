@@ -268,8 +268,10 @@ func (c *Client) ResolveNativeDownload(ctx context.Context, fileID string) (*dom
 			direct.Headers.Set(key, value)
 		}
 	}
-	// The existing 115 API requests use clientUA. CDN requests must match.
-	direct.Headers.Set("User-Agent", clientUA)
+	// Preserve the actual signing UA, without exporting any Cookie.
+	if direct.Headers.Get("User-Agent") == "" {
+		direct.Headers.Set("User-Agent", clientUA)
+	}
 	return &direct, nil
 }
 
@@ -302,7 +304,8 @@ func (c *Client) resolveDownload(ctx context.Context, fileID, ua string, preferC
 		}
 	}
 	q := url.Values{"pickcode": {pc}}
-	raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files/download", q, nil, nil)
+	var link downloadLinkHeaders
+	raw, err := c.doJSONWithLinkHeaders(ctx, http.MethodGet, webAPIBase+"/files/download", q, nil, nil, true, &link)
 	if err != nil {
 		return nil, err
 	}
@@ -339,6 +342,7 @@ func (c *Client) resolveDownload(ctx context.Context, fileID, ua string, preferC
 	}
 	dl := c.downloadInfo(urls[0], ua, name, size)
 	dl.Source = "files/download"
+	applyDownloadLinkHeaders(dl, link)
 	if preferChrome && chromeErr != nil {
 		dl.FallbackReason = "chrome/downurl:resolve_error"
 	}
