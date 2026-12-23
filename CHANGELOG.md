@@ -1,5 +1,12 @@
 # 更新日志
 
+## v1.1.11
+
+> **说明**：本 fork 服务端更新。115 预览播放与转存对齐 OpenList / 115-media-hub。
+
+1. **115 播放**：大文件不再只走网页 `/files/download`（会被 50028 拦住）；失败后改用电脑端 `proapi` 加密 downurl。分享也可按 OpenList 用 `share/downurl` 直链播放。
+2. **115 转存**：接收接口改到 `115cdn.com/webapi/share/receive`（带 `is_check=0`），已接收过的分享当作成功；目录 JSON 里数字 cid、空 `data` 不再报「接口返回异常」。
+
 ## v1.1.10
 
 > **说明**：本 fork 服务端更新。搜片默认带上一批 Telegram 资源频道。

@@ -1,12 +1,13 @@
 package pan115
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"mooncast/internal/domain"
 )
@@ -18,7 +19,7 @@ type fileRow struct {
 	Name string     `json:"n"`
 	PC   flexString `json:"pc"`
 	ICO  string     `json:"ico"`
-	FC   int        `json:"fc"`
+	FC   flexInt    `json:"fc"`
 	Size any        `json:"s"`
 }
 
@@ -91,9 +92,9 @@ func (c *Client) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 		}
 		var out struct {
 			apiEnvelope
-			Count  int       `json:"count"`
-			Offset int       `json:"offset"`
-			Data   []fileRow `json:"data"`
+			Count  int             `json:"count"`
+			Offset int             `json:"offset"`
+			Data   json.RawMessage `json:"data"`
 		}
 		raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files", q, nil, &out)
 		if err != nil {
@@ -102,21 +103,22 @@ func (c *Client) ListFiles(ctx context.Context, parentID string) ([]domain.FileI
 		if cerr := c.checkEnvelope(raw, "列出 115 目录失败"); cerr != nil {
 			return nil, cerr
 		}
-		if len(out.Data) == 0 {
+		rows := decodeFileRows(out.Data)
+		if len(rows) == 0 {
 			break
 		}
-		for _, row := range out.Data {
+		for _, row := range rows {
 			if id := row.id(); id == "" {
 				continue
 			}
 			items = append(items, row.toFileItem())
 		}
-		offset += len(out.Data)
+		offset += len(rows)
 		total := out.Count
 		if total > 0 && offset >= total {
 			break
 		}
-		if len(out.Data) < listPageSize {
+		if len(rows) < listPageSize {
 			break
 		}
 	}
@@ -132,11 +134,12 @@ func (c *Client) GetFileInfo(ctx context.Context, fileID string) (*domain.FileIt
 	var out struct {
 		apiEnvelope
 		Data []struct {
-			FileID   string `json:"file_id"`
-			FileName string `json:"file_name"`
-			FileSize any    `json:"file_size"`
-			PickCode string `json:"pick_code"`
-			IsDir    any    `json:"file_category"`
+			FileID   flexString `json:"file_id"`
+			FileName string     `json:"file_name"`
+			FileSize any        `json:"file_size"`
+			PickCode flexString `json:"pick_code"`
+			PC       flexString `json:"pc"`
+			IsDir    any        `json:"file_category"`
 		} `json:"data"`
 	}
 	raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files/get_info", q, nil, &out)
@@ -146,11 +149,11 @@ func (c *Client) GetFileInfo(ctx context.Context, fileID string) (*domain.FileIt
 	if cerr := c.checkEnvelope(raw, "获取 115 文件信息失败"); cerr != nil {
 		return nil, cerr
 	}
-	if len(out.Data) == 0 || strings.TrimSpace(out.Data[0].FileID) == "" && strings.TrimSpace(out.Data[0].FileName) == "" {
+	if len(out.Data) == 0 || strings.TrimSpace(string(out.Data[0].FileID)) == "" && strings.TrimSpace(out.Data[0].FileName) == "" {
 		return nil, domain.Errorf(domain.CodeNotFound, "115 文件不存在")
 	}
 	d := out.Data[0]
-	fid := strings.TrimSpace(d.FileID)
+	fid := strings.TrimSpace(string(d.FileID))
 	if fid == "" {
 		fid = id
 	}
@@ -169,11 +172,11 @@ func (c *Client) pickCodeOf(ctx context.Context, fileID string) (string, *domain
 	var out struct {
 		apiEnvelope
 		Data []struct {
-			FileID   string `json:"file_id"`
-			FileName string `json:"file_name"`
-			FileSize any    `json:"file_size"`
-			PickCode string `json:"pick_code"`
-			PC       string `json:"pc"`
+			FileID   flexString `json:"file_id"`
+			FileName string     `json:"file_name"`
+			FileSize any        `json:"file_size"`
+			PickCode flexString `json:"pick_code"`
+			PC       flexString `json:"pc"`
 		} `json:"data"`
 	}
 	raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files/get_info", q, nil, &out)
@@ -187,12 +190,12 @@ func (c *Client) pickCodeOf(ctx context.Context, fileID string) (string, *domain
 		return "", nil, domain.Errorf(domain.CodeNotFound, "115 文件不存在")
 	}
 	d := out.Data[0]
-	pc := strings.TrimSpace(d.PickCode)
+	pc := strings.TrimSpace(string(d.PickCode))
 	if pc == "" {
-		pc = strings.TrimSpace(d.PC)
+		pc = strings.TrimSpace(string(d.PC))
 	}
 	item := &domain.FileItem{
-		ID:     strings.TrimSpace(d.FileID),
+		ID:     strings.TrimSpace(string(d.FileID)),
 		Name:   d.FileName,
 		Size:   anyToInt64(d.FileSize),
 		IDKind: domain.IDStable,
@@ -203,6 +206,33 @@ func (c *Client) pickCodeOf(ctx context.Context, fileID string) (string, *domain
 	return pc, item, nil
 }
 
+func (c *Client) RememberSharePlay(shareCode, receiveCode, fileID, name string, size int64) {
+	fileID = strings.TrimSpace(fileID)
+	shareCode = strings.TrimSpace(shareCode)
+	if fileID == "" || shareCode == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.sharePlay == nil {
+		c.sharePlay = map[string]sharePlayRef{}
+	}
+	c.sharePlay[fileID] = sharePlayRef{
+		ShareCode:   shareCode,
+		ReceiveCode: NormalizeReceiveCode(receiveCode),
+		FileID:      fileID,
+		Name:        strings.TrimSpace(name),
+		Size:        size,
+	}
+	c.mu.Unlock()
+}
+
+func (c *Client) sharePlayOf(fileID string) (sharePlayRef, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	ref, ok := c.sharePlay[strings.TrimSpace(fileID)]
+	return ref, ok
+}
+
 func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domain.DownloadInfo, error) {
 	id := strings.TrimSpace(fileID)
 	if id == "" {
@@ -210,70 +240,45 @@ func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domai
 	}
 	pc, info, err := c.pickCodeOf(ctx, id)
 	if err != nil {
+		if ref, ok := c.sharePlayOf(id); ok {
+			return c.ResolveShareDownload(ctx, ref.ShareCode, ref.ReceiveCode, ref.FileID, ua)
+		}
 		return nil, err
 	}
 	if pc == "" {
 		return nil, domain.Errorf(domain.CodeDriverError, "115 未返回 pickcode")
 	}
 	q := url.Values{"pickcode": {pc}}
-	var out struct {
-		apiEnvelope
-		FileURL  string `json:"file_url"`
-		FileName string `json:"file_name"`
-		FileSize any    `json:"file_size"`
-		Data     struct {
-			URL      string `json:"url"`
-			FileURL  string `json:"file_url"`
-			FileName string `json:"file_name"`
-			FileSize any    `json:"file_size"`
-		} `json:"data"`
-	}
-	raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files/download", q, nil, &out)
+	raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files/download", q, nil, nil)
 	if err != nil {
 		return nil, err
 	}
 	if cerr := c.checkEnvelope(raw, "获取 115 下载链接失败"); cerr != nil {
+		if isSizeLimitError(raw) {
+			return c.resolveChromeDownload(ctx, pc, ua, info)
+		}
 		return nil, cerr
 	}
-	dl := strings.TrimSpace(out.FileURL)
-	if dl == "" {
-		dl = strings.TrimSpace(out.Data.URL)
+	urls := collectHTTPURLs(parseRawJSON(raw))
+	if len(urls) == 0 {
+		return c.resolveChromeDownload(ctx, pc, ua, info)
 	}
-	if dl == "" {
-		dl = strings.TrimSpace(out.Data.FileURL)
+	name := ""
+	size := int64(0)
+	var parsed struct {
+		FileName string `json:"file_name"`
+		FileSize any    `json:"file_size"`
 	}
-	if dl == "" {
-		return nil, domain.Errorf(domain.CodeDriverError, "115 未返回下载链接")
-	}
-	name := strings.TrimSpace(out.FileName)
-	if name == "" {
-		name = strings.TrimSpace(out.Data.FileName)
-	}
+	_ = json.Unmarshal(raw, &parsed)
+	name = strings.TrimSpace(parsed.FileName)
+	size = anyToInt64(parsed.FileSize)
 	if name == "" && info != nil {
 		name = info.Name
-	}
-	size := anyToInt64(out.FileSize)
-	if size == 0 {
-		size = anyToInt64(out.Data.FileSize)
 	}
 	if size == 0 && info != nil {
 		size = info.Size
 	}
-	headers := http.Header{}
-	headers.Set("Cookie", c.CurrentCookie())
-	headers.Set("Referer", referer+"/")
-	headers.Set("User-Agent", clientUA)
-	if strings.TrimSpace(ua) != "" {
-		headers.Set("User-Agent", ua)
-	}
-	return &domain.DownloadInfo{
-		URL:        dl,
-		Headers:    headers,
-		Mode:       domain.DownloadProxy,
-		Expiration: downloadURLTTLSeconds * time.Second,
-		Size:       size,
-		FileName:   name,
-	}, nil
+	return c.downloadInfo(urls[0], ua, name, size), nil
 }
 
 func (c *Client) CreateFolder(ctx context.Context, parentID, name string) (*domain.FileItem, error) {
@@ -288,17 +293,28 @@ func (c *Client) CreateFolder(ctx context.Context, parentID, name string) (*doma
 	form := url.Values{"pid": {parent}, "cname": {folderName}}
 	var out struct {
 		apiEnvelope
-		CID   string `json:"cid"`
-		CName string `json:"cname"`
+		CID    flexString      `json:"cid"`
+		CName  string          `json:"cname"`
+		FileID flexString      `json:"file_id"`
+		Data   json.RawMessage `json:"data"`
 	}
 	raw, err := c.doJSON(ctx, http.MethodPost, webAPIBase+"/files/add", nil, form, &out)
 	if err != nil {
 		return nil, err
 	}
+	id := firstNonEmpty(string(out.CID), string(out.FileID), folderIDFromData(out.Data))
 	if cerr := c.checkEnvelope(raw, "创建 115 文件夹失败"); cerr != nil {
-		return nil, cerr
+		if existing := c.findChildDir(ctx, parent, folderName); existing != "" {
+			id = existing
+		} else if id == "" {
+			return nil, cerr
+		}
 	}
-	id := strings.TrimSpace(out.CID)
+	if id == "" {
+		if existing := c.findChildDir(ctx, parent, folderName); existing != "" {
+			id = existing
+		}
+	}
 	if id == "" {
 		return nil, domain.Errorf(domain.CodeDriverError, "创建 115 文件夹失败")
 	}
@@ -309,6 +325,44 @@ func (c *Client) CreateFolder(ctx context.Context, parentID, name string) (*doma
 		IsDir:    true,
 		IDKind:   domain.IDStable,
 	}, nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" && s != "0" {
+			return s
+		}
+	}
+	return ""
+}
+
+func folderIDFromData(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return ""
+	}
+	var inner struct {
+		CID    flexString `json:"cid"`
+		ID     flexString `json:"id"`
+		FileID flexString `json:"file_id"`
+	}
+	if json.Unmarshal(raw, &inner) != nil {
+		return ""
+	}
+	return firstNonEmpty(string(inner.CID), string(inner.ID), string(inner.FileID))
+}
+
+func (c *Client) findChildDir(ctx context.Context, parentID, name string) string {
+	items, err := c.ListFiles(ctx, parentID)
+	if err != nil {
+		return ""
+	}
+	for _, it := range items {
+		if it.IsDir && it.Name == name {
+			return it.ID
+		}
+	}
+	return ""
 }
 
 func (c *Client) PermanentDelete(ctx context.Context, fileIDs []string) error {
