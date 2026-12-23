@@ -1,6 +1,6 @@
 [package]
 name = "mooncast-desktop"
-version = "2.0.0"
+version = "2.0.1"
 description = "MoonCast Desktop Client (Windows & macOS)"
 edition = "2021"
 

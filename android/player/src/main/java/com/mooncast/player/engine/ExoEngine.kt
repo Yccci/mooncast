@@ -440,7 +440,12 @@ class ExoEngine(
         currentUrl = url
         currentHeaders = headers
         pendingResumeMs = resumePositionMs
-        httpFactory.setUserAgent(PlayerHttp.BROWSER_UA)
+        // OkHttpDataSource can overwrite the default request headers with its
+        // factory User-Agent. Preserve the UA used to obtain a signed CDN URL.
+        val streamUserAgent = headers.entries.firstOrNull {
+            it.key.equals("User-Agent", ignoreCase = true)
+        }?.value?.takeIf { it.isNotBlank() } ?: PlayerHttp.BROWSER_UA
+        httpFactory.setUserAgent(streamUserAgent)
         httpFactory.setDefaultRequestProperties(headers)
         val mime = StreamRedirectResolver.guessMime(url, "")
         val mediaItem = MediaItem.Builder()
