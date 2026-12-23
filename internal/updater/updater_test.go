@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -63,27 +64,15 @@ func TestIsMoonCastBinaryEntry(t *testing.T) {
 }
 
 func TestRewriteReleaseURL(t *testing.T) {
-	giteeURL := "https://gitee.com/yueguang145/mooncast-endpoints/releases/download/v1.3.0/mooncast-linux-amd64.tar.gz"
-	githubURL := "https://github.com/xiaohui1/mooncast/releases/download/v1.3.0/mooncast-linux-amd64.tar.gz"
+	githubURL := "https://github.com/Yccci/mooncast/releases/download/v1.3.0/mooncast-linux-amd64.tar.gz"
 
-	direct := defaultNodes[1]  // direct
-	gitee := defaultNodes[0]   // gitee
-	ghfast := defaultNodes[2]  // ghfast
-	ghproxy := defaultNodes[3] // ghproxy
+	direct := defaultNodes[0]  // direct
+	ghfast := defaultNodes[1]  // ghfast
+	ghproxy := defaultNodes[2] // ghproxy
 
-	t.Run("gitee URL never rewritten", func(t *testing.T) {
-		for _, node := range []NodeInfo{gitee, direct, ghfast, ghproxy} {
-			if got := rewriteReleaseURL(giteeURL, node); got != giteeURL {
-				t.Fatalf("node %q rewrote gitee URL: got %q want %q", node.ID, got, giteeURL)
-			}
-		}
-	})
-
-	t.Run("github URL untouched for direct and gitee", func(t *testing.T) {
-		for _, node := range []NodeInfo{direct, gitee} {
-			if got := rewriteReleaseURL(githubURL, node); got != githubURL {
-				t.Fatalf("node %q rewrote github URL: got %q want %q", node.ID, got, githubURL)
-			}
+	t.Run("github URL untouched for direct", func(t *testing.T) {
+		if got := rewriteReleaseURL(githubURL, direct); got != githubURL {
+			t.Fatalf("direct rewrote github URL: got %q want %q", got, githubURL)
 		}
 	})
 
@@ -108,15 +97,15 @@ func TestRewriteReleaseURL(t *testing.T) {
 	})
 }
 
-// giteePackagesTransport redirects gitee package-index requests to a local httptest.Server
+// githubPackagesTransport redirects fork package-index requests to a local httptest.Server
 // and short-circuits other updater probe hosts so tests stay offline.
-type giteePackagesTransport struct {
+type githubPackagesTransport struct {
 	testServerURL string
 	base          http.RoundTripper
 }
 
-func (tr *giteePackagesTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if strings.Contains(req.URL.Host, "gitee.com") && strings.Contains(req.URL.Path, "server_packages.json") {
+func (tr *githubPackagesTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.Contains(req.URL.Host, "raw.githubusercontent.com") && strings.Contains(req.URL.Path, "/"+RepoOwner+"/"+RepoName+"/updates/packages.json") {
 		u, err := url.Parse(tr.testServerURL)
 		if err != nil {
 			return nil, err
@@ -124,14 +113,14 @@ func (tr *giteePackagesTransport) RoundTrip(req *http.Request) (*http.Response, 
 		req = req.Clone(req.Context())
 		req.URL.Scheme = u.Scheme
 		req.URL.Host = u.Host
-		req.URL.Path = "/server_packages.json"
+		req.URL.Path = "/packages.json"
 		req.URL.RawQuery = ""
 		req.Host = u.Host
 	}
-	if strings.Contains(req.URL.Host, "github.com") ||
+	if strings.Contains(req.URL.Host, "gitee.com") ||
 		strings.Contains(req.URL.Host, "ghfast.top") ||
 		strings.Contains(req.URL.Host, "gh-proxy.com") ||
-		strings.Contains(req.URL.Host, "api.github.com") {
+		(strings.Contains(req.URL.Host, "api.github.com") && !strings.Contains(req.URL.Host, "raw.githubusercontent.com")) {
 		return &http.Response{
 			StatusCode: http.StatusNotFound,
 			Body:       http.NoBody,
@@ -146,7 +135,7 @@ func (tr *giteePackagesTransport) RoundTrip(req *http.Request) (*http.Response, 
 	return base.RoundTrip(req)
 }
 
-func checkResultFromGiteePackage(pkg PackageIndex, node NodeInfo) *CheckResult {
+func checkResultFromPackage(pkg PackageIndex, node NodeInfo) *CheckResult {
 	key := archAssetKey()
 	asset := pkg.Assets[key]
 	relURL := pkg.ReleaseURL
@@ -174,20 +163,20 @@ func checkResultFromGiteePackage(pkg PackageIndex, node NodeInfo) *CheckResult {
 	}
 }
 
-func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
+func TestCheckUpdateFromGitHubPackages(t *testing.T) {
 	key := archAssetKey()
 	wantSHA := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
 	assetName := "mooncast-linux-amd64.tar.gz"
 	if key == "linux-arm64" {
 		assetName = "mooncast-linux-arm64.tar.gz"
 	}
-	giteeAssetURL := "https://gitee.com/yueguang145/mooncast-endpoints/releases/download/v1.4.0/" + assetName
+	githubAssetURL := "https://github.com/Yccci/mooncast/releases/download/v1.4.0/" + assetName
 
 	pkgIndex := PackageIndex{
 		LatestVersion: "1.4.0",
 		PublishedAt:   "2026-12-13T00:00:00Z",
 		Notes:         "test release",
-		ReleaseURL:    "https://gitee.com/yueguang145/mooncast-endpoints/releases/tag/v1.4.0",
+		ReleaseURL:    "https://github.com/Yccci/mooncast/releases/tag/v1.4.0",
 		Assets: map[string]struct {
 			Name   string `json:"name"`
 			Size   int64  `json:"size"`
@@ -197,14 +186,14 @@ func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
 			key: {
 				Name:   assetName,
 				Size:   12345678,
-				URL:    giteeAssetURL,
+				URL:    githubAssetURL,
 				SHA256: wantSHA,
 			},
 		},
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/server_packages.json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/packages.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(pkgIndex); err != nil {
 			t.Errorf("encode package index: %v", err)
@@ -213,8 +202,8 @@ func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	t.Run("decode server_packages.json via http.Get", func(t *testing.T) {
-		resp, err := http.Get(srv.URL + "/server_packages.json")
+	t.Run("decode packages.json via http.Get", func(t *testing.T) {
+		resp, err := http.Get(srv.URL + "/packages.json")
 		if err != nil {
 			t.Fatalf("http.Get: %v", err)
 		}
@@ -237,8 +226,8 @@ func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
 		if asset.SHA256 != wantSHA {
 			t.Fatalf("asset.SHA256 = %q, want %q", asset.SHA256, wantSHA)
 		}
-		if asset.URL != giteeAssetURL {
-			t.Fatalf("asset.URL = %q, want %q", asset.URL, giteeAssetURL)
+		if asset.URL != githubAssetURL {
+			t.Fatalf("asset.URL = %q, want %q", asset.URL, githubAssetURL)
 		}
 	})
 
@@ -248,7 +237,7 @@ func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
 		t.Cleanup(func() { Version = oldVersion })
 
 		node := defaultNodes[0]
-		chk := checkResultFromGiteePackage(pkgIndex, node)
+		chk := checkResultFromPackage(pkgIndex, node)
 
 		if chk.LatestVersion != "1.4.0" {
 			t.Fatalf("LatestVersion = %q, want %q", chk.LatestVersion, "1.4.0")
@@ -259,25 +248,25 @@ func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
 		if chk.AssetName != assetName {
 			t.Fatalf("AssetName = %q, want %q", chk.AssetName, assetName)
 		}
-		if chk.DownloadURL != giteeAssetURL {
-			t.Fatalf("DownloadURL = %q, want %q (gitee URL must not be rewritten)", chk.DownloadURL, giteeAssetURL)
+		if chk.DownloadURL != githubAssetURL {
+			t.Fatalf("DownloadURL = %q, want %q", chk.DownloadURL, githubAssetURL)
 		}
 		if chk.ExpectedSHA256 != wantSHA {
 			t.Fatalf("ExpectedSHA256 = %q, want %q", chk.ExpectedSHA256, wantSHA)
 		}
 	})
 
-	t.Run("CheckUpdate via gitee server_packages.json", func(t *testing.T) {
+	t.Run("CheckUpdate via GitHub packages.json", func(t *testing.T) {
 		oldVersion := Version
 		Version = "1.3.0"
 		t.Cleanup(func() { Version = oldVersion })
 
 		oldTransport := http.DefaultTransport
-		http.DefaultTransport = &giteePackagesTransport{testServerURL: srv.URL, base: oldTransport}
+		http.DefaultTransport = &githubPackagesTransport{testServerURL: srv.URL, base: oldTransport}
 		t.Cleanup(func() { http.DefaultTransport = oldTransport })
 
 		ctx := context.Background()
-		chk, err := CheckUpdate(ctx, "gitee")
+		chk, err := CheckUpdate(ctx, "direct")
 		if err != nil {
 			t.Fatalf("CheckUpdate: %v", err)
 		}
@@ -291,8 +280,8 @@ func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
 		if chk.AssetName != assetName {
 			t.Fatalf("AssetName = %q, want %q", chk.AssetName, assetName)
 		}
-		if chk.DownloadURL != giteeAssetURL {
-			t.Fatalf("DownloadURL = %q, want %q", chk.DownloadURL, giteeAssetURL)
+		if chk.DownloadURL != githubAssetURL {
+			t.Fatalf("DownloadURL = %q, want %q", chk.DownloadURL, githubAssetURL)
 		}
 		if chk.ExpectedSHA256 != wantSHA {
 			t.Fatalf("ExpectedSHA256 = %q, want %q", chk.ExpectedSHA256, wantSHA)
@@ -304,4 +293,36 @@ func TestCheckUpdateFromGiteeServerPackages(t *testing.T) {
 			t.Logf("GOARCH=%s: archAssetKey()=%s", runtime.GOARCH, key)
 		}
 	})
+}
+
+func TestCheckUpdateRequestsForkURLs(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	old := http.DefaultTransport
+	http.DefaultTransport = localMirror(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		seen = append(seen, r.URL.String())
+		mu.Unlock()
+		return &http.Response{StatusCode: 404, Body: http.NoBody, Header: make(http.Header), Request: r}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = old })
+
+	_, _ = CheckUpdate(context.Background(), "auto")
+	if len(seen) == 0 {
+		t.Fatal("system update check made no outbound requests")
+	}
+	joined := strings.Join(seen, "\n")
+	if strings.Contains(joined, "xiaohui1") || strings.Contains(joined, "yueguang145") {
+		t.Fatalf("requested upstream URLs:\n%s", joined)
+	}
+	found := false
+	for _, u := range seen {
+		if strings.Contains(u, "Yccci/mooncast") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("did not request Yccci/mooncast:\n%s", joined)
+	}
 }

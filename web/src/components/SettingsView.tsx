@@ -2005,7 +2005,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       <ReleaseNotes key={selectedNode+showRemoteNotes+visibleNotes.length} source={visibleNotes}/>
                     </React.Suspense> : <div className="text-xs">{updateChecking?'正在读取更新说明…':checkFailed?'读取失败，请重试':'暂无更新说明'}</div>}
                     <a
-                      href={updateInfo?.release_url?.startsWith('https://github.com/xiaohui1/mooncast/releases/') ? updateInfo.release_url : 'https://github.com/xiaohui1/mooncast/releases'}
+                      href={updateInfo?.release_url?.startsWith('https://github.com/Yccci/mooncast/releases/') ? updateInfo.release_url : 'https://github.com/Yccci/mooncast/releases'}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-[12px] text-[#2563EB] hover:underline"
@@ -2063,8 +2063,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       disabled={updating} onChange={(e) => {setSelectedNode(e.target.value);void checkVersion(e.target.value)}}
                       className="flex-1 subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none border border-[var(--border-hairline)]"
                     >
-                      <option value="auto">自动选择（优先 Gitee 国内源）</option>
-                      <option value="gitee">Gitee 国内高速源（推荐）</option>
+                      <option value="auto">自动选择（优先 GitHub 官方直连）</option>
                       <option value="direct">GitHub 官方直连</option>
                       <option value="ghfast">加速节点 1 (ghfast.top)</option>
                       <option value="ghproxy">加速节点 2 (gh-proxy.com)</option>
@@ -2089,7 +2088,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     </div>
                   )}
                   <p className="text-[11px] text-[var(--text-tertiary)]">
-                    自动模式优先使用 Gitee，下载失败时自动回退到其他同版本节点，安装前强制校验 SHA-256。手动选择后固定使用该线路。
+                    自动模式优先使用 GitHub（Yccci/mooncast），下载失败时自动回退到其他同版本节点，安装前强制校验 SHA-256。手动选择后固定使用该线路。
                   </p>
                 </div>
               </div>

@@ -18,19 +18,9 @@ func client(limit time.Duration) *http.Client {
 		if len(via) > 6 || r.URL.Scheme != "https" || r.URL.User != nil {
 			return fmt.Errorf("重定向无效")
 		}
-		host := r.URL.Host
-		if via[0].URL.Host == "gitee.com" {
-			if host == "raw.giteeusercontent.com" && r.URL.Path == "/yueguang145/mooncast-endpoints/raw/master/server_packages.json" && via[0].URL.Path == r.URL.Path {
-				return nil
-			}
-			if host == "gitee.com" || host == "foruda.gitee.com" {
-				return nil
-			}
-		} else {
-			switch host {
-			case "github.com", "api.github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "ghfast.top", "gh-proxy.com":
-				return nil
-			}
+		switch r.URL.Host {
+		case "github.com", "api.github.com", "raw.githubusercontent.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "ghfast.top", "gh-proxy.com":
+			return nil
 		}
 		return fmt.Errorf("不受信的重定向")
 	}}
@@ -55,25 +45,16 @@ func get(ctx context.Context, u string, max int64) ([]byte, error) {
 	return b, nil
 }
 func releaseRoot(n NodeInfo) string {
-	if n.ID == "gitee" {
-		return n.WebPrefix + "/releases"
-	}
-	return n.WebPrefix + "/xiaohui1/mooncast/releases"
+	return fmt.Sprintf("%s/%s/%s/releases", n.WebPrefix, RepoOwner, RepoName)
 }
 func discover(ctx context.Context, n NodeInfo) (PackageIndex, error) {
 	var p PackageIndex
-	path := "/xiaohui1/mooncast/updates/packages.json"
-	if n.ID == "gitee" {
-		path = "/server_packages.json"
-	}
+	path := fmt.Sprintf("/%s/%s/updates/packages.json", RepoOwner, RepoName)
 	b, e := get(ctx, fmt.Sprintf("%s%s?t=%d", n.RawPrefix, path, time.Now().Unix()), 2<<20)
 	if e == nil && json.Unmarshal(b, &p) == nil && validVersion.MatchString(p.LatestVersion) {
 		return p, nil
 	}
-	if n.ID == "gitee" {
-		return PackageIndex{}, fmt.Errorf("Gitee 索引不可用，请重试或切换线路")
-	}
-	b, e = get(ctx, "https://api.github.com/repos/xiaohui1/mooncast/releases/latest", 2<<20)
+	b, e = get(ctx, fmt.Sprintf("https://api.github.com/repos/%s/%s/releases/latest", RepoOwner, RepoName), 2<<20)
 	var rel struct {
 		Tag       string `json:"tag_name"`
 		Body      string

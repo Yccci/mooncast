@@ -29,10 +29,10 @@ func sha256Hex(b []byte) string {
 
 func TestSHA256RequiredBoundaries(t *testing.T) {
 	// 1. Empty or invalid SHA-256 must never skip verification.
-	if _, _, err := Start(Request{Node: "gitee", Target: "1.6.6", ExpectedSHA256: ""}); err == nil {
+	if _, _, err := Start(Request{Node: "direct", Target: "1.6.6", ExpectedSHA256: ""}); err == nil {
 		t.Fatal("Start accepted empty sha256")
 	}
-	if _, _, err := Start(Request{Node: "gitee", Target: "1.6.6", ExpectedSHA256: "not-a-sha256"}); err == nil {
+	if _, _, err := Start(Request{Node: "direct", Target: "1.6.6", ExpectedSHA256: "not-a-sha256"}); err == nil {
 		t.Fatal("Start accepted invalid sha256")
 	}
 
@@ -51,7 +51,7 @@ func TestSHA256RequiredBoundaries(t *testing.T) {
 				archAssetKey(): map[string]any{
 					"name":   "mooncast-v9.9.9-" + archAssetKey() + ".tar.gz",
 					"size":   1234,
-					"url":    "https://gitee.com/yueguang145/mooncast-endpoints/releases/download/v9.9.9/pkg.tar.gz",
+					"url":    "https://github.com/Yccci/mooncast/releases/download/v9.9.9/pkg.tar.gz",
 					"sha256": "",
 				},
 			},
@@ -60,7 +60,7 @@ func TestSHA256RequiredBoundaries(t *testing.T) {
 	})
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 
-	chk, err := CheckUpdate(context.Background(), "gitee")
+	chk, err := CheckUpdate(context.Background(), "direct")
 	if err != nil {
 		t.Fatalf("CheckUpdate failed: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestSHA256RequiredBoundaries(t *testing.T) {
 	}
 }
 
-func TestGiteeUpgradeLifecycle(t *testing.T) {
+func TestForkUpgradeLifecycle(t *testing.T) {
 	if runtime.GOOS != "linux" || isDocker() {
 		t.Skip("requires native Linux")
 	}
@@ -86,7 +86,7 @@ func TestGiteeUpgradeLifecycle(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, p, "-test.run=^TestGiteeUpgradeLifecycle$", "-test.v")
+		cmd := exec.CommandContext(ctx, p, "-test.run=^TestForkUpgradeLifecycle$", "-test.v")
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "MC_ISOLATED_UPGRADE=yes", "MOONCAST_DATA="+dir)
 		out, e := cmd.CombinedOutput()
@@ -137,8 +137,15 @@ func TestGiteeUpgradeLifecycle(t *testing.T) {
 	}
 	index, _ := json.Marshal(map[string]any{"latest_version": targetVer, "notes": "## v1.6.6-beta\n\n- test", "assets": assets})
 	http.DefaultTransport = localMirror(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host != "gitee.com" {
-			return nil, fmt.Errorf("unexpected outbound host")
+		host := r.URL.Host
+		if host != "raw.githubusercontent.com" && host != "github.com" && host != "api.github.com" {
+			return nil, fmt.Errorf("unexpected outbound host %s", host)
+		}
+		if strings.Contains(r.URL.Path, "xiaohui1") || strings.Contains(r.URL.Path, "yueguang145") {
+			return nil, fmt.Errorf("unexpected upstream path %s", r.URL.Path)
+		}
+		if !strings.Contains(r.URL.Path, "Yccci/mooncast") && !strings.HasSuffix(r.URL.Path, ".tar.gz") {
+			return nil, fmt.Errorf("expected Yccci/mooncast path, got %s", r.URL.Path)
 		}
 		data := index
 		if strings.HasSuffix(r.URL.Path, ".tar.gz") {
@@ -146,11 +153,11 @@ func TestGiteeUpgradeLifecycle(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data)), ContentLength: -1, Header: http.Header{}}, nil
 	})
-	c, e := CheckUpdate(context.Background(), "gitee")
+	c, e := CheckUpdate(context.Background(), "direct")
 	if e != nil || !c.CanApply || c.ExpectedSHA256 != pkgSHA {
 		t.Fatalf("%+v %v", c, e)
 	}
-	req := Request{Node: "gitee", Target: targetVer, ExpectedSHA256: c.ExpectedSHA256}
+	req := Request{Node: "direct", Target: targetVer, ExpectedSHA256: c.ExpectedSHA256}
 	s, done, e := Start(req)
 	if e != nil {
 		t.Fatal(e)

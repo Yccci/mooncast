@@ -23,9 +23,9 @@ var (
 )
 
 const (
-	RepoOwner      = "xiaohui1"
+	RepoOwner      = "Yccci"
 	RepoName       = "mooncast"
-	ReleasePageURL = "https://github.com/xiaohui1/mooncast/releases"
+	ReleasePageURL = "https://github.com/Yccci/mooncast/releases"
 )
 
 type NodeInfo struct {
@@ -38,7 +38,6 @@ type NodeInfo struct {
 }
 
 var defaultNodes = []NodeInfo{
-	{ID: "gitee", Name: "Gitee 国内高速源（推荐）", RawPrefix: "https://gitee.com/yueguang145/mooncast-endpoints/raw/master", WebPrefix: "https://gitee.com/yueguang145/mooncast-endpoints"},
 	{ID: "direct", Name: "GitHub 官方直连", RawPrefix: "https://raw.githubusercontent.com", WebPrefix: "https://github.com"},
 	{ID: "ghfast", Name: "加速节点 1 (ghfast.top)", RawPrefix: "https://ghfast.top/https://raw.githubusercontent.com", WebPrefix: "https://ghfast.top/https://github.com"},
 	{ID: "ghproxy", Name: "加速节点 2 (gh-proxy.com)", RawPrefix: "https://gh-proxy.com/https://raw.githubusercontent.com", WebPrefix: "https://gh-proxy.com/https://github.com"},
@@ -149,12 +148,7 @@ func ProbeNodes(ctx context.Context) []NodeInfo {
 		wg.Add(1)
 		go func(idx int, node NodeInfo) {
 			defer wg.Done()
-			var u string
-			if node.ID == "gitee" {
-				u = node.RawPrefix + "/server_packages.json"
-			} else {
-				u = fmt.Sprintf("%s/%s/%s/updates/packages.json", node.RawPrefix, RepoOwner, RepoName)
-			}
+			u := fmt.Sprintf("%s/%s/%s/updates/packages.json", node.RawPrefix, RepoOwner, RepoName)
 			t0 := time.Now()
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 			req.Header.Set("User-Agent", "MoonCast-Updater/1.0")
@@ -189,11 +183,6 @@ func pickNode(ctx context.Context, preferred string) NodeInfo {
 		}
 	}
 	probed := ProbeNodes(ctx)
-	for i := range probed {
-		if probed[i].ID == "gitee" && probed[i].OK {
-			return probed[i]
-		}
-	}
 	var best *NodeInfo
 	for i := range probed {
 		if probed[i].OK && (best == nil || probed[i].LatencyMs < best.LatencyMs) {
@@ -207,7 +196,7 @@ func pickNode(ctx context.Context, preferred string) NodeInfo {
 }
 
 func pickFallbackGitHubNode(ctx context.Context, preferred string) NodeInfo {
-	if preferred != "" && preferred != "auto" && preferred != "gitee" {
+	if preferred != "" && preferred != "auto" {
 		for _, n := range defaultNodes {
 			if n.ID == preferred {
 				return n
@@ -217,9 +206,6 @@ func pickFallbackGitHubNode(ctx context.Context, preferred string) NodeInfo {
 	probed := ProbeNodes(ctx)
 	var best *NodeInfo
 	for i := range probed {
-		if probed[i].ID == "gitee" {
-			continue
-		}
 		if probed[i].OK && (best == nil || probed[i].LatencyMs < best.LatencyMs) {
 			best = &probed[i]
 		}
@@ -227,16 +213,11 @@ func pickFallbackGitHubNode(ctx context.Context, preferred string) NodeInfo {
 	if best != nil {
 		return *best
 	}
-	for _, n := range defaultNodes {
-		if n.ID != "gitee" {
-			return n
-		}
-	}
 	return defaultNodes[0]
 }
 
 func rewriteReleaseURL(rawURL string, node NodeInfo) string {
-	if node.ID == "direct" || node.ID == "gitee" || rawURL == "" {
+	if node.ID == "direct" || rawURL == "" {
 		return rawURL
 	}
 	if strings.HasPrefix(rawURL, "https://github.com/") {

@@ -8,29 +8,48 @@ import (
 	"testing"
 )
 
-func TestGiteeRawRedirect(t *testing.T) {
-	path := "/yueguang145/mooncast-endpoints/raw/master/server_packages.json"
-	first, _ := http.NewRequest("GET", "https://gitee.com"+path+"?t=1", nil)
-	for _, link := range []string{"https://raw.giteeusercontent.com" + path + "?signature=sample", "https://raw.giteeusercontent.com/other", "https://raw.giteeusercontent.com.example.org" + path, "http://raw.giteeusercontent.com" + path} {
+func TestGitHubRedirectAllowlist(t *testing.T) {
+	first, _ := http.NewRequest("GET", "https://raw.githubusercontent.com/"+RepoOwner+"/"+RepoName+"/updates/packages.json?t=1", nil)
+	allowed := []string{
+		"https://raw.githubusercontent.com/" + RepoOwner + "/" + RepoName + "/updates/packages.json",
+		"https://github.com/" + RepoOwner + "/" + RepoName + "/releases/latest",
+		"https://api.github.com/repos/" + RepoOwner + "/" + RepoName + "/releases/latest",
+	}
+	blocked := []string{
+		"https://gitee.com/yueguang145/mooncast-endpoints/raw/master/server_packages.json",
+		"http://raw.githubusercontent.com/" + RepoOwner + "/" + RepoName + "/updates/packages.json",
+		"https://evil.example/" + RepoOwner + "/" + RepoName + "/updates/packages.json",
+	}
+	for _, link := range allowed {
 		next, _ := http.NewRequest("GET", link, nil)
-		allowed := client(0).CheckRedirect(next, []*http.Request{first}) == nil
-		if allowed != strings.HasSuffix(link, "?signature=sample") {
-			t.Fatal(link)
+		if err := client(0).CheckRedirect(next, []*http.Request{first}); err != nil {
+			t.Fatalf("expected allow %s: %v", link, err)
+		}
+	}
+	for _, link := range blocked {
+		next, _ := http.NewRequest("GET", link, nil)
+		if client(0).CheckRedirect(next, []*http.Request{first}) == nil {
+			t.Fatalf("expected block %s", link)
 		}
 	}
 }
-func TestLiveGiteeNotes(t *testing.T) {
+
+func TestLiveForkNotes(t *testing.T) {
 	if os.Getenv("MOONCAST_CHECK_LIVE") != "1" {
 		t.Skip("opt-in live read")
 	}
-	for _, node := range []string{"gitee", "auto"} {
+	for _, node := range []string{"direct", "auto"} {
 		c, e := CheckUpdate(context.Background(), node)
 		if e != nil {
 			t.Fatal(e)
 		}
-		t.Log(node, c.LatestVersion, len(c.Notes), c.SelectedNode, c.Status)
-		if len(c.Notes) == 0 || !strings.Contains(c.SelectedNode, "Gitee") || c.Status != "verified" && c.CanApply {
-			t.Fatal("invalid online notes")
+		t.Log(node, c.LatestVersion, len(c.Notes), c.SelectedNode, c.Status, c.DownloadURL, c.ReleaseURL)
+		joined := strings.Join([]string{c.DownloadURL, c.ReleaseURL, ReleasePageURL}, "\n")
+		if strings.Contains(joined, "xiaohui1") || strings.Contains(joined, "yueguang145") {
+			t.Fatalf("live check still pointed at upstream: %s", joined)
+		}
+		if !strings.Contains(joined, "Yccci/mooncast") {
+			t.Fatalf("live check missing Yccci/mooncast: %s", joined)
 		}
 	}
 }
