@@ -657,7 +657,7 @@ func (p *DiduanPlugin) determineCloudType(url string) string {
 		return "tianyi"
 	case strings.Contains(url, "caiyun.139.com"):
 		return "mobile"
-	case strings.Contains(url, "115.com"):
+	case strings.Contains(url, "115.com") || strings.Contains(url, "115cdn.com") || strings.Contains(url, "anxia.com"):
 		return "115"
 	case strings.Contains(url, "123pan.com"):
 		return "123"

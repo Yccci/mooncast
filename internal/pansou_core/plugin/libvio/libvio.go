@@ -887,7 +887,7 @@ func (p *LibvioPlugin) mapPanType(from string, url string) string {
 		return "aliyun"
 	} else if strings.Contains(url, "pan.xunlei.com") {
 		return "xunlei"
-	} else if strings.Contains(url, "115.com") {
+	} else if strings.Contains(url, "115.com") || strings.Contains(url, "115cdn.com") || strings.Contains(url, "anxia.com") {
 		return "115"
 	} else if strings.Contains(url, "123pan.com") || strings.Contains(url, "123684.com") {
 		return "123"

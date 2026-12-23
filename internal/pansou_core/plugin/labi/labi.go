@@ -475,13 +475,7 @@ func (p *LabiAsyncPlugin) fetchDetailLinksAndImages(client *http.Client, baseURL
 	doc.Find("#download-list .module-row-one").Each(func(i int, s *goquery.Selection) {
 		// 从data-clipboard-text属性提取链接
 		if linkURL, exists := s.Find("[data-clipboard-text]").Attr("data-clipboard-text"); exists {
-			// 过滤掉无效链接
-			if p.isValidNetworkDriveURL(linkURL) && quarkLinkRegex.MatchString(linkURL) {
-				link := model.Link{
-					Type:     "quark",
-					URL:      linkURL,
-					Password: "", // 夸克网盘通常不需要密码
-				}
+			if link, ok := p.parseShareLink(linkURL); ok {
 				links = append(links, link)
 			}
 		}
@@ -489,25 +483,19 @@ func (p *LabiAsyncPlugin) fetchDetailLinksAndImages(client *http.Client, baseURL
 		// 也检查直接的href属性
 		s.Find("a[href]").Each(func(j int, a *goquery.Selection) {
 			if linkURL, exists := a.Attr("href"); exists {
-				// 过滤掉无效链接
-				if p.isValidNetworkDriveURL(linkURL) && quarkLinkRegex.MatchString(linkURL) {
-					// 避免重复添加
-					isDuplicate := false
-					for _, existingLink := range links {
-						if existingLink.URL == linkURL {
-							isDuplicate = true
-							break
-						}
+				link, ok := p.parseShareLink(linkURL)
+				if !ok {
+					return
+				}
+				isDuplicate := false
+				for _, existingLink := range links {
+					if existingLink.URL == link.URL {
+						isDuplicate = true
+						break
 					}
-
-					if !isDuplicate {
-						link := model.Link{
-							Type:     "quark",
-							URL:      linkURL,
-							Password: "",
-						}
-						links = append(links, link)
-					}
+				}
+				if !isDuplicate {
+					links = append(links, link)
 				}
 			}
 		})
@@ -522,18 +510,23 @@ func (p *LabiAsyncPlugin) fetchDetailLinks(client *http.Client, itemID string) [
 	return links
 }
 
-// isValidNetworkDriveURL 检查URL是否为有效的网盘链接
-func (p *LabiAsyncPlugin) isValidNetworkDriveURL(url string) bool {
-	// 过滤掉明显无效的链接
-	if strings.Contains(url, "javascript:") ||
-		strings.Contains(url, "#") ||
-		url == "" ||
-		!strings.HasPrefix(url, "http") {
-		return false
+func (p *LabiAsyncPlugin) parseShareLink(rawURL string) (model.Link, bool) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" || strings.Contains(rawURL, "javascript:") || !strings.HasPrefix(rawURL, "http") {
+		return model.Link{}, false
 	}
-
-	// 对于labi插件，只检查夸克网盘格式
-	return quarkLinkRegex.MatchString(url)
+	switch {
+	case quarkLinkRegex.MatchString(rawURL):
+		return model.Link{Type: "quark", URL: rawURL}, true
+	case util.Pan115Pattern.MatchString(rawURL):
+		return model.Link{
+			Type:     "115",
+			URL:      rawURL,
+			Password: util.ExtractPassword("", rawURL),
+		}, true
+	default:
+		return model.Link{}, false
+	}
 }
 
 // min 返回两个整数中的较小值

@@ -424,7 +424,7 @@ func (p *XdyhAsyncPlugin) determineCloudType(url string) string {
 		return "xunlei"
 	case strings.Contains(url, "cloud.189.cn"):
 		return "tianyi"
-	case strings.Contains(url, "115.com") || strings.Contains(url, "115cdn.com"):
+	case strings.Contains(url, "115.com") || strings.Contains(url, "115cdn.com") || strings.Contains(url, "anxia.com"):
 		return "115"
 	case strings.Contains(url, "123pan.com"):
 		return "123"

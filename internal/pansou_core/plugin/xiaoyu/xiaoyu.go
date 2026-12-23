@@ -332,7 +332,7 @@ func normalizeLink(raw string) (string, string) {
 		return "aliyun", parsed.String()
 	case host == "cloud.189.cn":
 		return "tianyi", parsed.String()
-	case host == "115.com" || host == "115cdn.com":
+	case host == "115.com" || host == "www.115.com" || host == "115cdn.com" || host == "www.115cdn.com" || host == "anxia.com" || host == "www.anxia.com":
 		return "115", parsed.String()
 	case host == "www.123pan.com" || host == "123pan.com" || host == "www.123684.com" || host == "123684.com":
 		return "123", parsed.String()

@@ -26,7 +26,7 @@ const (
 )
 
 // 支持的网盘类型列表 (haisou API支持的类型)
-var SupportedCloudTypes = []string{"ali", "baidu", "quark", "xunlei", "tianyi"}
+var SupportedCloudTypes = []string{"ali", "baidu", "quark", "xunlei", "tianyi", "115"}
 
 // HaisouPlugin 海搜插件
 type HaisouPlugin struct {
@@ -494,6 +494,8 @@ func buildShareURL(platform, shareCode string) string {
 		return fmt.Sprintf("https://pan.xunlei.com/s/%s", shareCode)
 	case "tianyi":
 		return fmt.Sprintf("https://cloud.189.cn/t/%s", shareCode)
+	case "115":
+		return fmt.Sprintf("https://115cdn.com/s/%s", shareCode)
 	default:
 		return ""
 	}
@@ -512,6 +514,8 @@ func mapPlatformType(platform string) string {
 		return "xunlei"
 	case "tianyi":
 		return "tianyi"
+	case "115":
+		return "115"
 	default:
 		return "others"
 	}

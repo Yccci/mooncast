@@ -343,7 +343,7 @@ func linkType(kind, rawURL string) string {
 		return "guangya"
 	case host == "alipan.com" || strings.HasSuffix(host, ".alipan.com") || host == "aliyundrive.com" || strings.HasSuffix(host, ".aliyundrive.com"):
 		return "aliyun"
-	case host == "115.com" || strings.HasSuffix(host, ".115.com"):
+	case host == "115.com" || strings.HasSuffix(host, ".115.com") || host == "115cdn.com" || strings.HasSuffix(host, ".115cdn.com") || host == "anxia.com" || strings.HasSuffix(host, ".anxia.com"):
 		return "115"
 	case host == "123pan.com" || strings.HasSuffix(host, ".123pan.com"):
 		return "123"

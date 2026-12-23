@@ -31,7 +31,7 @@ const (
 )
 
 // 支持的网盘类型列表
-var SupportedCloudTypes = []string{"baidu", "quark", "xunlei", "ali"}
+var SupportedCloudTypes = []string{"baidu", "quark", "xunlei", "ali", "115"}
 
 // SDSOPlugin SDSO搜索插件
 type SDSOPlugin struct {
@@ -479,6 +479,8 @@ func mapPanType(from string) string {
 		return "aliyun" // PanSou内部仍使用aliyun标识
 	case "baidu":
 		return "baidu"
+	case "115":
+		return "115"
 	default:
 		return "others"
 	}
@@ -497,6 +499,9 @@ func isValidPanURL(url string) bool {
 		"aliyundrive.com",
 		"alipan.com",
 		"pan.baidu.com",
+		"115.com",
+		"115cdn.com",
+		"anxia.com",
 	}
 
 	urlLower := strings.ToLower(url)

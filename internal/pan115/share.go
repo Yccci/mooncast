@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	re115Share = regexp.MustCompile(`(?i)https?://(?:(?:www\.)?115\.com|115cdn\.com|(?:www\.)?anxia\.com)/s/([A-Za-z0-9]+)`)
+	re115Share = regexp.MustCompile(`(?i)https?://(?:www\.)?(?:115\.com|115cdn\.com|anxia\.com)/s/([A-Za-z0-9]+)`)
 	re115Pwd   = regexp.MustCompile(`(?i)(?:[?&]|#|&amp;)(?:password|pwd)=([A-Za-z0-9]{3,8})`)
 )
 

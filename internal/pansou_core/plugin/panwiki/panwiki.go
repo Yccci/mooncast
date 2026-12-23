@@ -14,6 +14,7 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"mooncast/internal/pansou_core/model"
 	"mooncast/internal/pansou_core/plugin"
+	"mooncast/internal/pansou_core/util"
 )
 
 const (
@@ -1012,7 +1013,7 @@ func (p *PanwikiPlugin) isLineTitleRelevant(line, keyword string) bool {
 func (p *PanwikiPlugin) containsNetworkLink(text string) bool {
 	networkDomains := []string{
 		"pan.quark.cn", "pan.baidu.com", "www.alipan.com", "caiyun.139.com",
-		"pan.xunlei.com", "drive.uc.cn", "www.123684.com", "115cdn.com",
+		"pan.xunlei.com", "drive.uc.cn", "www.123684.com", "115.com", "115cdn.com", "anxia.com",
 		"cloud.189.cn", "pan.uc.cn", "www.123pan.com", "pan.pikpak.com",
 	}
 
@@ -1253,6 +1254,8 @@ func (p *PanwikiPlugin) determineLinkType(url string) string {
 		`www\.123pan\.com`: "123",
 		`www\.123684\.com`: "123",
 		`115cdn\.com`:      "115",
+		`115\.com`:         "115",
+		`anxia\.com`:       "115",
 		`pan\.pikpak\.com`: "pikpak",
 		`caiyun\.139\.cn`:  "mobile",
 	}
@@ -1281,7 +1284,7 @@ func (p *PanwikiPlugin) extractLinksFromText(text string) []model.Link {
 		`https://pan\.uc\.cn/s/[a-zA-Z0-9_-]+`,
 		`https://www\.123pan\.com/s/[a-zA-Z0-9_-]+`,
 		`https://www\.123684\.com/s/[a-zA-Z0-9_-]+`,
-		`https://115cdn\.com/s/[a-zA-Z0-9_-]+`,
+		util.Pan115SharePattern,
 		`https://pan\.pikpak\.com/s/[a-zA-Z0-9_-]+`,
 		`https://caiyun\.139\.cn/s/[a-zA-Z0-9_-]+`,
 	}

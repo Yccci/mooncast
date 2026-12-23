@@ -24,8 +24,11 @@ var UCPanPattern = regexp.MustCompile(`https?://drive\.uc\.cn/s/[a-zA-Z0-9]+(?:\
 // 添加123网盘链接正则表达式
 var Pan123Pattern = regexp.MustCompile(`https?://(?:www\.)?123(?:684|865|685|912|pan|592)\.(?:com|cn)/s/[a-zA-Z0-9_-]+(?:\?(?:%E6%8F%90%E5%8F%96%E7%A0%81|提取码)[:：][a-zA-Z0-9]+)?`)
 
+// Pan115SharePattern 识别 115 / 115cdn / anxia 分享链接（含可选 www 与 password 参数）。
+const Pan115SharePattern = `https?://(?:(?:www\.)?(?:115\.com|115cdn\.com|anxia\.com))/s/[a-zA-Z0-9]+(?:\?password=[a-zA-Z0-9]{3,8})?(?:#)?`
+
 // 添加115网盘链接正则表达式
-var Pan115Pattern = regexp.MustCompile(`https?://(?:115\.com|115cdn\.com|anxia\.com)/s/[a-zA-Z0-9]+(?:\?password=[a-zA-Z0-9]{4})?(?:#)?`)
+var Pan115Pattern = regexp.MustCompile(`(?i)` + Pan115SharePattern)
 
 // 添加阿里云盘链接正则表达式
 var AliyunPanPattern = regexp.MustCompile(`https?://(?:www\.)?(?:alipan|aliyundrive)\.com/s/[a-zA-Z0-9]+`)

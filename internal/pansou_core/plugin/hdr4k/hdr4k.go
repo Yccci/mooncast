@@ -513,7 +513,7 @@ func (p *Hdr4kAsyncPlugin) determineLinkType(url, name string) string {
 		linkType = "xunlei"
 	case strings.Contains(lowerURL, "cloud.189.cn"):
 		linkType = "tianyi"
-	case strings.Contains(lowerURL, "115.com"):
+	case strings.Contains(lowerURL, "115.com") || strings.Contains(lowerURL, "115cdn.com") || strings.Contains(lowerURL, "anxia.com"):
 		linkType = "115"
 	case strings.Contains(lowerURL, "drive.uc.cn"):
 		linkType = "uc"

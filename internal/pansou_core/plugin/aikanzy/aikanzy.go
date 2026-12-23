@@ -390,7 +390,7 @@ func (p *AikanzyAsyncPlugin) extractNetDiskLinks(doc *goquery.Document) []model.
 	foundURLs := make(map[string]bool) // 用于去重
 
 	// 方法1: 从<a>标签的href属性提取
-	doc.Find("a[href*='pan.quark.cn'], a[href*='drive.uc.cn'], a[href*='pan.baidu.com'], a[href*='pan.xunlei.com']").Each(func(i int, s *goquery.Selection) {
+	doc.Find("a[href*='pan.quark.cn'], a[href*='drive.uc.cn'], a[href*='pan.baidu.com'], a[href*='pan.xunlei.com'], a[href*='115.com'], a[href*='115cdn.com'], a[href*='anxia.com']").Each(func(i int, s *goquery.Selection) {
 		href, exists := s.Attr("href")
 		if !exists || href == "" {
 			return
@@ -470,6 +470,17 @@ func (p *AikanzyAsyncPlugin) extractNetDiskLinks(doc *goquery.Document) []model.
 				})
 			}
 		}
+
+		for _, link := range util.Pan115Pattern.FindAllString(html, -1) {
+			if !foundURLs[link] {
+				foundURLs[link] = true
+				links = append(links, model.Link{
+					Type:     "115",
+					URL:      link,
+					Password: p.extractPassword(link),
+				})
+			}
+		}
 	}
 
 	return links
@@ -488,6 +499,8 @@ func (p *AikanzyAsyncPlugin) determineLinkType(urlStr string) string {
 		return "baidu"
 	case strings.Contains(lowerURL, "pan.xunlei.com"):
 		return "xunlei"
+	case strings.Contains(lowerURL, "115.com"), strings.Contains(lowerURL, "115cdn.com"), strings.Contains(lowerURL, "anxia.com"):
+		return "115"
 	default:
 		return ""
 	}
@@ -557,7 +570,9 @@ func (p *AikanzyAsyncPlugin) parsePublishTime(dateStr string) time.Time {
 
 // extractPassword 从网盘链接中提取密码
 func (p *AikanzyAsyncPlugin) extractPassword(urlStr string) string {
-	// 从URL中提取pwd=后面的四位密码(不包含#)
+	if pwd := util.ExtractPassword("", urlStr); pwd != "" {
+		return pwd
+	}
 	pwdRegex := aikanzyRe4
 	matches := pwdRegex.FindStringSubmatch(urlStr)
 	if len(matches) >= 2 {

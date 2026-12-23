@@ -260,7 +260,7 @@ func (p *QuPanSouAsyncPlugin) determineLinkType(url string) string {
 		return "xunlei"
 	} else if strings.Contains(lowerURL, "caiyun.139.com") || strings.Contains(lowerURL, "www.caiyun.139.com") {
 		return "mobile"
-	} else if strings.Contains(lowerURL, "115.com") {
+	} else if strings.Contains(lowerURL, "115.com") || strings.Contains(lowerURL, "115cdn.com") || strings.Contains(lowerURL, "anxia.com") {
 		return "115"
 	} else if strings.Contains(lowerURL, "drive.uc.cn") {
 		return "uc"

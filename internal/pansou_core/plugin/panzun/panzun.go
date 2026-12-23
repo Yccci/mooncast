@@ -448,7 +448,7 @@ func detectLinkType(link string) string {
 		return "guangya"
 	case strings.Contains(lower, "pan.xunlei.com"):
 		return "xunlei"
-	case strings.Contains(lower, "115.com"):
+	case strings.Contains(lower, "115.com") || strings.Contains(lower, "115cdn.com") || strings.Contains(lower, "anxia.com"):
 		return "115"
 	case strings.Contains(lower, "123684.com") || strings.Contains(lower, "123865.com") || strings.Contains(lower, "123912.com") || strings.Contains(lower, "123pan.com"):
 		return "123"

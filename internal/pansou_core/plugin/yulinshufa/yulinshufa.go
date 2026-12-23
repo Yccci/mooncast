@@ -656,7 +656,7 @@ func (p *YulinshufaPlugin) determineCloudType(link string) string {
 		return "xunlei"
 	case strings.Contains(link, "cloud.189.cn"):
 		return "tianyi"
-	case strings.Contains(link, "115.com"):
+	case strings.Contains(link, "115.com") || strings.Contains(link, "115cdn.com") || strings.Contains(link, "anxia.com"):
 		return "115"
 	case strings.Contains(link, "123pan.com") || strings.Contains(link, "123pan.cn") || strings.Contains(link, "123684.com") ||
 		strings.Contains(link, "123685.com") || strings.Contains(link, "123912.com") || strings.Contains(link, "123592.com"):

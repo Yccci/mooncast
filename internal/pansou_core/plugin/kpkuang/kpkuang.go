@@ -451,7 +451,7 @@ func cloudType(u *url.URL) string {
 		return "tianyi"
 	case host == "caiyun.139.com":
 		return "mobile"
-	case host == "115.com" || strings.HasSuffix(host, ".115.com") || host == "115cdn.com":
+	case host == "115.com" || strings.HasSuffix(host, ".115.com") || host == "115cdn.com" || strings.HasSuffix(host, ".115cdn.com") || host == "anxia.com" || strings.HasSuffix(host, ".anxia.com"):
 		return "115"
 	case host == "123pan.com" || strings.HasSuffix(host, ".123pan.com"):
 		return "123"

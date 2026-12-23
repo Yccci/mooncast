@@ -373,9 +373,13 @@ func (p *HunhepanAsyncPlugin) convertResults(items []HunhepanItem) []model.Searc
 		}
 
 		// 创建链接
+		linkType := p.convertDiskType(item.DiskType)
+		if inferred := util.GetLinkType(item.Link); inferred != "" && inferred != "others" {
+			linkType = inferred
+		}
 		link := model.Link{
 			URL:      item.Link,
-			Type:     p.convertDiskType(item.DiskType),
+			Type:     linkType,
 			Password: item.DiskPass,
 		}
 

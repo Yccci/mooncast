@@ -73,6 +73,8 @@ var (
 		"www.caiyun.139.com",
 		"drive.uc.cn",
 		"115.com",
+		"115cdn.com",
+		"anxia.com",
 		"mypikpak.com",
 	}
 
@@ -1156,7 +1158,7 @@ func determineLinkType(url string) string {
 		linkType = "tianyi"
 	case strings.Contains(lowerURL, "caiyun.139.com"):
 		linkType = "mobile" // 修改为mobile而不是caiyun
-	case strings.Contains(lowerURL, "115.com"):
+	case strings.Contains(lowerURL, "115.com") || strings.Contains(lowerURL, "115cdn.com") || strings.Contains(lowerURL, "anxia.com"):
 		linkType = "115"
 	case strings.Contains(lowerURL, "pan.xunlei.com"):
 		linkType = "xunlei"

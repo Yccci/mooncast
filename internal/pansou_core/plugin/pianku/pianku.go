@@ -11,6 +11,7 @@ import (
 
 	"mooncast/internal/pansou_core/model"
 	"mooncast/internal/pansou_core/plugin"
+	"mooncast/internal/pansou_core/util"
 
 	"github.com/PuerkitoBio/goquery"
 )
@@ -54,7 +55,7 @@ var (
 		"tianyi": regexp.MustCompile(`https?://cloud\.189\.cn/t/[0-9a-zA-Z_-]+(?:\([^)]*\))?`),
 		"uc":     regexp.MustCompile(`https?://drive\.uc\.cn/s/[0-9a-fA-F]+(?:\?[^"\s]*)?`),
 		"mobile": regexp.MustCompile(`https?://caiyun\.139\.com/[^"\s]+`),
-		"115":    regexp.MustCompile(`https?://(?:115\.com|115cdn\.com)/s/[0-9a-zA-Z_-]+(?:\?[^"\s]*)?`),
+		"115":    util.Pan115Pattern,
 		"pikpak": regexp.MustCompile(`https?://mypikpak\.com/s/[0-9a-zA-Z_-]+`),
 		"xunlei": regexp.MustCompile(`https?://pan\.xunlei\.com/s/[0-9a-zA-Z_-]+(?:\?pwd=[0-9a-zA-Z]+)?`),
 		"123":    regexp.MustCompile(`https?://(?:www\.)?(?:123pan\.com|123684\.com)/s/[0-9a-zA-Z_-]+(?:\?[^"\s]*)?`),
