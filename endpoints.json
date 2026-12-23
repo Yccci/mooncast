@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "priority": [
+    {
+      "key": "local",
+      "url": "http://127.0.0.1:5220"
+    }
+  ],
+  "disabled": []
+}
