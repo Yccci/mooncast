@@ -16,7 +16,7 @@ import (
 
 var (
 	BuildNotes   string
-	Version      = "1.1.1"
+	Version      = "1.1.2"
 	Commit       = "local"
 	validVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-beta(\.[0-9]+)?)?$`)
 	validSHA     = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -76,9 +76,15 @@ type CheckResult struct {
 	SelectedNode   string `json:"selected_node"`
 }
 
+var dockerEnvFile = "/.dockerenv"
+
 func isDocker() bool {
-	_, err := os.Stat("/.dockerenv")
+	_, err := os.Stat(dockerEnvFile)
 	return err == nil
+}
+
+func canApplyInPlace(hasUpdate bool) bool {
+	return hasUpdate && runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
 }
 
 func archAssetKey() string {

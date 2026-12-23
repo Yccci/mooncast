@@ -2011,8 +2011,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                               ? `发现新版本 v${updateInfo.latest_version}`
                               : `当前运行 v${updateInfo.current_version}`}
                         </span>
+                        {updateInfo?.deploy_mode === 'docker' && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]">
+                            Docker 部署模式
+                          </span>
+                        )}
                         <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${updateInfo?.verification_status==="verified"?"bg-emerald-500/15 text-emerald-600":"bg-amber-500/15 text-amber-600"}`}>
-                          {updateInfo?.deploy_mode === 'docker' ? 'Docker 部署模式' : !updateInfo ? (checkFailed?'离线 · 仅供查看':'待核验') : updateInfo.verification_status==='verified' ? `v${updateInfo.latest_version} · SHA-256 已就绪` : updateInfo.verification_status==='missing_sha256' ? `v${updateInfo.latest_version} 缺少 SHA-256 · 禁止安装` : `v${updateInfo.latest_version} 校验信息异常 · 禁止安装`}
+                          {!updateInfo ? (checkFailed?'离线 · 仅供查看':'待核验') : updateInfo.verification_status==='verified' ? `v${updateInfo.latest_version} · SHA-256 已就绪` : updateInfo.verification_status==='missing_sha256' ? `v${updateInfo.latest_version} 缺少 SHA-256 · 禁止安装` : `v${updateInfo.latest_version} 校验信息异常 · 禁止安装`}
                         </span>
                       </div>
                       <div className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
@@ -2122,6 +2127,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
               </div>
 
               <div className="px-6 py-3.5 border-t border-[var(--border-hairline)] flex items-center justify-end gap-2">
+                {updateInfo?.deploy_mode === 'docker' && (
+                  <p className="mr-auto text-[11px] text-[var(--text-tertiary)] max-w-[22rem]">
+                    Docker 内直接替换正在运行的二进制；重建容器会回到镜像版本。
+                  </p>
+                )}
                 <MacButton size="sm" onClick={() => setUpdateModalOpen(false)}>
                   关闭
                 </MacButton>

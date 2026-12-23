@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -149,7 +148,7 @@ func checkNode(ctx context.Context, n NodeInfo) (*CheckResult, error) {
 			c.Reason = "invalid_url"
 		} else {
 			c.Status = "verified"
-			c.CanApply = c.HasUpdate && mode == "binary" && runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
+			c.CanApply = canApplyInPlace(c.HasUpdate)
 		}
 	}
 	return c, nil
