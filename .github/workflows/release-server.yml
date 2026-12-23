@@ -175,7 +175,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' || !inputs.dry_run }}
           build-args: |
-            MOONCAST_VERSION=${{ needs.build_and_test.outputs.version }}
+            VERSION=${{ needs.build_and_test.outputs.version }}
+            COMMIT=${{ github.sha }}
           tags: |
             ${{ steps.image.outputs.name }}:v${{ needs.build_and_test.outputs.version }}
             ${{ steps.image.outputs.name }}:latest
