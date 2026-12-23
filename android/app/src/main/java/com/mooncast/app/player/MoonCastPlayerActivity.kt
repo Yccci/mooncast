@@ -873,11 +873,18 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         currentQualityKey = qualityKey
         if (qualityKey == "original") {
             currentDirectHeaders = info?.original?.directHeaders ?: emptyMap()
-            playViaLocalProxy = true
+            // 115 CDN URLs are UA-bound and can have different Range behavior.
+            // Let Exo/MPV fetch the original directly instead of the Quark chunk proxy.
+            playViaLocalProxy = !is115Original(info)
         } else {
             currentDirectHeaders = emptyMap()
             playViaLocalProxy = !StreamRedirectResolver.looksLikeHls(url)
         }
+    }
+
+    private fun is115Original(info: PlayInfo? = playInfo): Boolean {
+        val fid = info?.fileId?.trim().orEmpty()
+        return fid.length in 5..24 && fid.all { it in '0'..'9' }
     }
 
     private fun loadCurrentStream(startPositionMs: Long) {
@@ -886,9 +893,14 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         streamLoadJob?.cancel()
         val gen = ++streamLoadGen
         streamLoadJob = lifecycleScope.launch {
-            if (url.contains("/api/v1/stream/original/")) {
+            if (url.contains("/api/v1/stream/original/", ignoreCase = true)) {
                 DiagnosticLog.e("play", "blocked NAS original proxy ${DiagnosticLog.redact(url)}")
                 Toast.makeText(this@MoonCastPlayerActivity, "原画禁止走 NAS 代理", Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (currentQualityKey == "original" && is115Original() && isMoonCastUrl(url)) {
+                DiagnosticLog.e("play", "115 original requires a CDN direct URL")
+                Toast.makeText(this@MoonCastPlayerActivity, "115 未签发原画直链，禁止走 NAS 代理", Toast.LENGTH_LONG).show()
                 return@launch
             }
             val sniffHeaders = streamHeadersFor(url)
@@ -985,7 +997,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     private fun qualityDisplayLabel(): String {
-        if (currentQualityKey == "original") return "原画 302 直连"
+        if (currentQualityKey == "original") {
+            return if (is115Original()) "115 原画直连" else "原画 302 直连"
+        }
         return playInfo?.transcodes?.firstOrNull { it.resolution == currentQualityKey }?.label
             ?: "云端转码 $currentQualityKey"
     }

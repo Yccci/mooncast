@@ -310,7 +310,13 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 
 		if orig == nil && p.is115FID(fid) {
 			var dlInfo *domain.DownloadInfo
-			dlInfo, dlErr = p.pan115.ResolveDownload(ctx, fid, clientUA)
+			if nativeClient {
+				// Preview, library and room flows all converge here. This returns
+				// only a file-scoped CDN link and non-secret headers, never account cookies.
+				dlInfo, dlErr = p.pan115.ResolveNativeDownload(ctx, fid)
+			} else {
+				dlInfo, dlErr = p.pan115.ResolveDownload(ctx, fid, clientUA)
+			}
 			if dlErr == nil && dlInfo != nil {
 				if fileName == "" && dlInfo.FileName != "" {
 					fileName = dlInfo.FileName
@@ -319,12 +325,26 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 				if fileSize == 0 && dlInfo.Size > 0 {
 					fileSize = dlInfo.Size
 				}
-				orig = &OriginalStream{
-					URL:            "",
-					Headers:        nil,
-					WebPlayable:    false,
-					DirectNoCookie: false,
-					Stream302URL:   fmt.Sprintf("/api/v1/stream/original/%s?token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
+				if nativeClient {
+					headers := make(map[string]string)
+					for _, key := range []string{"User-Agent", "Referer", "Origin"} {
+						if value := dlInfo.Headers.Get(key); value != "" {
+							headers[key] = value
+						}
+					}
+					orig = &OriginalStream{
+						WebPlayable:    false,
+						DirectNoCookie: true,
+						DirectURL:      dlInfo.URL,
+						DirectHeaders:  headers,
+					}
+					// No Stream302URL or proxy URL: native playback must not fall back to NAS.
+				} else {
+					orig = &OriginalStream{
+						WebPlayable:    false,
+						DirectNoCookie: false,
+						Stream302URL:   fmt.Sprintf("/api/v1/stream/original/%s?token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
+					}
 				}
 			}
 		} else if orig == nil && p.client != nil && !nativeClient {

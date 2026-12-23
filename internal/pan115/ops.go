@@ -234,6 +234,39 @@ func (c *Client) sharePlayOf(fileID string) (sharePlayRef, bool) {
 }
 
 func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domain.DownloadInfo, error) {
+	return c.resolveDownload(ctx, fileID, ua, false)
+}
+
+// ResolveNativeDownload issues a per-file CDN URL, following the Link pattern
+// used by OpenList's 115 drivers. Only non-secret playback headers are returned.
+// Account cookies stay on the server; a CDN that requires them must fail closed.
+func (c *Client) ResolveNativeDownload(ctx context.Context, fileID string) (*domain.DownloadInfo, error) {
+	dl, err := c.resolveDownload(ctx, fileID, clientUA, true)
+	if err != nil {
+		return nil, err
+	}
+	if dl == nil {
+		return nil, domain.Errorf(domain.CodeDriverError, "115 未返回原画直链")
+	}
+	u, err := url.Parse(strings.TrimSpace(dl.URL))
+	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return nil, domain.Errorf(domain.CodeDriverError, "115 原画直链无效")
+	}
+	direct := *dl
+	direct.URL = u.String()
+	direct.Mode = domain.DownloadRedirect
+	direct.Headers = make(http.Header)
+	for _, key := range []string{"User-Agent", "Referer", "Origin"} {
+		if value := dl.Headers.Get(key); value != "" {
+			direct.Headers.Set(key, value)
+		}
+	}
+	// The existing 115 API requests use clientUA. CDN requests must match.
+	direct.Headers.Set("User-Agent", clientUA)
+	return &direct, nil
+}
+
+func (c *Client) resolveDownload(ctx context.Context, fileID, ua string, preferChrome bool) (*domain.DownloadInfo, error) {
 	id := strings.TrimSpace(fileID)
 	if id == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "file_id 不能为空")
@@ -246,7 +279,20 @@ func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domai
 		return nil, err
 	}
 	if pc == "" {
+		if ref, ok := c.sharePlayOf(id); ok && preferChrome {
+			return c.ResolveShareDownload(ctx, ref.ShareCode, ref.ReceiveCode, ref.FileID, ua)
+		}
 		return nil, domain.Errorf(domain.CodeDriverError, "115 未返回 pickcode")
+	}
+	// OpenList's ordinary 115 Link uses the encrypted downurl endpoint.
+	// Keep the existing web endpoint as a fallback for compatible accounts.
+	var chromeErr error
+	if preferChrome {
+		if dl, err := c.resolveChromeDownload(ctx, pc, ua, info); err == nil && dl != nil {
+			return dl, nil
+		} else {
+			chromeErr = err
+		}
 	}
 	q := url.Values{"pickcode": {pc}}
 	raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files/download", q, nil, nil)
@@ -255,12 +301,18 @@ func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domai
 	}
 	if cerr := c.checkEnvelope(raw, "获取 115 下载链接失败"); cerr != nil {
 		if isSizeLimitError(raw) {
+			if preferChrome && chromeErr != nil {
+				return nil, chromeErr
+			}
 			return c.resolveChromeDownload(ctx, pc, ua, info)
 		}
 		return nil, cerr
 	}
 	urls := collectHTTPURLs(parseRawJSON(raw))
 	if len(urls) == 0 {
+		if preferChrome && chromeErr != nil {
+			return nil, chromeErr
+		}
 		return c.resolveChromeDownload(ctx, pc, ua, info)
 	}
 	name := ""
