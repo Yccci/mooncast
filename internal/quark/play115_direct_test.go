@@ -75,6 +75,9 @@ func Test115NativeOriginalUsesDirectURLWithoutAccountCookie(t *testing.T) {
 	if web.Original == nil || web.Original.DirectURL != "" || !strings.HasPrefix(web.Original.Stream302URL, "/api/v1/stream/original/") {
 		t.Fatal("existing web behavior must stay unchanged")
 	}
+	if chromeCalls != 2 || webCalls != 2 {
+		t.Fatalf("web 115 playback must use the same Chrome-first resolver, got chrome=%d web=%d", chromeCalls, webCalls)
+	}
 	CapPlayForMaxRes(res, "super")
 	if res.Original != nil {
 		t.Fatal("guest resolution cap must still remove original")

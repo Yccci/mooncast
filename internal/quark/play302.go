@@ -347,7 +347,9 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 				// only a file-scoped CDN link and non-secret headers, never account cookies.
 				dlInfo, dlErr = p.pan115.ResolveNativeDownload(ctx, fid)
 			} else {
-				dlInfo, dlErr = p.pan115.ResolveDownload(ctx, fid, clientUA)
+				// Use the same OpenList-compatible Chrome downurl-first resolver
+				// as the subsequent server-side stream request.
+				dlInfo, dlErr = p.pan115.ResolveProxyDownload(ctx, fid, clientUA)
 			}
 			if dlErr == nil && dlInfo != nil {
 				if fileName == "" && dlInfo.FileName != "" {
