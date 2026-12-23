@@ -2914,6 +2914,10 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	if len(known) == 0 && len(channels) > 0 {
 		known = append([]string{}, channels...)
 	}
+	if len(known) == 0 && pansou.PresentDefaultChannels(all["pansou_channel_catalog_rev"]) {
+		known = append([]string{}, pansou.DefaultTelegramChannels...)
+		channels = append([]string{}, pansou.DefaultTelegramChannels...)
+	}
 	tvStatus, _ := h.tv.GetStatus(r.Context())
 	psStats := h.pansou.Stats()
 

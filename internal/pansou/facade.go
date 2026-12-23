@@ -174,6 +174,9 @@ func (f *Facade) resolveEffectivePlugins(configured []string) []string {
 func (f *Facade) Init(ctx context.Context) error {
 	var initErr error
 	f.initOnce.Do(func() {
+		if err := EnsureDefaultChannelCatalog(ctx, f.db); err != nil && f.log != nil {
+			f.log.Warn("导入默认 Telegram 频道失败", "err", err)
+		}
 		if err := f.applyEnvFromDB(ctx); err != nil {
 			initErr = err
 			return
@@ -229,6 +232,9 @@ func (f *Facade) Init(ctx context.Context) error {
 }
 
 func (f *Facade) applyEnvFromDB(ctx context.Context) error {
+	if f.db == nil {
+		return nil
+	}
 	settings, err := f.db.GetAllSettings(ctx)
 	if err != nil {
 		return err

@@ -341,6 +341,30 @@ func TestRescrapeAutoMergeAndSplitSeasonHandlers(t *testing.T) {
 	}
 }
 
+func TestGetSettingsShowsDefaultTelegramChannels(t *testing.T) {
+	_, _, _, router, adminTok, _ := setupV163TestServer(t, false)
+	rec := doJSONReq(router, http.MethodGet, "/api/v1/settings", adminTok, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("getSettings failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var settingsResp struct {
+		Data struct {
+			Known    []string `json:"pansou_known_channels"`
+			Channels []string `json:"pansou_channels"`
+			Count    int      `json:"pansou_channels_count"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &settingsResp); err != nil {
+		t.Fatal(err)
+	}
+	if settingsResp.Data.Count != len(pansou.DefaultTelegramChannels) {
+		t.Fatalf("default channel count = %d, want %d", settingsResp.Data.Count, len(pansou.DefaultTelegramChannels))
+	}
+	if len(settingsResp.Data.Known) != settingsResp.Data.Count || len(settingsResp.Data.Channels) != settingsResp.Data.Count {
+		t.Fatalf("known=%d channels=%d count=%d", len(settingsResp.Data.Known), len(settingsResp.Data.Channels), settingsResp.Data.Count)
+	}
+}
+
 func TestSettingsTelegramChannelsRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	db, _, _, router, adminTok, userTok := setupV163TestServer(t, false)

@@ -1,12 +1,20 @@
 package pansou
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
+
+	"mooncast/internal/database"
 )
 
-const maxTelegramChannels = 200
+const (
+	maxTelegramChannels      = 200
+	defaultChannelCatalogRev = "1.1.10"
+	channelCatalogRevSetting = "pansou_channel_catalog_rev"
+)
 
 var telegramChannelName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{4,31}$`)
 
@@ -100,4 +108,84 @@ func MergeKnownAndEnabled(known, enabled []string) (all, on []string, err error)
 		all = append(all, name)
 	}
 	return all, on, nil
+}
+
+func parseChannelSlice(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func unionTelegramChannels(lists ...[]string) []string {
+	out := make([]string, 0, maxTelegramChannels)
+	seen := make(map[string]struct{}, maxTelegramChannels)
+	for _, list := range lists {
+		for _, item := range list {
+			name, err := normalizeTelegramChannel(item)
+			if err != nil {
+				continue
+			}
+			key := strings.ToLower(name)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			if len(out) >= maxTelegramChannels {
+				return out
+			}
+			seen[key] = struct{}{}
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// EnsureDefaultChannelCatalog 把内置默认频道写入设置：补进目录并默认启用。
+// 只按版本号跑一次，之后用户关掉的频道不会被再次打开。
+func EnsureDefaultChannelCatalog(ctx context.Context, db *database.DB) error {
+	if db == nil {
+		return nil
+	}
+	rev, err := db.GetSetting(ctx, channelCatalogRevSetting)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(rev) == defaultChannelCatalogRev {
+		return nil
+	}
+	all, err := db.GetAllSettings(ctx)
+	if err != nil {
+		return err
+	}
+	known := parseChannelSlice(all["pansou_known_channels"])
+	enabled := parseChannelSlice(all["pansou_channels"])
+	if len(known) == 0 {
+		known = append([]string{}, enabled...)
+	}
+	known = unionTelegramChannels(known, enabled, DefaultTelegramChannels)
+	enabled = unionTelegramChannels(enabled, DefaultTelegramChannels)
+	rawKnown, err := json.Marshal(known)
+	if err != nil {
+		return err
+	}
+	rawEnabled, err := json.Marshal(enabled)
+	if err != nil {
+		return err
+	}
+	return db.SetSettingsBatch(ctx, map[string]string{
+		"pansou_known_channels":  string(rawKnown),
+		"pansou_channels":        string(rawEnabled),
+		channelCatalogRevSetting: defaultChannelCatalogRev,
+	})
+}
+
+// PresentDefaultChannels reports whether settings should show the built-in catalog
+// (never imported yet). After the one-shot seed, an empty list is left empty.
+func PresentDefaultChannels(catalogRev string) bool {
+	return strings.TrimSpace(catalogRev) != defaultChannelCatalogRev
 }
