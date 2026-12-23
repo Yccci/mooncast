@@ -92,12 +92,15 @@ export async function probeVideoCodec(
 /** These are device-level samples, not a claim about the current stream. */
 export function browserCodecSamples(video: HTMLVideoElement): string {
   const samples = [
-    ['AVC', 'avc1.640028'], ['HEVC', 'hvc1.2.4.L153.B0'],
-    ['AV1', 'av01.0.12M.10'], ['VP9', 'vp09.00.51.08'],
+    ['AVC', 'avc1.640028', 'video/mp4'], ['HEVC', 'hvc1.2.4.L153.B0', 'video/mp4'],
+    ['AV1', 'av01.0.12M.10', 'video/mp4'], ['VP9', 'vp09.00.51.08', 'video/webm'],
   ];
-  return samples.map(([name, codec]) => {
-    const native = video.canPlayType('video/mp4; codecs="' + codec + '"');
-    const mse = supportsMseCodec(codec);
+  return samples.map(([name, codec, mime]) => {
+    const contentType = mime + '; codecs="' + codec + '"';
+    const native = video.canPlayType(contentType);
+    let mse = false;
+    try { mse = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(contentType); }
+    catch { /* unavailable */ }
     return name + ':' + (native || mse ? '支持样例' : '未报告支持');
   }).join(' · ');
 }

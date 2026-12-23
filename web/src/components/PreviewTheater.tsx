@@ -190,6 +190,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [playbackRoute, setPlaybackRoute] = useState<PlaybackRoute>('direct');
   const [codecProbe, setCodecProbe] = useState<CodecProbe | null>(null);
   const [codecSamples, setCodecSamples] = useState('');
+  const [audioCodec, setAudioCodec] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState<string[]>([]);
+  const playbackNotifyRef = useRef(onNotify);
+  useEffect(() => { playbackNotifyRef.current = onNotify; }, [onNotify]);
   const [switchingEp, setSwitchingEp] = useState(false);
   const [switchingEpLabel, setSwitchingEpLabel] = useState('');
   const [playErr, setPlayErr] = useState<string>('');
@@ -1055,6 +1059,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const resetQualityAttempts = useCallback(() => {
     failedQualitiesRef.current.clear();
     failedRoutesRef.current.clear();
+    setFailedAttempts([]);
     fallbackPendingRef.current = false;
     setHlsRoute('auto');
   }, []);
@@ -1069,7 +1074,11 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     const video = videoRef.current;
     const res = activeStream?.resolution || 'original';
     const route = activeRouteRef.current;
-    failedRoutesRef.current.add(res + ':' + route);
+    const routeKey = res + ':' + route;
+    if (!failedRoutesRef.current.has(routeKey)) {
+      setFailedAttempts(prev => [...prev, res + ' / ' + route + '：' + reason].slice(-12));
+    }
+    failedRoutesRef.current.add(routeKey);
     if (allowAlternativeRoute && video && isHlsStream(activeStream)) {
       const alternate: HlsRoute | undefined =
         route === 'mse' && video.canPlayType('application/vnd.apple.mpegurl') ? 'native-hls'
@@ -1078,7 +1087,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         fallbackPendingRef.current = true;
         rememberPlaybackPosition();
         setHlsRoute(alternate);
-        onNotify('当前播放路径异常，尝试同画质的另一播放路径');
+        playbackNotifyRef.current('当前播放路径异常，尝试同画质的另一播放路径');
         return true;
       }
     }
@@ -1090,9 +1099,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     setHlsRoute('auto');
     setSelectedRes(next);
     const label = playData.transcodes?.find(q => q.resolution === next)?.label || '原画';
-    onNotify(reason + '，尝试 ' + label);
+    playbackNotifyRef.current(reason + '，尝试 ' + label);
     return true;
-  }, [activeStream, playData, onNotify, rememberPlaybackPosition]);
+  }, [activeStream, playData, rememberPlaybackPosition]);
 
 
   // Load skip marks & resume position
@@ -1243,8 +1252,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     if (!video) return;
     fallbackPendingRef.current = false;
     let disposed = false;
+    let probeSerial = 0;
     setPlayErr('');
     setCodecProbe(null);
+    setAudioCodec('');
     setCodecSamples(browserCodecSamples(video));
     setNextCountdown(null);
     setSkipDismissed(null);
@@ -1296,6 +1307,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     let stopWatchdog: (() => void) | null = null;
 
     const handleHardReload = (resumeSec: number) => {
+      if (disposed || fallbackPendingRef.current) return;
       pendingResumeRef.current = resumeSec;
       flashOSD('检测到缓冲中断，已自动恢复播放');
       setReloadNonce((n) => n + 1);
@@ -1312,6 +1324,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           }))
         );
       }
+    };
+
+    const inspectHlsCodec = (hls: Hls, codec: string, audio: string) => {
+      if (disposed) return;
+      if (audio) setAudioCodec(audio);
+      if (!codec) return;
+      const level = hls.levels[hls.currentLevel] || hls.levels.find(item => item.videoCodec === codec) || hls.levels[0];
+      const frameRate = Number((level?.attrs as unknown as Record<string, unknown> | undefined)?.['FRAME-RATE']);
+      const serial = ++probeSerial;
+      void probeVideoCodec(video, codec, level?.width || activeStream?.width || 0, level?.height || activeStream?.height || 0, level?.bitrate || 0, frameRate, 'mse')
+        .then(info => { if (!disposed && serial === probeSerial) setCodecProbe(info); })
+        .catch(() => {});
     };
 
     if (!activeStream && playData.original) {
@@ -1344,16 +1368,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               return;
             }
             const level = known.find(item => supportsMseCodec(item.videoCodec || '') !== false);
-            if (level?.videoCodec) {
-              const frameRate = Number((level.attrs as unknown as Record<string, unknown>)?.['FRAME-RATE']);
-              void probeVideoCodec(video, level.videoCodec, level.width, level.height, level.bitrate, frameRate, 'mse')
-                .then(info => { if (!disposed) setCodecProbe(info); })
-                .catch(() => {});
-            }
+            if (level) inspectHlsCodec(hls, level.videoCodec || '', level.audioCodec || '');
             video.play().catch(() => {});
             syncHlsSubtitles(hls);
           },
           onSubtitleTracksUpdated: syncHlsSubtitles,
+          onBufferCodecs: inspectHlsCodec,
           onHardReload: handleHardReload,
           onFatalError: (data) => {
             if (disposed) return;
@@ -1372,7 +1392,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               page_origin: window.location.origin,
               detail: String(data.details || ''),
             });
-            if (fallbackPlayback('HLS 播放失败')) return;
+            if (fallbackPlayback('HLS ' + String(data.details || data.type))) return;
             setPlayErr(msg);
           },
         });
@@ -1412,7 +1432,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       hlsRef.current = null;
       resetVideoElement(video);
     };
-  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, onNotify, flashOSD, hlsRoute, fallbackPlayback]);
+  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, flashOSD, hlsRoute, fallbackPlayback]);
 
   // Apply volume, muted, rate
   useEffect(() => {
@@ -2236,8 +2256,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                   page_origin: window.location.origin,
                 });
 
-                // hls.js owns recoverable MSE network errors; avoid racing its retries.
-                if (activeRouteRef.current === 'mse' && errCode === 2) return;
+                // HTMLMediaElement's error event is terminal; transient HLS errors are handled by hls.js.
                 if ((errCode === 2 || errCode === 3 || errCode === 4) && fallbackPlayback(errName)) return;
                 const friendlyErr =
                   errCode === 3 || errCode === 4
@@ -2345,8 +2364,13 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           <div className="space-y-1 border-t border-white/10 pt-1">
                             <div>播放路径：{playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
+                            <div className="break-all">音频编码：{audioCodec || '未知'}</div>
                             {codecProbe && <div className="break-words">MSE：{codecProbe.mse === null ? '未知' : codecProbe.mse ? '支持' : '不支持'} · 解码评估：{codecProbe.supported === null ? '参数不足' : codecProbe.supported ? '支持' : '不支持'}{codecProbe.smooth !== null ? (codecProbe.smooth ? ' / 流畅' : ' / 可能卡顿') : ''}{codecProbe.powerEfficient !== null ? (codecProbe.powerEfficient ? ' / 高效' : ' / 非高效') : ''}</div>}
                             <div className="break-words text-white/60">浏览器编码样例：{codecSamples || '未检测'}</div>
+                            {failedAttempts.length > 0 && <details className="break-words text-amber-200">
+                              <summary className="cursor-pointer">本次失败路径（{failedAttempts.length}）</summary>
+                              {failedAttempts.map((item, idx) => <div key={idx} className="mt-1">{item}</div>)}
+                            </details>}
                           </div>
                           <div className="flex justify-between">
                             <span className="text-white/50">分辨率</span>
@@ -2451,8 +2475,13 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           <div className="space-y-1 border-t border-white/10 pt-1">
                             <div>播放路径：{playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
+                            <div className="break-all">音频编码：{audioCodec || '未知'}</div>
                             {codecProbe && <div className="break-words">MSE：{codecProbe.mse === null ? '未知' : codecProbe.mse ? '支持' : '不支持'} · 解码评估：{codecProbe.supported === null ? '参数不足' : codecProbe.supported ? '支持' : '不支持'}{codecProbe.smooth !== null ? (codecProbe.smooth ? ' / 流畅' : ' / 可能卡顿') : ''}{codecProbe.powerEfficient !== null ? (codecProbe.powerEfficient ? ' / 高效' : ' / 非高效') : ''}</div>}
                             <div className="break-words text-white/60">浏览器编码样例：{codecSamples || '未检测'}</div>
+                            {failedAttempts.length > 0 && <details className="break-words text-amber-200">
+                              <summary className="cursor-pointer">本次失败路径（{failedAttempts.length}）</summary>
+                              {failedAttempts.map((item, idx) => <div key={idx} className="mt-1">{item}</div>)}
+                            </details>}
                           </div>
                         <div className="flex justify-between">
                           <span className="text-white/50">分辨率</span>
@@ -2639,7 +2668,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                 }`}
               >
                 <AlertCircle className="w-4 h-4 shrink-0" />
-                <span className="truncate">{playErr}</span>
+                <span className="min-w-0 break-words">{playErr}</span>
                 <button
                   type="button"
                   onClick={(e) => {
