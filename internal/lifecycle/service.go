@@ -17,6 +17,7 @@ import (
 	"mooncast/internal/database"
 	"mooncast/internal/domain"
 	"mooncast/internal/logger"
+	"mooncast/internal/pan115"
 	"mooncast/internal/quark"
 	"mooncast/internal/scraper"
 	"mooncast/internal/scraper/rules"
@@ -53,6 +54,14 @@ func (s *Service) LibraryRootPath(ctx context.Context) string {
 	return normalizeQuarkPath(v, DefaultLibraryRootPath)
 }
 
+func (s *Service) Tmp115RootPath(ctx context.Context) string {
+	return s.TmpRootPath(ctx)
+}
+
+func (s *Service) Library115RootPath(ctx context.Context) string {
+	return s.LibraryRootPath(ctx)
+}
+
 func (s *Service) cachePolicy(ctx context.Context) (hours int, maxBytes int64) {
 	hStr, _ := s.db.GetSetting(ctx, "preview_cache_hours")
 	h, err := strconv.Atoi(strings.TrimSpace(hStr))
@@ -75,6 +84,7 @@ type cachedDirSubtitles struct {
 type Service struct {
 	db      *database.DB
 	quark   *quark.Client
+	pan115  *pan115.Client
 	play    *quark.PlayService
 	scraper *scraper.Service
 	log     *slog.Logger
@@ -97,6 +107,12 @@ func NewService(db *database.DB, q *quark.Client, p *quark.PlayService, sc *scra
 		dirSubCache:     make(map[string]cachedDirSubtitles),
 		orphanFirstSeen: make(map[string]time.Time),
 	}
+}
+
+func (s *Service) SetPan115(c *pan115.Client) { s.pan115 = c }
+
+type fileLister interface {
+	ListFiles(ctx context.Context, parentID string) ([]domain.FileItem, error)
 }
 
 func inferMediaType(requested, titleHint string, fileNames []string, videoCount int) string {
@@ -166,6 +182,23 @@ type InspectResult struct {
 }
 
 func (s *Service) InspectShare(ctx context.Context, shareURL, passcode string) (*InspectResult, error) {
+	if pan115.IsShareURL(shareURL) {
+		if err := s.require115(); err != nil {
+			return nil, err
+		}
+		title, pwdID, _, pItems, err := s.pan115.InspectShareFiles(ctx, shareURL, passcode)
+		if err != nil {
+			return nil, err
+		}
+		items := toQuarkShareItems(pItems)
+		sort.SliceStable(items, func(i, j int) bool {
+			if items[i].IsVideo != items[j].IsVideo {
+				return items[i].IsVideo
+			}
+			return items[i].RelPath < items[j].RelPath
+		})
+		return &InspectResult{Title: title, PwdID: pwdID, Files: items}, nil
+	}
 	title, pwdID, _, items, err := s.quark.InspectShareFiles(ctx, shareURL, passcode)
 	if err != nil {
 		return nil, err
@@ -281,6 +314,9 @@ func (s *Service) buildCloudSubtitles(ctx context.Context, files []database.Save
 }
 
 func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*PrepareResponse, error) {
+	if pan115.IsShareURL(req.ShareURL) {
+		return s.prepare115(ctx, req)
+	}
 	title, pwdID, stoken, items, err := s.quark.InspectShareFiles(ctx, req.ShareURL, req.SharePwd)
 	if err != nil {
 		return nil, fmt.Errorf("share_inspect_failed: %w", err)
@@ -528,7 +564,14 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 }
 
 func (s *Service) collectSavedFiles(ctx context.Context, dirFID, prefix string, depth int) ([]database.SavedPreviewFile, error) {
-	items, err := s.quark.ListFiles(ctx, dirFID)
+	return s.collectSavedFilesFrom(ctx, s.quark, dirFID, prefix, depth)
+}
+
+func (s *Service) collectSavedFilesFrom(ctx context.Context, lister fileLister, dirFID, prefix string, depth int) ([]database.SavedPreviewFile, error) {
+	if lister == nil {
+		return nil, domain.Errorf(domain.CodeInternal, "网盘客户端未初始化")
+	}
+	items, err := lister.ListFiles(ctx, dirFID)
 	if err != nil {
 		return nil, err
 	}
@@ -557,7 +600,7 @@ func (s *Service) collectSavedFiles(ctx context.Context, dirFID, prefix string, 
 
 	subResults := make([][]database.SavedPreviewFile, len(subJobs))
 	if len(subJobs) == 1 {
-		if sub, serr := s.collectSavedFiles(ctx, subJobs[0].dirID, subJobs[0].relPath, depth+1); serr == nil {
+		if sub, serr := s.collectSavedFilesFrom(ctx, lister, subJobs[0].dirID, subJobs[0].relPath, depth+1); serr == nil {
 			subResults[0] = sub
 		}
 	} else if len(subJobs) > 1 {
@@ -580,7 +623,7 @@ func (s *Service) collectSavedFiles(ctx context.Context, dirFID, prefix string, 
 					if ctx.Err() != nil {
 						return
 					}
-					if sub, serr := s.collectSavedFiles(ctx, job.dirID, job.relPath, depth+1); serr == nil {
+					if sub, serr := s.collectSavedFilesFrom(ctx, lister, job.dirID, job.relPath, depth+1); serr == nil {
 						subResults[job.idx] = sub
 					}
 				}
@@ -663,7 +706,7 @@ func (s *Service) ClosePreviewAsync(ctx context.Context, sessionID string, actor
 			if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
 				used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sess.ID)
 				if uerr == nil && !used {
-					s.permanentDeleteAsync([]string{dirFID}, "关闭预览即播即焚异步清理")
+					s.deleteCloudDirAsync(pan115.IsShareURL(sess.ShareURL), []string{dirFID}, "关闭预览即播即焚异步清理")
 				}
 			}
 			return nil
@@ -684,7 +727,7 @@ func (s *Service) ClosePreviewAsync(ctx context.Context, sessionID string, actor
 	if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
 		used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sess.ID)
 		if uerr == nil && !used {
-			s.permanentDeleteAsync([]string{dirFID}, "强制关闭预览异步清理")
+			s.deleteCloudDirAsync(pan115.IsShareURL(sess.ShareURL), []string{dirFID}, "强制关闭预览异步清理")
 		}
 	}
 	return nil
@@ -731,8 +774,16 @@ func (s *Service) DestroyPreview(ctx context.Context, sessionID string, actorUse
 		if uerr != nil {
 			return uerr
 		}
-		if !used && s.quark != nil {
-			if err := s.quark.PermanentDelete(ctx, []string{sess.QuarkTmpDirFID}); err != nil {
+		if !used {
+			var err error
+			if pan115.IsShareURL(sess.ShareURL) {
+				if s.pan115 != nil {
+					err = s.pan115.PermanentDelete(ctx, []string{sess.QuarkTmpDirFID})
+				}
+			} else if s.quark != nil {
+				err = s.quark.PermanentDelete(ctx, []string{sess.QuarkTmpDirFID})
+			}
+			if err != nil {
 				msg := strings.ToLower(err.Error())
 				if strings.Contains(msg, "23004") || strings.Contains(msg, "文件已经删除") || strings.Contains(msg, "not found") || strings.Contains(msg, "不存在") {
 					return s.db.UpdatePreviewStatus(ctx, sessionID, "destroyed")
@@ -757,39 +808,73 @@ func (s *Service) CleanupAllTmp(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	seen := make(map[string]struct{}, len(actives))
-	var dirIDs []string
+	var quarkIDs, ids115 []string
 	for _, sess := range actives {
 		_ = s.db.UpdatePreviewStatus(ctx, sess.ID, "destroyed")
 		if fid := strings.TrimSpace(sess.QuarkTmpDirFID); fid != "" {
 			if _, ok := seen[fid]; !ok {
 				seen[fid] = struct{}{}
-				dirIDs = append(dirIDs, fid)
+				if pan115.IsShareURL(sess.ShareURL) {
+					ids115 = append(ids115, fid)
+				} else {
+					quarkIDs = append(quarkIDs, fid)
+				}
 			}
 		}
 	}
-	if tmpRootID, err := s.quark.EnsureDirPath(ctx, s.TmpRootPath(ctx)); err == nil {
-		if items, lerr := s.quark.ListFiles(ctx, tmpRootID); lerr == nil {
-			for _, it := range items {
-				if fid := strings.TrimSpace(it.ID); fid != "" {
-					if _, ok := seen[fid]; !ok {
-						seen[fid] = struct{}{}
-						dirIDs = append(dirIDs, fid)
+	if s.quark != nil {
+		if tmpRootID, err := s.quark.EnsureDirPath(ctx, s.TmpRootPath(ctx)); err == nil {
+			if items, lerr := s.quark.ListFiles(ctx, tmpRootID); lerr == nil {
+				for _, it := range items {
+					if fid := strings.TrimSpace(it.ID); fid != "" {
+						if _, ok := seen[fid]; !ok {
+							seen[fid] = struct{}{}
+							quarkIDs = append(quarkIDs, fid)
+						}
 					}
 				}
 			}
 		}
 	}
-	if len(dirIDs) > 0 {
-		ids := dirIDs
+	if s.pan115 != nil && s.pan115.HasCookie() {
+		if tmpRootID, err := s.pan115.EnsureDirPath(ctx, s.Tmp115RootPath(ctx)); err == nil {
+			if items, lerr := s.pan115.ListFiles(ctx, tmpRootID); lerr == nil {
+				for _, it := range items {
+					if fid := strings.TrimSpace(it.ID); fid != "" {
+						if _, ok := seen[fid]; !ok {
+							seen[fid] = struct{}{}
+							ids115 = append(ids115, fid)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(quarkIDs) > 0 {
+		ids := quarkIDs
 		go func() {
 			bg, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
-			if err := s.quark.PermanentDelete(bg, ids); err != nil && s.log != nil {
-				s.log.Warn("后台异步清空临时目录失败", "count", len(ids), "err", err)
+			if s.quark != nil {
+				if err := s.quark.PermanentDelete(bg, ids); err != nil && s.log != nil {
+					s.log.Warn("后台异步清空夸克临时目录失败", "count", len(ids), "err", err)
+				}
 			}
 		}()
 	}
-	cleaned := len(dirIDs)
+	if len(ids115) > 0 {
+		ids := ids115
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			defer cancel()
+			if s.pan115 != nil {
+				if err := s.pan115.PermanentDelete(bg, ids); err != nil && s.log != nil {
+					s.log.Warn("后台异步清空 115 临时目录失败", "count", len(ids), "err", err)
+				}
+			}
+		}()
+	}
+	cleaned := len(quarkIDs) + len(ids115)
 	if len(actives) > cleaned {
 		cleaned = len(actives)
 	}
@@ -1286,7 +1371,6 @@ type CollectResult struct {
 	Subscription *database.TVSubscription `json:"subscription,omitempty"`
 }
 
-
 func instantMetaFromHint(titleHint string, fileNames []string, mediaType string) *scraper.ScrapedMetadata {
 	title, year := scraper.ExtractTitleAndYear(titleHint, fileNames)
 	if strings.TrimSpace(title) == "" {
@@ -1388,10 +1472,14 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	if mediaType == "tv" {
 		subType = "TV"
 	}
+	drive, libRootFn, _, derr := s.driveForURL(sess.ShareURL)
+	if derr != nil {
+		return nil, derr
+	}
 	// 保留原夸克混淆/防和谐目录名，无混淆子目录时统一使用无语义安全目录名（不暴露明文剧名）
 	folderName := SafeQuarkFolderName(req.ShareSubPath, sess.ShareURL, sess.FileName)
-	targetPath := fmt.Sprintf("%s/%s/%s", s.LibraryRootPath(ctx), subType, folderName)
-	targetDirFID, err := s.quark.EnsureDirPath(ctx, targetPath)
+	targetPath := fmt.Sprintf("%s/%s/%s", libRootFn(ctx), subType, folderName)
+	targetDirFID, err := drive.EnsureDirPath(ctx, targetPath)
 	if err != nil {
 		return nil, err
 	}
@@ -1400,7 +1488,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		_ = s.db.UpdatePreviewStatus(ctx, sessionID, "promoted")
 		if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
 			if used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sessionID); uerr == nil && !used {
-				s.permanentDeleteAsync([]string{dirFID}, "重复收藏复用后清理临时预览")
+				s.deleteCloudDirAsync(pan115.IsShareURL(sess.ShareURL), []string{dirFID}, "重复收藏复用后清理临时预览")
 			}
 		}
 		return &CollectResult{MediaItem: existingSelf}, nil
@@ -1408,7 +1496,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 
 	// 若夸克目标目录已有其他用户转存过的完整视频文件，则直接复用（网盘只存一份），跳过重复移动/转存。
 	reusedExistingCloud := false
-	if existingFiles, _ := s.collectSavedFiles(ctx, targetDirFID, "", 0); len(existingFiles) > 0 {
+	if existingFiles, _ := s.collectSavedFilesFrom(ctx, drive, targetDirFID, "", 0); len(existingFiles) > 0 {
 		for _, ef := range existingFiles {
 			if ef.IsVideo {
 				reusedExistingCloud = true
@@ -1418,7 +1506,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	}
 
 	if !reusedExistingCloud {
-		topItems, err := s.quark.ListFiles(ctx, sess.QuarkTmpDirFID)
+		topItems, err := drive.ListFiles(ctx, sess.QuarkTmpDirFID)
 		if err != nil {
 			return nil, err
 		}
@@ -1427,13 +1515,13 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 			moveIDs = append(moveIDs, it.ID)
 		}
 		if len(moveIDs) > 0 {
-			if err := s.quark.MoveFiles(ctx, moveIDs, targetDirFID, sess.QuarkTmpDirFID); err != nil {
+			if err := drive.MoveFiles(ctx, moveIDs, targetDirFID, sess.QuarkTmpDirFID); err != nil {
 				return nil, err
 			}
 		}
 
 		if strings.TrimSpace(sess.ShareURL) != "" {
-			if _, pwdID, stoken, items, ierr := s.quark.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd); ierr == nil {
+			if _, pwdID, stoken, items, ierr := drive.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd); ierr == nil {
 				existingNames := map[string]bool{}
 				for _, f := range sess.Files {
 					existingNames[f.FileName] = true
@@ -1480,7 +1568,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 					existingFIDs[sub.FID] = true
 				}
 				if len(extras) > 0 {
-					_, _ = s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, extras, nil, items)
+					_, _ = drive.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, extras, nil, items)
 				}
 			}
 		}
@@ -1489,7 +1577,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	_ = s.db.UpdatePreviewStatus(ctx, sessionID, "promoted")
 	if dirFID := strings.TrimSpace(sess.QuarkTmpDirFID); dirFID != "" {
 		if used, uerr := s.db.HasOtherActiveOrCachedPreviewByDirFID(ctx, dirFID, sessionID); uerr == nil && !used {
-			s.permanentDeleteAsync([]string{dirFID}, "收藏后清理临时预览")
+			s.deleteCloudDirAsync(pan115.IsShareURL(sess.ShareURL), []string{dirFID}, "收藏后清理临时预览")
 		}
 	}
 
@@ -1520,7 +1608,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		go s.asyncScrapeMediaItem(*item, titleHint, fileNames, req.TMDBID)
 	}
 
-	savedAfterMove, _ := s.collectSavedFiles(ctx, targetDirFID, "", 0)
+	savedAfterMove, _ := s.collectSavedFilesFrom(ctx, drive, targetDirFID, "", 0)
 	relByFID := make(map[string]string, len(sess.Files))
 	relByName := make(map[string]string, len(sess.Files))
 	if len(savedAfterMove) == 0 {
@@ -1599,7 +1687,7 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 	s.autoBindDefaultSubtitles(ctx, userID, itemID, mediaType, item.Episodes, savedAfterMove)
 
 	var sub *database.TVSubscription
-	if mediaType == "tv" && req.EnableTracking {
+	if mediaType == "tv" && req.EnableTracking && !pan115.IsShareURL(sess.ShareURL) {
 		sub = &database.TVSubscription{
 			UserID:           userID,
 			MediaItemID:      itemID,
@@ -1661,7 +1749,11 @@ func (s *Service) SwitchShareFile(ctx context.Context, sessionID string, actorUs
 		}
 	}
 
-	_, pwdID, stoken, items, err := s.quark.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd)
+	drive, _, tmpRootFn, derr := s.driveForURL(sess.ShareURL)
+	if derr != nil {
+		return nil, derr
+	}
+	_, pwdID, stoken, items, err := drive.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd)
 	if err != nil {
 		return nil, err
 	}
@@ -1676,14 +1768,14 @@ func (s *Service) SwitchShareFile(ctx context.Context, sessionID string, actorUs
 		return nil, domain.Errorf(domain.CodeNotFound, "未在分享目录中找到该剧集文件")
 	}
 
-	topFIDs, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, sess.QuarkTmpDirFID, []quark.ShareFileItem{*target})
+	topFIDs, err := drive.SaveShareFiles(ctx, pwdID, stoken, sess.QuarkTmpDirFID, []quark.ShareFileItem{*target})
 	if err != nil {
 		msg := strings.ToLower(err.Error())
 		if strings.Contains(msg, "23004") || strings.Contains(msg, "不存在") || strings.Contains(msg, "not found") {
-			if rootID, rerr := s.quark.EnsureDirPath(ctx, s.TmpRootPath(ctx)); rerr == nil {
-				if newDir, cerr := s.quark.CreateFolder(ctx, rootID, sess.ID); cerr == nil {
+			if rootID, rerr := drive.EnsureDirPath(ctx, tmpRootFn(ctx)); rerr == nil {
+				if newDir, cerr := drive.CreateFolder(ctx, rootID, sess.ID); cerr == nil {
 					sess.QuarkTmpDirFID = newDir.ID
-					topFIDs, err = s.quark.SaveShareFiles(ctx, pwdID, stoken, sess.QuarkTmpDirFID, []quark.ShareFileItem{*target})
+					topFIDs, err = drive.SaveShareFiles(ctx, pwdID, stoken, sess.QuarkTmpDirFID, []quark.ShareFileItem{*target})
 				}
 			}
 		}
@@ -1701,7 +1793,7 @@ func (s *Service) SwitchShareFile(ctx context.Context, sessionID string, actorUs
 			IsVideo:  true,
 		}
 	} else {
-		allNow, lerr := s.collectSavedFiles(ctx, sess.QuarkTmpDirFID, "", 0)
+		allNow, lerr := s.collectSavedFilesFrom(ctx, drive, sess.QuarkTmpDirFID, "", 0)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -1755,7 +1847,11 @@ func (s *Service) FetchShareSubtitle(ctx context.Context, sessionID string, acto
 		return nil, domain.Errorf(domain.CodePermissionDenied, "无权操作他人预览会话")
 	}
 
-	_, pwdID, stoken, items, err := s.quark.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd)
+	drive, _, _, derr := s.driveForURL(sess.ShareURL)
+	if derr != nil {
+		return nil, derr
+	}
+	_, pwdID, stoken, items, err := drive.InspectShareFiles(ctx, sess.ShareURL, sess.SharePwd)
 	if err != nil {
 		return nil, err
 	}
@@ -1779,18 +1875,33 @@ func (s *Service) FetchShareSubtitle(ctx context.Context, sessionID string, acto
 		}
 	}
 
-	topFIDs, err := s.quark.SaveShareFiles(ctx, pwdID, stoken, sess.QuarkTmpDirFID, []quark.ShareFileItem{*target})
-	if err != nil || len(topFIDs) == 0 {
-		if err != nil {
-			return nil, err
-		}
-		return nil, domain.Errorf(domain.CodeDriverError, "转存字幕文件失败")
+	topFIDs, err := drive.SaveShareFiles(ctx, pwdID, stoken, sess.QuarkTmpDirFID, []quark.ShareFileItem{*target})
+	if err != nil {
+		return nil, err
 	}
 	saved := database.SavedPreviewFile{
-		FID:        topFIDs[0],
+		FID:        "",
 		FileName:   target.FileName,
 		Size:       target.Size,
 		IsSubtitle: true,
+	}
+	if len(topFIDs) > 0 {
+		saved.FID = topFIDs[0]
+	} else {
+		allNow, lerr := s.collectSavedFilesFrom(ctx, drive, sess.QuarkTmpDirFID, "", 0)
+		if lerr != nil {
+			return nil, lerr
+		}
+		for _, f := range allNow {
+			if f.FileName == target.FileName {
+				saved = f
+				saved.IsSubtitle = true
+				break
+			}
+		}
+		if saved.FID == "" {
+			return nil, domain.Errorf(domain.CodeDriverError, "转存字幕文件失败")
+		}
 	}
 	sess.Files = append(sess.Files, saved)
 	_ = s.db.UpdatePreviewFiles(ctx, sess.ID, sess.Files, sess.PrimaryFID)
@@ -1817,7 +1928,11 @@ func (s *Service) ListDirSubtitles(ctx context.Context, dirFID string) []CloudSu
 
 	subCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	files, err := s.collectSavedFiles(subCtx, cleanID, "", 0)
+	var lister fileLister = s.quark
+	if pan115.LooksLikeFileID(cleanID) && s.pan115 != nil && s.pan115.HasCookie() {
+		lister = s.pan115
+	}
+	files, err := s.collectSavedFilesFrom(subCtx, lister, cleanID, "", 0)
 	if err != nil {
 		return nil
 	}
@@ -1851,7 +1966,11 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 	if userID <= 0 {
 		return nil, domain.Errorf(domain.CodeAuthExpired, "请先登录后再收藏入库")
 	}
-	title, pwdID, stoken, items, err := s.quark.InspectShareFiles(ctx, req.ShareURL, req.SharePwd)
+	drive, libRootFn, _, err := s.driveForURL(req.ShareURL)
+	if err != nil {
+		return nil, err
+	}
+	title, pwdID, stoken, items, err := drive.InspectShareFiles(ctx, req.ShareURL, req.SharePwd)
 	if err != nil {
 		return nil, err
 	}
@@ -1900,8 +2019,8 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 	}
 	// 保留原夸克混淆/防和谐目录名，无混淆子目录时统一使用无语义安全目录名（不暴露明文剧名）
 	folderName := SafeQuarkFolderName(req.ShareSubPath, req.ShareURL, title)
-	targetPath := fmt.Sprintf("%s/%s/%s", s.LibraryRootPath(ctx), subType, folderName)
-	targetDirFID, err := s.quark.EnsureDirPath(ctx, targetPath)
+	targetPath := fmt.Sprintf("%s/%s/%s", libRootFn(ctx), subType, folderName)
+	targetDirFID, err := drive.EnsureDirPath(ctx, targetPath)
 	if err != nil {
 		return nil, err
 	}
@@ -1911,7 +2030,7 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 	}
 
 	reusedExistingCloud := false
-	savedAfter, err := s.collectSavedFiles(ctx, targetDirFID, "", 0)
+	savedAfter, err := s.collectSavedFilesFrom(ctx, drive, targetDirFID, "", 0)
 	if err == nil {
 		for _, ef := range savedAfter {
 			if ef.IsVideo {
@@ -1921,10 +2040,10 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 		}
 	}
 	if !reusedExistingCloud {
-		if _, err := s.quark.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, chosen, nil, items); err != nil {
+		if _, err := drive.SaveShareFilesBySubDir(ctx, pwdID, stoken, targetDirFID, req.ShareSubPath, chosen, nil, items); err != nil {
 			return nil, err
 		}
-		savedAfter, err = s.collectSavedFiles(ctx, targetDirFID, "", 0)
+		savedAfter, err = s.collectSavedFilesFrom(ctx, drive, targetDirFID, "", 0)
 		if err != nil {
 			return nil, err
 		}
@@ -2027,7 +2146,7 @@ func (s *Service) CollectShareFiles(ctx context.Context, userID int64, req Colle
 	s.autoBindDefaultSubtitles(ctx, userID, itemID, mediaType, item.Episodes, savedAfter)
 
 	var sub *database.TVSubscription
-	if mediaType == "tv" && req.EnableTracking {
+	if mediaType == "tv" && req.EnableTracking && !pan115.IsShareURL(req.ShareURL) {
 		sub = &database.TVSubscription{
 			UserID:           userID,
 			MediaItemID:      itemID,

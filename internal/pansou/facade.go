@@ -21,6 +21,7 @@ import (
 	"mooncast/internal/database"
 	"mooncast/internal/logger"
 	"mooncast/internal/netutil"
+	"mooncast/internal/pan115"
 	psconfig "mooncast/internal/pansou_core/config"
 	"mooncast/internal/pansou_core/model"
 	psplugin "mooncast/internal/pansou_core/plugin"
@@ -34,6 +35,7 @@ type SearchItem struct {
 	Password         string   `json:"password"`
 	Title            string   `json:"title"`
 	Source           string   `json:"source"`
+	PanType          string   `json:"pan_type,omitempty"`
 	Datetime         string   `json:"datetime"`
 	Tags             []string `json:"tags"`
 	Score            int      `json:"score"`
@@ -659,22 +661,24 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		f.mu.RUnlock()
 	}
 
-	resp, err := ss.Search(keyword, chans, 0, forceRefresh, "merge", "all", plugs, []string{"quark"}, nil)
+	resp, err := ss.Search(keyword, chans, 0, forceRefresh, "merge", "all", plugs, []string{"quark", "115"}, nil)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	links := resp.MergedByType["quark"]
+	links := append([]model.MergedLink{}, resp.MergedByType["quark"]...)
+	links = append(links, resp.MergedByType["115"]...)
 	items := make([]SearchItem, 0, len(links))
 	seen := make(map[string]struct{}, len(links))
 	filteredNoise := 0
 
 	for _, lk := range links {
 		u := strings.TrimSpace(lk.URL)
-		if u == "" || !strings.Contains(u, "pan.quark.cn") {
+		is115 := pan115.IsShareURL(u)
+		if u == "" || (!strings.Contains(u, "pan.quark.cn") && !is115) {
 			continue
 		}
-		key := canonicalQuarkKey(u)
+		key := canonicalShareKey(u)
 		if _, dup := seen[key]; dup {
 			continue
 		}
@@ -698,11 +702,16 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		if !lk.Datetime.IsZero() {
 			dt = lk.Datetime.Format("2006-01-02 15:04")
 		}
+		panType := "quark"
+		if is115 {
+			panType = "115"
+		}
 		items = append(items, SearchItem{
 			URL:            u,
 			Password:       strings.TrimSpace(lk.Password),
 			Title:          title,
 			Source:         lk.Source,
+			PanType:        panType,
 			Datetime:       dt,
 			Tags:           tags,
 			Score:          score,
@@ -723,7 +732,14 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 var reQuarkKey = regexp.MustCompile(`/s/([A-Za-z0-9]+)`)
 
 func canonicalQuarkKey(raw string) string {
+	return canonicalShareKey(raw)
+}
+
+func canonicalShareKey(raw string) string {
 	if m := reQuarkKey.FindStringSubmatch(raw); len(m) >= 2 {
+		if pan115.IsShareURL(raw) {
+			return "115:" + m[1]
+		}
 		return m[1]
 	}
 	return raw

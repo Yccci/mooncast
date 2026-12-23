@@ -500,6 +500,18 @@ export const api = {
       `/api/v1/settings/cookie/qr/poll?token=${encodeURIComponent(token)}`
     ),
   getQuarkProfile: () => request<QuarkProfile>('/api/v1/settings/quark/profile'),
+  update115Cookie: (cookie: string) =>
+    request<QuarkProfile>('/api/v1/settings/115/cookie', { method: 'PUT', body: JSON.stringify({ cookie }) }),
+  start115CookieQR: () =>
+    request<{ token: string; qr_image: string; qr_url?: string; expires_in?: number }>(
+      '/api/v1/settings/115/cookie/qr/start',
+      { method: 'POST' }
+    ),
+  poll115CookieQR: (token: string) =>
+    request<{ status: string; message?: string; profile?: QuarkProfile }>(
+      `/api/v1/settings/115/cookie/qr/poll?token=${encodeURIComponent(token)}`
+    ),
+  get115Profile: () => request<QuarkProfile>('/api/v1/settings/115/profile'),
   updateQuarkTV: (preferred_resolution: string, allow_dolby: boolean) =>
     request<QuarkTVStatus>('/api/v1/settings/quarktv', {
       method: 'PUT',

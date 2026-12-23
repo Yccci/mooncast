@@ -152,6 +152,7 @@ export interface SearchItem {
   password: string;
   title: string;
   source: string;
+  pan_type?: string;
   datetime: string;
   tags: string[];
   score: number;
@@ -441,6 +442,10 @@ export interface SettingsResponse {
   quark_cookie_preview: string;
   quark_cookie_status?: string;
   quark_cookie_reason?: string;
+  has_115_cookie?: boolean;
+  pan115_cookie_preview?: string;
+  pan115_cookie_status?: string;
+  pan115_cookie_reason?: string;
   quarktv: QuarkTVStatus;
   fnos_media_url?: string;
   has_fnos_cookie?: boolean;

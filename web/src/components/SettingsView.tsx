@@ -63,6 +63,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [profile, setProfile] = useState<QuarkProfile | null>(null);
   const [cookieInput, setCookieInput] = useState('');
   const [savingCookie, setSavingCookie] = useState(false);
+  const [profile115, setProfile115] = useState<QuarkProfile | null>(null);
+  const [cookie115Input, setCookie115Input] = useState('');
+  const [saving115Cookie, setSaving115Cookie] = useState(false);
 
   const [sourceOrder, setSourceOrder] = useState<string[]>([]);
   const [sourceStatus, setSourceStatus] = useState<ScraperSources | null>(null);
@@ -121,6 +124,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [cookieQrImg, setCookieQrImg] = useState('');
   const [cookieQrStatus, setCookieQrStatus] = useState('');
   const [cookieQrLoading, setCookieQrLoading] = useState(false);
+  const [cookie115QrToken, setCookie115QrToken] = useState('');
+  const [cookie115QrImg, setCookie115QrImg] = useState('');
+  const [cookie115QrStatus, setCookie115QrStatus] = useState('');
+  const [cookie115QrLoading, setCookie115QrLoading] = useState(false);
 
   const [qrToken, setQrToken] = useState('');
   const [qrImg, setQrImg] = useState('');
@@ -268,6 +275,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       if (s.has_quark_cookie) {
         api.getQuarkProfile().then(setProfile).catch(() => {});
       }
+      if (s.has_115_cookie) {
+        api.get115Profile().then(setProfile115).catch(() => {});
+      }
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '加载管理设置失败', 'error');
     }
@@ -384,6 +394,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   }, [cookieQrToken]);
 
   useEffect(() => {
+    if (!cookie115QrToken) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const pollOnce = async () => {
+      try {
+        const r = await api.poll115CookieQR(cookie115QrToken);
+        if (cancelled) return;
+        if (r.status === 'confirmed') {
+          setCookie115QrToken('');
+          setCookie115QrImg('');
+          setCookie115QrStatus('');
+          if (r.profile) setProfile115(r.profile);
+          onNotify(r.message || '扫码登录成功，115 Cookie 已更新');
+          load();
+          return;
+        }
+        if (r.status === 'expired' || r.status === 'failed') {
+          const msg = r.message || '二维码已失效，请点击刷新重新获取';
+          setCookie115QrStatus(msg);
+          setCookie115QrToken('');
+          onNotify(msg, 'error');
+          return;
+        }
+        if (r.message) setCookie115QrStatus(r.message);
+      } catch (err: unknown) {
+        if (cancelled) return;
+        setCookie115QrStatus(err instanceof Error ? err.message : '轮询扫码状态失败，请重试');
+      }
+      if (!cancelled) {
+        timer = window.setTimeout(pollOnce, 2000);
+      }
+    };
+    timer = window.setTimeout(pollOnce, 2000);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [cookie115QrToken]);
+
+  useEffect(() => {
     if (!qrToken) return;
     let cancelled = false;
     let timer: number | undefined;
@@ -460,6 +510,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       onNotify(err instanceof Error ? err.message : '获取 Cookie 登录二维码失败', 'error');
     } finally {
       setCookieQrLoading(false);
+    }
+  };
+
+  const handleSave115Cookie = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cookie115Input.trim() || saving115Cookie) return;
+    setSaving115Cookie(true);
+    try {
+      const p = await api.update115Cookie(cookie115Input.trim());
+      setProfile115(p);
+      setCookie115Input('');
+      onNotify(`115 Cookie 已验证生效（${p.nickname} · ${p.membership}）`);
+      load();
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '115 Cookie 验证失败', 'error');
+    } finally {
+      setSaving115Cookie(false);
+    }
+  };
+
+  const handleStart115CookieQR = async () => {
+    if (cookie115QrLoading) return;
+    setCookie115QrLoading(true);
+    try {
+      const res = await api.start115CookieQR();
+      setCookie115QrToken(res.token);
+      setCookie115QrImg(res.qr_image);
+      setCookie115QrStatus('请使用 115 App 扫码并确认网页登录，成功后将自动写入并校验 Cookie');
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '获取 115 登录二维码失败', 'error');
+    } finally {
+      setCookie115QrLoading(false);
     }
   };
 
@@ -743,7 +825,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         <div className="min-w-0">
           <h2 className="text-[16px] font-bold">管理员控制中心</h2>
           <p className="text-[12px] text-[var(--text-secondary)]">
-            全局夸克凭证、引擎代理与多用户权限边界管理
+            全局网盘凭证、引擎代理与多用户权限边界管理
           </p>
         </div>
 
@@ -901,6 +983,129 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 />
                 <MacButton type="submit" variant="primary" size="sm" disabled={savingCookie || !cookieInput.trim()}>
                   {savingCookie ? '验证中...' : '保存并校验'}
+                </MacButton>
+              </form>
+            </section>
+
+            <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="w-10 h-10 rounded-2xl bg-orange-500/12 text-orange-500 flex items-center justify-center shrink-0">
+                    <KeyRound className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[15px] font-semibold">115 网盘凭证</h3>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/12 text-orange-600 dark:text-orange-400">可选 · 搜片转存</span>
+                    </div>
+                    <p className="text-[12px] text-[var(--text-secondary)]">
+                      扫码或粘贴 UID/CID/SEID/KID Cookie；配置后可搜片、解析、转存预览 115 分享（系统自动定期保活）
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {profile115 && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[12px] font-medium">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {profile115.nickname} · {profile115.membership}
+                    </span>
+                  )}
+                  <MacButton size="sm" onClick={handleStart115CookieQR} disabled={cookie115QrLoading}>
+                    {cookie115QrLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <QrCode className="w-3.5 h-3.5" />
+                    )}
+                    扫码登录 115
+                  </MacButton>
+                </div>
+              </div>
+
+              {(!settings.has_115_cookie || settings.pan115_cookie_status === 'expired') && (
+                <div className="rounded-xl border border-orange-500/25 bg-orange-500/8 px-3.5 py-2.5 text-[12px] text-orange-800 dark:text-orange-200 leading-relaxed">
+                  {settings.has_115_cookie
+                    ? settings.pan115_cookie_reason || '115 Cookie 已失效，请重新扫码或粘贴。'
+                    : '未配置 115 Cookie：搜片仍会展示 115 链接，但无法转存预览与收藏入库。'}
+                </div>
+              )}
+
+              <AnimatePresence>
+                {(cookie115QrImg || cookie115QrStatus) && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0, scale: 0.98 }}
+                    animate={{ opacity: 1, height: 'auto', scale: 1 }}
+                    exit={{ opacity: 0, height: 0, scale: 0.98 }}
+                    transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="subtle-chip rounded-2xl p-4 flex flex-col sm:flex-row items-center gap-4">
+                      {cookie115QrImg && (
+                        <img
+                          src={cookie115QrImg}
+                          alt="115 Cookie QR"
+                          className="w-36 h-36 rounded-2xl bg-white p-2 shadow-sm shrink-0"
+                        />
+                      )}
+                      <div className="flex-1 text-center sm:text-left space-y-2">
+                        <div className="text-[13px] font-semibold flex items-center justify-center sm:justify-start gap-2">
+                          {cookie115QrToken && <Loader2 className="w-3.5 h-3.5 animate-spin text-orange-500" />}
+                          115 网页端扫码登录
+                        </div>
+                        <p className="text-[12px] text-[var(--text-secondary)]">{cookie115QrStatus}</p>
+                        <div className="flex items-center justify-center sm:justify-start gap-2 pt-1">
+                          <MacButton size="sm" onClick={handleStart115CookieQR} disabled={cookie115QrLoading}>
+                            <RefreshCw className={`w-3.5 h-3.5 ${cookie115QrLoading ? 'animate-spin' : ''}`} />
+                            刷新二维码
+                          </MacButton>
+                          <MacButton
+                            size="sm"
+                            onClick={() => {
+                              setCookie115QrToken('');
+                              setCookie115QrImg('');
+                              setCookie115QrStatus('');
+                            }}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            关闭
+                          </MacButton>
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {profile115 && profile115.total_bytes > 0 && (
+                <div className="subtle-chip rounded-2xl p-3.5 space-y-1.5">
+                  <div className="flex justify-between text-[12px]">
+                    <span className="text-[var(--text-secondary)]">网盘容量</span>
+                    <span className="font-medium">
+                      {formatBytes(profile115.used_bytes)} / {formatBytes(profile115.total_bytes)}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-orange-500 rounded-full"
+                      style={{ width: `${Math.min(100, (profile115.used_bytes / profile115.total_bytes) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <form onSubmit={handleSave115Cookie} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={cookie115Input}
+                  onChange={(e) => setCookie115Input(e.target.value)}
+                  placeholder={
+                    settings.has_115_cookie
+                      ? `当前已配置 (${settings.pan115_cookie_preview})，粘贴新 Cookie 可替换`
+                      : '粘贴 115 Cookie（UID=; CID=; SEID=; KID=）'
+                  }
+                  className="flex-1 subtle-chip rounded-xl px-3.5 py-2 text-[13px] outline-none"
+                />
+                <MacButton type="submit" variant="primary" size="sm" disabled={saving115Cookie || !cookie115Input.trim()}>
+                  {saving115Cookie ? '验证中...' : '保存并校验'}
                 </MacButton>
               </form>
             </section>
@@ -1236,7 +1441,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
               </form>
             </section>
 
-            {/* 4. 夸克存储路径与临时缓存池 */}
+            {/* 4. 网盘存储路径与临时缓存池 */}
             <section className="bento-card rounded-[24px] p-4 sm:p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1244,9 +1449,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     <HardDrive className="w-5 h-5" />
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-[15px] font-semibold">夸克存储路径与临时缓存池</h3>
+                    <h3 className="text-[15px] font-semibold">网盘存储路径与临时缓存池</h3>
                     <p className="text-[12px] text-[var(--text-secondary)]">
-                      路径带 / 为多级目录，不带为根目录；追更与收藏不建 u_xxx 子文件夹
+                      夸克与 115 共用这对路径，各自在对应网盘建同名目录；路径带 / 为多级目录，不带为根目录；追更与收藏不建 u_xxx 子文件夹
                     </p>
                   </div>
                 </div>
@@ -1257,7 +1462,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
 
               <form onSubmit={handleSaveSys} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">夸克临时预览路径</label>
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">临时预览路径</label>
                   <input
                     value={tmpQuarkPath}
                     onChange={(e) => setTmpQuarkPath(e.target.value)}
@@ -1266,7 +1471,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">夸克追更与收藏根路径</label>
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">追更与收藏根路径</label>
                   <input
                     value={libraryQuarkPath}
                     onChange={(e) => setLibraryQuarkPath(e.target.value)}

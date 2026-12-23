@@ -135,6 +135,9 @@ func main() {
 	roomHub := room.NewHub(logOut)
 	subSvc := subtitle.NewService(db, dataDir, logOut)
 	handler := server.NewHandler(db, dataDir, auth, qClient, tvSvc, playSvc, psFacade, doubanSvc, scraperSvc, lcSvc, trSvc, subSvc, roomHub, logMgr, logOut)
+	if p115 := handler.Pan115(); p115 != nil {
+		p115.StartCookieKeepalive(ctx)
+	}
 	router := server.NewRouter(handler)
 
 	srv := &http.Server{

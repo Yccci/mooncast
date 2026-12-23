@@ -28,6 +28,7 @@ import (
 	"mooncast/internal/lifecycle"
 	"mooncast/internal/logger"
 	"mooncast/internal/netutil"
+	"mooncast/internal/pan115"
 	"mooncast/internal/pansou"
 	"mooncast/internal/quark"
 	"mooncast/internal/room"
@@ -50,6 +51,7 @@ type Handler struct {
 	dataDir                  string
 	auth                     *Auth
 	quark                    *quark.Client
+	pan115                   *pan115.Client
 	tv                       *quark.TVService
 	play                     *quark.PlayService
 	pansou                   *pansou.Facade
@@ -100,11 +102,29 @@ func NewHandler(
 			ipLim.LogSecurityEvent(ip, user, reason, path, "强制登录模式拦截未登录访问", detail, false)
 		})
 	}
+	var p115 *pan115.Client
+	if db != nil {
+		c, err := pan115.NewClient(db, log)
+		if err != nil {
+			if log != nil {
+				log.Warn("初始化 115 客户端失败", "err", err)
+			}
+		} else {
+			p115 = c
+			if lc != nil {
+				lc.SetPan115(c)
+			}
+			if play != nil {
+				play.SetPan115(c)
+			}
+		}
+	}
 	return &Handler{
 		db:           db,
 		dataDir:      dataDir,
 		auth:         auth,
 		quark:        q,
+		pan115:       p115,
 		tv:           tv,
 		play:         play,
 		pansou:       ps,
@@ -710,7 +730,7 @@ func (h *Handler) inspectShare(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if isDeadQuarkShareError(err) {
 			h.pansou.MarkLinkInvalid(body.ShareURL, body.SharePwd, err.Error())
-			writeJSONError(w, http.StatusGone, "share_invalid", "该夸克分享链接已失效或被取消，已自动标记过滤")
+			writeJSONError(w, http.StatusGone, "share_invalid", "该分享链接已失效或被取消，已自动标记过滤")
 			return
 		}
 		writeAppErr(w, err)
@@ -727,7 +747,7 @@ func (h *Handler) inspectShare(w http.ResponseWriter, r *http.Request) {
 		h.pansou.MarkLinkInvalid(body.ShareURL, body.SharePwd, "未检测到视频文件")
 	}
 	if h.logMgr != nil {
-		h.logMgr.LogAction("搜片验活", actorOf(r), "解析夸克分享目录", "ip="+clientIPOf(r)+" share="+formatShareShort(body.ShareURL, "")+" files="+strconv.Itoa(len(res.Files)))
+		h.logMgr.LogAction("搜片验活", actorOf(r), "解析网盘分享目录", "ip="+clientIPOf(r)+" share="+formatShareShort(body.ShareURL, "")+" files="+strconv.Itoa(len(res.Files)))
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -783,7 +803,7 @@ func (h *Handler) preparePreview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if isDeadQuarkShareError(err) {
 			h.pansou.MarkLinkInvalid(req.ShareURL, req.SharePwd, err.Error())
-			writeJSONError(w, http.StatusGone, "share_invalid", "该夸克分享链接已失效或被取消，已自动标记过滤")
+			writeJSONError(w, http.StatusGone, "share_invalid", "该分享链接已失效或被取消，已自动标记过滤")
 			return
 		}
 		writeAppErr(w, err)
@@ -2911,36 +2931,49 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	fnosTok := fnos.NormalizeCookieToken(all["fnos_cookie"])
 
-	ckStatus, ckReason := h.quark.CookieHealth()
+	ckStatus, ckReason := "missing", "尚未配置夸克 Cookie"
+	if h.quark != nil {
+		ckStatus, ckReason = h.quark.CookieHealth()
+	}
+	p115ck, p115status, p115reason, p115preview := "", "missing", "尚未配置 115 Cookie", ""
+	if h.pan115 != nil {
+		p115ck = h.pan115.CurrentCookie()
+		p115status, p115reason = h.pan115.CookieHealth()
+		p115preview = pan115.CookiePreview(p115ck)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"admin_username":       all["admin_username"],
-		"allow_register":       all["allow_register"] != "0",
-		"require_login":        all["require_login"] == "1" || strings.EqualFold(strings.TrimSpace(all["require_login"]), "true"),
-		"guest_search_enabled": strings.TrimSpace(all["guest_search_enabled"]) != "0" && !strings.EqualFold(strings.TrimSpace(all["guest_search_enabled"]), "false"),
-		"tmp_quark_path":       all["tmp_quark_path"],
-		"library_quark_path":   all["library_quark_path"],
-		"guest_hourly_limit":   all["guest_hourly_limit"],
-		"guest_daily_limit":    all["guest_daily_limit"],
-		"guest_max_concurrent": all["guest_max_concurrent"],
-		"guest_max_resolution": all["guest_max_resolution"],
-		"preview_cache_hours":  all["preview_cache_hours"],
-		"preview_cache_max_gb": all["preview_cache_max_gb"],
-		"has_quark_cookie":     ck != "",
-		"quark_cookie_preview": ckPreview,
-		"quark_cookie_status":  ckStatus,
-		"quark_cookie_reason":  ckReason,
-		"quarktv":              tvStatus,
-		"fnos_media_url":       all["fnos_media_url"],
-		"has_fnos_cookie":      fnosTok != "",
-		"fnos_cookie_preview":  fnos.MaskCookie(fnosTok),
-		"tmdb_api_key_preview": tmdbPreview,
-		"scraper_source_order": scraper.SourceOrder(all["scraper_source_order"]),
-		"has_tmdb_key":         tmdbKey != "",
-		"tmdb_api_host":        all["tmdb_api_host"],
-		"tmdb_image_host":      all["tmdb_image_host"],
-		"tmdb_language":        all["tmdb_language"],
-		"tmdb_proxy_url":       all["tmdb_proxy_url"],
+		"admin_username":        all["admin_username"],
+		"allow_register":        all["allow_register"] != "0",
+		"require_login":         all["require_login"] == "1" || strings.EqualFold(strings.TrimSpace(all["require_login"]), "true"),
+		"guest_search_enabled":  strings.TrimSpace(all["guest_search_enabled"]) != "0" && !strings.EqualFold(strings.TrimSpace(all["guest_search_enabled"]), "false"),
+		"tmp_quark_path":        all["tmp_quark_path"],
+		"library_quark_path":    all["library_quark_path"],
+		"has_115_cookie":        p115ck != "",
+		"pan115_cookie_preview": p115preview,
+		"pan115_cookie_status":  p115status,
+		"pan115_cookie_reason":  p115reason,
+		"guest_hourly_limit":    all["guest_hourly_limit"],
+		"guest_daily_limit":     all["guest_daily_limit"],
+		"guest_max_concurrent":  all["guest_max_concurrent"],
+		"guest_max_resolution":  all["guest_max_resolution"],
+		"preview_cache_hours":   all["preview_cache_hours"],
+		"preview_cache_max_gb":  all["preview_cache_max_gb"],
+		"has_quark_cookie":      ck != "",
+		"quark_cookie_preview":  ckPreview,
+		"quark_cookie_status":   ckStatus,
+		"quark_cookie_reason":   ckReason,
+		"quarktv":               tvStatus,
+		"fnos_media_url":        all["fnos_media_url"],
+		"has_fnos_cookie":       fnosTok != "",
+		"fnos_cookie_preview":   fnos.MaskCookie(fnosTok),
+		"tmdb_api_key_preview":  tmdbPreview,
+		"scraper_source_order":  scraper.SourceOrder(all["scraper_source_order"]),
+		"has_tmdb_key":          tmdbKey != "",
+		"tmdb_api_host":         all["tmdb_api_host"],
+		"tmdb_image_host":       all["tmdb_image_host"],
+		"tmdb_language":         all["tmdb_language"],
+		"tmdb_proxy_url":        all["tmdb_proxy_url"],
 		"log_retention_days": func() string {
 			if v := strings.TrimSpace(all["log_retention_days"]); v != "" {
 				return v
@@ -3298,6 +3331,8 @@ func isDeadQuarkShareError(err error) bool {
 	for _, pat := range []string{
 		"41004", "41010", "41011", "41012",
 		"好友已取消", "分享链接已过期", "分享不存在", "分享链接无效", "违规已失效",
+		"分享已过期", "分享的文件已被删除", "分享的文件已被取消", "访问码错误",
+		"分享已取消", "分享码错误", "提取码错误", "需要访问码",
 	} {
 		if strings.Contains(msg, pat) {
 			return true
