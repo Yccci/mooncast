@@ -999,99 +999,25 @@ func (h *Handler) stream302(w http.ResponseWriter, r *http.Request) {
 	route, err := h.play.Serve302WithRoute(w, r, fid, res, mode)
 	if err != nil {
 		if h.logMgr != nil {
+			stage := route.Stage
+			if stage == "" {
+				stage = "server_302"
+			}
 			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
 				Level:        "ERROR",
-				Stage:        "server_302",
+				Stage:        stage,
 				IP:           r.RemoteAddr,
 				FileID:       fid,
 				Resolution:   res,
 				Format:       mode,
+				Provider:     route.Provider,
+				LinkSource:   route.LinkSource,
+				UpstreamHost: route.TargetHost,
 				ErrorMessage: err.Error(),
 				UserAgent:    r.UserAgent(),
 			})
 		}
 		writeAppErr(w, err)
-		return
-	}
-	h.recordPlaybackLog(r, fid, "", "", route)
-}
-
-func (h *Handler) streamOriginal(w http.ResponseWriter, r *http.Request) {
-	fid := chi.URLParam(r, "fid")
-	token := r.URL.Query().Get("token")
-	if !h.play.VerifyToken(r.Context(), fid, token) {
-		if h.logMgr != nil {
-			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
-				Level:        "WARN",
-				Stage:        "server_original",
-				IP:           r.RemoteAddr,
-				FileID:       fid,
-				ErrorMessage: "播放凭证无效或已过期",
-				UserAgent:    r.UserAgent(),
-			})
-		}
-		writeJSONError(w, http.StatusUnauthorized, "invalid_stream_token", "播放凭证无效或已过期")
-		return
-	}
-	route, err := h.play.ServeOriginalProxyWithRoute(w, r, fid)
-	if err != nil {
-		if r.Context().Err() != nil {
-			return
-		}
-		if h.logMgr != nil {
-			stage := route.Stage
-			if stage == "" {
-				stage = "server_original"
-			}
-			format := route.Format
-			if format == "" {
-				format = "original"
-			}
-			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
-				Level:            "ERROR",
-				Stage:            stage,
-				IP:               r.RemoteAddr,
-				FileID:           fid,
-				Format:           format,
-				Provider:         route.Provider,
-				LinkSource:       route.LinkSource,
-				HTTPStatus:       route.UpstreamStatus,
-				UpstreamHost:     route.TargetHost,
-				RequestMethod:    route.RequestMethod,
-				RequestRange:     route.RequestRange,
-				ResponseType:     route.ResponseType,
-				DurationMS:       route.DurationMS,
-				BytesTransferred: route.BytesTransferred,
-				Attempts:          route.Attempts,
-				ErrorMessage:     err.Error(),
-				UserAgent:        r.UserAgent(),
-			})
-		}
-		writeAppErr(w, err)
-		return
-	}
-	if route.TransferError != "" {
-		if h.logMgr != nil {
-			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
-				Level:            "ERROR",
-				Stage:            route.Stage,
-				IP:               r.RemoteAddr,
-				FileID:           fid,
-				Format:           route.Format,
-				Provider:         route.Provider,
-				LinkSource:       route.LinkSource,
-				HTTPStatus:       route.UpstreamStatus,
-				UpstreamHost:     route.TargetHost,
-				RequestMethod:    route.RequestMethod,
-				RequestRange:     route.RequestRange,
-				ResponseType:     route.ResponseType,
-				DurationMS:       route.DurationMS,
-				BytesTransferred: route.BytesTransferred,
-				Attempts:          route.Attempts,
-				ErrorMessage:     route.TransferError,
-				UserAgent:        r.UserAgent(),
-			})
-		}
 		return
 	}
 	h.recordPlaybackLog(r, fid, "", "", route)

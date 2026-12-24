@@ -1,5 +1,6 @@
 package com.mooncast.player.track
 
+import com.mooncast.player.BuildConfig
 import com.mooncast.player.TrackItem
 import com.mooncast.player.TrackKind
 import java.util.Locale
@@ -15,6 +16,7 @@ import java.util.Locale
 object TrackFormatter {
 
     const val UNSUPPORTED_HINT = "需切 MPV"
+    const val LEGACY_UNSUPPORTED_HINT = "当前播放器不支持"
 
     private val ISO_CODE = Regex("^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]+)*$")
     private val PREFERENCE_KEYWORDS = listOf(
@@ -129,8 +131,9 @@ object TrackFormatter {
 
     fun withUnsupportedHint(displayName: String): String {
         val trimmed = displayName.trim()
-        if (trimmed.contains(UNSUPPORTED_HINT)) return trimmed
-        return "$trimmed $UNSUPPORTED_HINT"
+        val hint = if (BuildConfig.HAS_MPV) UNSUPPORTED_HINT else LEGACY_UNSUPPORTED_HINT
+        if (trimmed.contains(hint)) return trimmed
+        return "$trimmed $hint"
     }
 
     fun isMeaningfulLabel(label: String?, language: String = ""): Boolean {

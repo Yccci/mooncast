@@ -341,16 +341,10 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 		}
 
 		if orig == nil && p.is115FID(fid) {
+			// Both native and web playback receive only a file-scoped CDN URL.
+			// The browser follows a short-lived 302; video bytes never pass through NAS.
 			var dlInfo *domain.DownloadInfo
-			if nativeClient {
-				// Preview, library and room flows all converge here. This returns
-				// only a file-scoped CDN link and non-secret headers, never account cookies.
-				dlInfo, dlErr = p.pan115.ResolveNativeDownload(ctx, fid)
-			} else {
-				// Use the same OpenList-compatible Chrome downurl-first resolver
-				// as the subsequent server-side stream request.
-				dlInfo, dlErr = p.pan115.ResolveProxyDownload(ctx, fid, clientUA)
-			}
+			dlInfo, dlErr = p.pan115.ResolveNativeDownload(ctx, fid)
 			if dlErr == nil && dlInfo != nil {
 				if fileName == "" && dlInfo.FileName != "" {
 					fileName = dlInfo.FileName
@@ -372,32 +366,15 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 						DirectURL:      dlInfo.URL,
 						DirectHeaders:  headers,
 					}
-					// No Stream302URL or proxy URL: native playback must not fall back to NAS.
 				} else {
 					orig = &OriginalStream{
 						WebPlayable:    isWebPlayableContainer(fileName),
-						DirectNoCookie: false,
-						Stream302URL:   fmt.Sprintf("/api/v1/stream/original/%s?token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
+						DirectNoCookie: true,
+						Stream302URL: fmt.Sprintf(
+							"/api/v1/stream/302/%s?mode=original&token=%s",
+							url.PathEscape(fid), url.QueryEscape(tok),
+						),
 					}
-				}
-			}
-		} else if orig == nil && p.client != nil && !nativeClient {
-			var dlInfo *domain.DownloadInfo
-			dlInfo, dlErr = p.client.ResolveDownload(ctx, fid, clientUA)
-			if dlErr == nil && dlInfo != nil {
-				if fileName == "" && dlInfo.FileName != "" {
-					fileName = dlInfo.FileName
-					ext = strings.TrimPrefix(strings.ToLower(filepath.Ext(fileName)), ".")
-				}
-				if fileSize == 0 && dlInfo.Size > 0 {
-					fileSize = dlInfo.Size
-				}
-				orig = &OriginalStream{
-					URL:            "",
-					Headers:        nil,
-					WebPlayable:    isWebPlayableContainer(fileName),
-					DirectNoCookie: false,
-					Stream302URL:   fmt.Sprintf("/api/v1/stream/original/%s?token=%s", url.PathEscape(fid), url.QueryEscape(tok)),
 				}
 			}
 		}
@@ -517,28 +494,59 @@ func (p *PlayService) Serve302(w http.ResponseWriter, r *http.Request, fid, reso
 func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, fid, resolution, mode string) (StreamRouteInfo, error) {
 	ctx := r.Context()
 	if strings.EqualFold(mode, "original") {
+		var dl *domain.DownloadInfo
+		var provider string
 		if p.is115FID(fid) {
-			return p.ServeOriginalProxyWithRoute(w, r, fid)
-		}
-		if p.tv != nil {
-			if dl, err := p.tv.ResolveOriginalDownload(ctx, fid); err == nil && dl != nil && strings.TrimSpace(dl.URL) != "" {
-				redirectURL := normalizeRedirectScheme(dl.URL, isHTTPSRequest(r))
-				writeDynamicRedirectHeaders(w.Header())
-				http.Redirect(w, r, redirectURL, http.StatusFound)
-				ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
-				if ext == "" {
-					ext = "original"
-				}
-				return StreamRouteInfo{
-					LinkKind:   "直连",
-					DetailKind: "302 原画",
-					Resolution: "original",
-					Format:     ext,
-					TargetHost: targetHostOf(redirectURL),
-				}, nil
+			provider = "115"
+			if err := p.require115Client(fid); err != nil {
+				return StreamRouteInfo{Provider: provider, Stage: "resolve_115"}, err
+			}
+			var err error
+			dl, err = p.pan115.ResolveNativeDownload(ctx, fid)
+			if err != nil {
+				return StreamRouteInfo{Provider: provider, Stage: "resolve_115"}, sanitizeErrURL(err)
+			}
+		} else {
+			provider = "quark"
+			if p.tv == nil {
+				return StreamRouteInfo{Provider: provider, Stage: "resolve_quark"},
+					domain.Errorf(domain.CodeInternal, "夸克 TV 直连服务未初始化")
+			}
+			var err error
+			dl, err = p.tv.ResolveOriginalDownload(ctx, fid)
+			if err != nil {
+				return StreamRouteInfo{Provider: provider, Stage: "resolve_quark"}, sanitizeErrURL(err)
 			}
 		}
-		return p.ServeOriginalProxyWithRoute(w, r, fid)
+		if dl == nil || strings.TrimSpace(dl.URL) == "" {
+			return StreamRouteInfo{
+				Provider: provider,
+				Stage:    "resolve_" + provider,
+			}, domain.Errorf(domain.CodeDriverError, "%s 未返回可直连的原画地址", provider)
+		}
+		redirectURL := normalizeRedirectScheme(dl.URL, isHTTPSRequest(r))
+		writeDynamicRedirectHeaders(w.Header())
+		http.Redirect(w, r, redirectURL, http.StatusFound)
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
+		if ext == "" {
+			ext = "original"
+		}
+		detail := "夸克 302 原画"
+		stage := "redirect_quark"
+		if provider == "115" {
+			detail = "115 302 原画"
+			stage = "redirect_115"
+		}
+		return StreamRouteInfo{
+			LinkKind:   "直连",
+			DetailKind: detail,
+			Resolution: "original",
+			Format:     ext,
+			Provider:   provider,
+			Stage:      stage,
+			LinkSource: dl.Source,
+			TargetHost: targetHostOf(redirectURL),
+		}, nil
 	}
 
 	if p.tv == nil {
@@ -590,201 +598,6 @@ func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, 
 		Format:     fmtTag,
 		TargetHost: targetHostOf(redirectURL),
 	}, nil
-}
-
-// ServeOriginalProxy 在服务端代持管理员 Cookie 代理原画文件流（支持 Range 206 透传），避免向客户端泄露 Cookie。
-func (p *PlayService) ServeOriginalProxy(w http.ResponseWriter, r *http.Request, fid string) error {
-	_, err := p.ServeOriginalProxyWithRoute(w, r, fid)
-	return err
-}
-
-func (p *PlayService) ServeOriginalProxyWithRoute(w http.ResponseWriter, r *http.Request, fid string) (StreamRouteInfo, error) {
-	ctx := r.Context()
-	started := time.Now()
-	provider := "quark"
-	if p.is115FID(fid) {
-		provider = "115"
-	}
-	detailKind := "夸克 Cookie 原画流"
-	if provider == "115" {
-		detailKind = "115 CDN 原画流"
-	}
-	route := StreamRouteInfo{
-		LinkKind:      "NAS代理",
-		DetailKind:    detailKind,
-		Resolution:    "original",
-		Provider:      provider,
-		Stage:         "resolve_" + provider,
-		RequestMethod: r.Method,
-		RequestRange:  strings.TrimSpace(r.Header.Get("Range")),
-	}
-	setElapsed := func() {
-		route.DurationMS = time.Since(started).Milliseconds()
-	}
-	var dl *domain.DownloadInfo
-	var err error
-	if provider == "115" {
-		if err = p.require115Client(fid); err == nil {
-			dl, err = p.pan115.ResolveProxyDownload(ctx, fid, clientUA)
-		}
-	} else if p.client != nil {
-		dl, err = p.client.ResolveDownload(ctx, fid, clientUA)
-	} else {
-		err = domain.Errorf(domain.CodeInternal, "夸克网盘客户端未初始化")
-	}
-	if err != nil {
-		setElapsed()
-		return route, sanitizeErrURL(err)
-	}
-	if dl == nil || strings.TrimSpace(dl.URL) == "" {
-		setElapsed()
-		if provider == "115" {
-			return route, domain.Errorf(domain.CodeDriverError, "115 未返回原画下载链接")
-		}
-		return route, domain.Errorf(domain.CodeDriverError, "夸克未返回原画下载链接")
-	}
-	route.LinkSource = dl.Source
-	if route.LinkSource == "" {
-		route.LinkSource = "download"
-	}
-	if dl.FallbackReason != "" {
-		route.Attempts = dl.FallbackReason + " -> " + route.LinkSource
-	}
-	route.Format = strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
-	if route.Format == "" {
-		route.Format = "original"
-	}
-	route.TargetHost = targetHostOf(dl.URL)
-	route.Stage = "upstream_" + provider
-
-	doDownload := func(info *domain.DownloadInfo) (*http.Response, error) {
-		req, reqErr := http.NewRequestWithContext(ctx, r.Method, info.URL, nil)
-		if reqErr != nil {
-			return nil, reqErr
-		}
-		for k, vals := range info.Headers {
-			for _, v := range vals {
-				req.Header.Add(k, v)
-			}
-		}
-		if rng := strings.TrimSpace(r.Header.Get("Range")); rng != "" {
-			req.Header.Set("Range", rng)
-		}
-		if ifRange := strings.TrimSpace(r.Header.Get("If-Range")); ifRange != "" {
-			req.Header.Set("If-Range", ifRange)
-		}
-		req.Header.Set("Accept-Encoding", "identity")
-		return p.getStreamClient().Do(req)
-	}
-
-	resp, err := doDownload(dl)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			setElapsed()
-			return route, nil
-		}
-		setElapsed()
-		return route, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(err))
-	}
-	setResponseDiagnostics := func(response *http.Response) {
-		if response == nil {
-			return
-		}
-		route.UpstreamStatus = response.StatusCode
-		route.ResponseType = response.Header.Get("Content-Type")
-		if response.Request != nil && response.Request.URL != nil {
-			route.TargetHost = response.Request.URL.Hostname()
-		}
-	}
-	setResponseDiagnostics(resp)
-
-	// A 115 Chrome downurl can be rejected independently of the older web
-	// download URL. Retry that one case with the legacy endpoint, preserving
-	// the same Range and server-held Cookie headers.
-	if provider == "115" && resp.StatusCode == http.StatusForbidden && dl.Source == "chrome/downurl" {
-		resp.Body.Close()
-		route.Attempts = "chrome/downurl:403"
-		fallback, fallbackErr := p.pan115.ResolveDownload(ctx, fid, clientUA)
-		switch {
-		case fallbackErr != nil:
-			route.Attempts += ";files/download:resolve_error"
-			setElapsed()
-			return route, domain.Errorf(domain.CodeDriverError, "115 Chrome 下载直链返回 HTTP 403，备用 files/download 取链失败：%v", sanitizeErrURL(fallbackErr))
-		case fallback == nil || strings.TrimSpace(fallback.URL) == "":
-			route.Attempts += ";files/download:no_url"
-			setElapsed()
-			return route, domain.Errorf(domain.CodeDriverError, "115 Chrome 下载直链返回 HTTP 403，备用 files/download 未返回直链")
-		case fallback.URL == dl.URL:
-			route.Attempts += ";files/download:same_url"
-			setElapsed()
-			return route, domain.Errorf(domain.CodeDriverError, "115 原画 CDN 请求失败 HTTP 403，备用下载地址与主地址相同")
-		default:
-			fallbackResp, fallbackErr := doDownload(fallback)
-			if fallbackErr != nil {
-				route.Attempts += ";files/download:request_error"
-				setElapsed()
-				if errors.Is(fallbackErr, context.Canceled) || ctx.Err() != nil {
-					return route, nil
-				}
-				return route, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(fallbackErr))
-			}
-			dl = fallback
-			resp = fallbackResp
-			route.LinkSource = "chrome/downurl -> " + firstNonEmptySource(fallback.Source, "files/download")
-			route.Attempts += ";files/download:" + strconv.Itoa(fallbackResp.StatusCode)
-			setResponseDiagnostics(resp)
-		}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		setElapsed()
-		if provider == "115" {
-			return route, domain.Errorf(domain.CodeDriverError, "115 原画 CDN 拉取失败 HTTP %d", resp.StatusCode)
-		}
-		return route, domain.Errorf(domain.CodeDriverError, "夸克原画拉取失败 HTTP %d", resp.StatusCode)
-	}
-
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		w.Header().Set("Content-Type", ct)
-	} else {
-		w.Header().Set("Content-Type", "application/octet-stream")
-	}
-	if cl := resp.Header.Get("Content-Length"); cl != "" {
-		w.Header().Set("Content-Length", cl)
-	}
-	if cr := resp.Header.Get("Content-Range"); cr != "" {
-		w.Header().Set("Content-Range", cr)
-	}
-	if ar := resp.Header.Get("Accept-Ranges"); ar != "" {
-		w.Header().Set("Accept-Ranges", ar)
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.WriteHeader(resp.StatusCode)
-
-	if r.Method != http.MethodHead {
-		n, copyErr := io.Copy(w, resp.Body)
-		route.BytesTransferred = n
-		if copyErr != nil && ctx.Err() == nil {
-			route.TransferError = sanitizeErrURL(copyErr).Error()
-		}
-	}
-	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(dl.FileName)), ".")
-	if ext == "" {
-		ext = "original"
-	}
-	route.Format = ext
-	setElapsed()
-	return route, nil
-}
-
-func firstNonEmptySource(source, fallback string) string {
-	if strings.TrimSpace(source) != "" {
-		return source
-	}
-	return fallback
 }
 
 func m3u8CacheKey(fid, wantRes string, wantHTTPS bool) string {
@@ -1046,7 +859,7 @@ func (p *PlayService) ServeM3U8ManifestWithRoute(w http.ResponseWriter, r *http.
 		}
 	}
 	route := StreamRouteInfo{
-		LinkKind:   "NAS代理",
+		LinkKind:   "HLS同源代理",
 		DetailKind: "M3U8分片转发",
 		Resolution: wantRes,
 		Format:     "m3u8",

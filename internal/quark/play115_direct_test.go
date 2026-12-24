@@ -72,8 +72,10 @@ func Test115NativeOriginalUsesDirectURLWithoutAccountCookie(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if web.Original == nil || web.Original.DirectURL != "" || !strings.HasPrefix(web.Original.Stream302URL, "/api/v1/stream/original/") {
-		t.Fatal("existing web behavior must stay unchanged")
+	if web.Original == nil || web.Original.DirectURL != "" || !web.Original.DirectNoCookie ||
+		!strings.HasPrefix(web.Original.Stream302URL, "/api/v1/stream/302/") ||
+		!strings.Contains(web.Original.Stream302URL, "mode=original") {
+		t.Fatal("web playback must use a direct 302 URL and must not expose a NAS proxy endpoint")
 	}
 	if chromeCalls != 2 || webCalls != 2 {
 		t.Fatalf("web 115 playback must use the same Chrome-first resolver, got chrome=%d web=%d", chromeCalls, webCalls)
@@ -105,21 +107,13 @@ func Test115NativeOriginalDoesNotFallBackToNASOnResolutionFailure(t *testing.T) 
 	if err == nil || res != nil {
 		t.Fatal("115 native direct resolution failure must not return a NAS stream")
 	}
+	webRes, webErr := p.ResolvePlayWithHint(context.Background(), "123456789012", "web", "", "video.mkv", 1024)
+	if webErr == nil || webRes != nil {
+		t.Fatal("115 web direct resolution failure must not return a NAS proxy stream")
+	}
 }
 
-
-func Test115WebOriginalUses115ResolverAndReportsCDN403(t *testing.T) {
-	var sawCookie, sawRange, sawUA bool
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawCookie = strings.Contains(r.Header.Get("Cookie"), "UID=u")
-		sawRange = r.Header.Get("Range") == "bytes=0-1023"
-		sawUA = strings.Contains(r.Header.Get("User-Agent"), "115Browser")
-		w.Header().Set("Content-Type", "text/html")
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = io.WriteString(w, "forbidden")
-	}))
-	defer upstream.Close()
-
+func Test115WebOriginalUsesDirect302WithoutNASProxy(t *testing.T) {
 	c, err := pan115.NewClient(nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +121,8 @@ func Test115WebOriginalUses115ResolverAndReportsCDN403(t *testing.T) {
 	if err := c.SetCookie(context.Background(), "UID=u; CID=c; SEID=s; KID=k"); err != nil {
 		t.Fatal(err)
 	}
+	const fid = "3590377961104082381"
+	const cdn = "https://cdn.115.com/episode.mkv?token=short-lived"
 	var chromeCalls, webCalls int
 	c.SetHTTPClient(&http.Client{Transport: pan115DirectTestTransport(func(r *http.Request) (*http.Response, error) {
 		var body string
@@ -138,7 +134,7 @@ func Test115WebOriginalUses115ResolverAndReportsCDN403(t *testing.T) {
 			body = `{"state":false,"error":"test Chrome resolver fallback"}`
 		case "/files/download":
 			webCalls++
-			body = `{"state":true,"file_url":"` + upstream.URL + `/video.mkv","file_name":"episode.mkv","file_size":1024}`
+			body = `{"state":true,"file_url":"` + cdn + `","file_name":"episode.mkv","file_size":1024}`
 		default:
 			t.Fatalf("unexpected 115 API path: %s", r.URL.Path)
 		}
@@ -149,55 +145,44 @@ func Test115WebOriginalUses115ResolverAndReportsCDN403(t *testing.T) {
 			Request:    r,
 		}, nil
 	})})
-
-	p := NewPlayService(newTestQuarkClientForServer(upstream), nil)
+	p := NewPlayService(nil, nil)
 	p.SetPan115(c)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/original/3590377961104082381", nil)
-	req.Header.Set("Range", "bytes=0-1023")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/302/"+fid+"?mode=original", nil)
 	rec := httptest.NewRecorder()
-	route, err := p.ServeOriginalProxyWithRoute(rec, req, "3590377961104082381")
-	if err == nil || !strings.Contains(err.Error(), "115 原画 CDN 拉取失败 HTTP 403") {
-		t.Fatalf("expected provider-specific 115 403 error, got %v", err)
+	route, err := p.Serve302WithRoute(rec, req, fid, "", "original")
+	if err != nil {
+		t.Fatalf("expected direct 302 redirect, got %v", err)
 	}
-	if strings.Contains(err.Error(), "夸克") {
-		t.Fatalf("115 error must not be mislabeled as Quark: %v", err)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != cdn {
+		t.Fatalf("expected direct CDN redirect, status=%d location=%q", rec.Code, rec.Header().Get("Location"))
 	}
-	if route.Provider != "115" || route.Stage != "upstream_115" {
-		t.Fatalf("incorrect provider/stage diagnostics: %+v", route)
-	}
-	if route.UpstreamStatus != http.StatusForbidden || route.ResponseType != "text/html" {
-		t.Fatalf("missing upstream response diagnostics: %+v", route)
-	}
-	if route.RequestRange != "bytes=0-1023" || route.RequestMethod != http.MethodGet {
-		t.Fatalf("missing request diagnostics: %+v", route)
-	}
-	if route.LinkSource != "files/download" || route.TargetHost == "" {
-		t.Fatalf("missing selected download route: %+v", route)
-	}
-	if !strings.Contains(route.Attempts, "chrome/downurl:resolve_error") {
-		t.Fatalf("missing resolver fallback diagnostics: %+v", route)
+	if route.LinkKind != "直连" || route.Provider != "115" || route.Stage != "redirect_115" || route.TargetHost != "cdn.115.com" {
+		t.Fatalf("incorrect direct route diagnostics: %+v", route)
 	}
 	if chromeCalls != 1 || webCalls != 1 {
-		t.Fatalf("expected Chrome endpoint then legacy fallback, got chrome=%d web=%d", chromeCalls, webCalls)
-	}
-	if !sawCookie || !sawRange || !sawUA {
-		t.Fatalf("115 CDN request headers missing: cookie=%v range=%v ua=%v", sawCookie, sawRange, sawUA)
+		t.Fatalf("expected Chrome-first link resolution without CDN proxy request, got chrome=%d web=%d", chromeCalls, webCalls)
 	}
 }
 
-func Test115MissingCookieNeverFallsThroughToQuark(t *testing.T) {
+func Test115OriginalDirectRedirectRequires115Cookie(t *testing.T) {
 	c, err := pan115.NewClient(nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := NewPlayService(&Client{http: http.DefaultClient}, nil)
 	p.SetPan115(c)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/original/3590377961104082381", nil)
-	route, err := p.ServeOriginalProxyWithRoute(httptest.NewRecorder(), req, "3590377961104082381")
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/302/3590377961104082381?mode=original", nil)
+	_, err = p.Serve302WithRoute(httptest.NewRecorder(), req, "3590377961104082381", "", "original")
 	if err == nil || !strings.Contains(err.Error(), "115 Cookie") {
 		t.Fatalf("expected explicit 115 Cookie error, got %v", err)
 	}
-	if route.Provider != "115" || route.Stage != "resolve_115" {
-		t.Fatalf("numeric ID was not kept on the 115 path: %+v", route)
+}
+
+func TestQuarkOriginalWithoutDirectTVLinkDoesNotProxyThroughNAS(t *testing.T) {
+	p := NewPlayService(&Client{http: http.DefaultClient}, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/302/fid_123?mode=original", nil)
+	_, err := p.Serve302WithRoute(httptest.NewRecorder(), req, "fid_123", "", "original")
+	if err == nil || !strings.Contains(err.Error(), "TV 直连服务未初始化") {
+		t.Fatalf("expected fail-closed direct-link error instead of NAS proxy, got %v", err)
 	}
 }

@@ -31,7 +31,11 @@ class AppUpdateManager(
         .followRedirects(true)
         .build()
 ) {
-    private val flavorKey: String = if (BuildConfig.IS_TV) "tv" else "mobile"
+    private val flavorKey: String = when {
+        BuildConfig.IS_LEGACY_TV -> "tv_legacy"
+        BuildConfig.IS_TV -> "tv"
+        else -> "mobile"
+    }
 
     suspend fun check(manual: Boolean): UpdateCheckResult = withContext(Dispatchers.IO) {
         val currentCode = BuildConfig.VERSION_CODE
@@ -208,7 +212,8 @@ class AppUpdateManager(
         }
         return JSONObject()
             .put("mobile", node(pickApk("mooncast-mobile-")))
-            .put("tv", node(pickApk("mooncast-tv-")))
+            .put("tv", node(pickApk("mooncast-tv-v")))
+            .put("tv_legacy", node(pickApk("mooncast-legacy-tv-v")))
             .toString()
     }
 

@@ -67,6 +67,8 @@ android {
     defaultConfig {
         applicationId = "com.mooncast.android"
         minSdk = 26
+        missingDimensionStrategy("engine", "standard")
+        buildConfigField("boolean", "IS_LEGACY_TV", "false")
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
@@ -96,6 +98,22 @@ android {
             buildConfigField("boolean", "IS_TV", "true")
             resValue("string", "app_name", "月映 TV")
         }
+        create("tvLegacy") {
+            dimension = "device"
+            applicationIdSuffix = ".tv.legacy"
+            minSdk = 24
+            missingDimensionStrategy("engine", "legacy")
+            buildConfigField("boolean", "IS_TV", "true")
+            buildConfigField("boolean", "IS_LEGACY_TV", "true")
+            resValue("string", "app_name", "月映 TV Legacy")
+        }
+    }
+
+    // The two TV variants share the same UI, resources and manifest.
+    sourceSets.getByName("tvLegacy") {
+        java.setSrcDirs(listOf("src/tv/java"))
+        res.setSrcDirs(listOf("src/tv/res"))
+        manifest.srcFile("src/tv/AndroidManifest.xml")
     }
 
     signingConfigs {
@@ -183,6 +201,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     add("tvImplementation", "androidx.leanback:leanback:1.0.0")
+    add("tvLegacyImplementation", "androidx.leanback:leanback:1.0.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

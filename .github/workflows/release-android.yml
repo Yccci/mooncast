@@ -1,4 +1,4 @@
-name: Release Android (Mobile + TV APK)
+name: Release Android (Mobile + TV + Legacy TV APK)
 
 on:
   push:
@@ -11,13 +11,14 @@ on:
         required: false
         type: string
       flavor:
-        description: '构建目标（all=手机+TV，tv=仅TV，mobile=仅手机）'
+        description: '构建目标（all=手机+TV+Legacy TV，tv=两种TV，tv_legacy=仅Legacy TV，mobile=仅手机）'
         required: true
         default: 'all'
         type: choice
         options:
           - all
           - tv
+          - tv_legacy
           - mobile
       dry_run:
         description: '仅演练编译打包，不发布 Release（推荐测试时保持 true）'
@@ -109,6 +110,9 @@ jobs:
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
             TASKS="$TASKS :app:assembleTvRelease"
           fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ] || [ "$FLAVOR" = "tv_legacy" ]; then
+            TASKS="$TASKS :app:assembleTvLegacyRelease"
+          fi
           ./gradlew $TASKS --no-daemon
 
       - name: Cleanup Keystore
@@ -139,6 +143,11 @@ jobs:
             copy_release \
               "android/app/build/outputs/apk/tv/release/app-tv-release.apk" \
               "mooncast-tv-v${V}.apk"
+          fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ] || [ "$FLAVOR" = "tv_legacy" ]; then
+            copy_release \
+              "android/app/build/outputs/apk/tvLegacy/release/app-tvLegacy-release.apk" \
+              "mooncast-legacy-tv-v${V}.apk"
           fi
           if ls android-assets/*-debug.apk >/dev/null 2>&1; then
             echo "::error::禁止发布 Debug APK"

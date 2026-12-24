@@ -8,6 +8,8 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
+import com.mooncast.app.BuildConfig
+import android.view.View
 import com.mooncast.player.PlayerKernel
 import kotlinx.coroutines.launch
 
@@ -49,7 +51,12 @@ class TvSettingsActivity : AppCompatActivity() {
         logoutBtn = findViewById(R.id.settings_logout)
 
         TvFocus.bindCyclicButtons(listOf(lanBtn, syncBtn))
-        TvFocus.bindCyclicButtons(listOf(exoBtn, mpvBtn))
+        if (BuildConfig.IS_LEGACY_TV) {
+            mpvBtn.visibility = View.GONE
+            colorToneBtn.visibility = View.GONE
+        } else {
+            TvFocus.bindCyclicButtons(listOf(exoBtn, mpvBtn))
+        }
 
         lanBtn.setOnClickListener {
             TvPairingActivity.start(this, showLanManual = true)
@@ -104,6 +111,7 @@ class TvSettingsActivity : AppCompatActivity() {
     }
 
     private fun setKernel(kernel: PlayerKernel) {
+        if (BuildConfig.IS_LEGACY_TV && kernel == PlayerKernel.MPV) return
         services.prefs.defaultPlayerKernel = kernel
         bindKernel()
         tvToast("默认内核已设为 ${kernel.label}")

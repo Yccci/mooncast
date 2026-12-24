@@ -17,7 +17,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import com.mooncast.player.TrackItem
 import com.mooncast.player.TrackKind
-import dev.jdtech.mpv.MPVLib
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -125,98 +124,6 @@ class TrackManager {
         }
     }
 
-    fun collectFromMpv(mpv: MPVLib): List<TrackItem> {
-        val count = mpv.getPropertyInt("track-list/count") ?: 0
-        val result = ArrayList<TrackItem>(count)
-        var audioOrdinal = 0
-        var videoOrdinal = 0
-        var textOrdinal = 0
-        for (i in 0 until count) {
-            val type = mpv.getPropertyString("track-list/$i/type").orEmpty()
-            val kind = when (type) {
-                "audio" -> TrackKind.AUDIO
-                "video" -> TrackKind.VIDEO
-                "sub" -> TrackKind.TEXT
-                else -> continue
-            }
-            val id = (mpv.getPropertyInt("track-list/$i/id") ?: i).toString()
-            val title = mpv.getPropertyString("track-list/$i/title").orEmpty()
-            val lang = mpv.getPropertyString("track-list/$i/lang").orEmpty()
-            val codec = mpv.getPropertyString("track-list/$i/codec").orEmpty()
-            val selected = mpv.getPropertyBoolean("track-list/$i/selected") == true
-            val channels = mpv.getPropertyInt("track-list/$i/demux-channel-count")
-                ?: parseChannelLayout(mpv.getPropertyString("track-list/$i/demux-channels"))
-            val bitrate = mpv.getPropertyInt("track-list/$i/demux-bitrate") ?: 0
-            val width = mpv.getPropertyInt("track-list/$i/demux-w") ?: 0
-            val height = mpv.getPropertyInt("track-list/$i/demux-h") ?: 0
-            val ordinal = when (kind) {
-                TrackKind.AUDIO -> audioOrdinal++
-                TrackKind.VIDEO -> videoOrdinal++
-                TrackKind.TEXT -> textOrdinal++
-            }
-            val displayName = when (kind) {
-                TrackKind.AUDIO -> TrackFormatter.formatAudioTrack(
-                    rawLabel = title,
-                    language = lang,
-                    mimeType = "",
-                    channels = channels,
-                    bitrateBps = bitrate,
-                    codec = codec
-                )
-                TrackKind.VIDEO -> TrackFormatter.formatVideoTrack(
-                    rawLabel = title,
-                    width = width,
-                    height = height,
-                    codec = codec
-                )
-                TrackKind.TEXT -> {
-                    val base = TrackFormatter.formatTextTrack(
-                        rawLabel = title,
-                        language = lang,
-                        index = ordinal
-                    )
-                    val isExternal = mpv.getPropertyBoolean("track-list/$i/external") == true
-                    appendSubtitleSourceSuffix(base, isExternal)
-                }
-            }
-            result += TrackItem(
-                id = id,
-                kind = kind,
-                groupIndex = 0,
-                trackIndex = i,
-                displayName = displayName,
-                rawLabel = title,
-                language = lang,
-                codec = codec,
-                channels = channels,
-                bitrateBps = bitrate,
-                selected = selected,
-                supported = true
-            )
-        }
-        return result
-    }
-
-    fun selectOnMpv(mpv: MPVLib, track: TrackItem): Boolean {
-        if (track.kind == TrackKind.TEXT && track.id == OFF_TRACK_ID) {
-            disableTextOnMpv(mpv)
-            return true
-        }
-        val property = when (track.kind) {
-            TrackKind.AUDIO -> "aid"
-            TrackKind.VIDEO -> "vid"
-            TrackKind.TEXT -> "sid"
-        }
-        val id = track.id.ifBlank { (track.trackIndex + 1).toString() }
-        mpv.setPropertyString(property, id)
-        rememberPreference(track)
-        return true
-    }
-
-    fun disableTextOnMpv(mpv: MPVLib) {
-        mpv.setPropertyString("sid", "no")
-    }
-
     private fun toTrackItem(
         format: Format,
         kind: TrackKind,
@@ -286,7 +193,7 @@ class TrackManager {
             (format.roleFlags and C.ROLE_FLAG_ALTERNATE != 0)
     }
 
-    private fun appendSubtitleSourceSuffix(displayName: String, isExternal: Boolean): String {
+    internal fun appendSubtitleSourceSuffix(displayName: String, isExternal: Boolean): String {
         if (displayName.contains("[外挂]") || displayName.contains("[内嵌]")) {
             return displayName
         }
@@ -306,19 +213,6 @@ class TrackManager {
         TrackKind.TEXT -> C.TRACK_TYPE_TEXT
     }
 
-    private fun parseChannelLayout(layout: String?): Int {
-        if (layout.isNullOrBlank()) return 0
-        // mpv demux-channels 形如 "5.1" / "7.1(wide)" / "stereo"
-        val lower = layout.lowercase(Locale.ROOT)
-        return when {
-            "7.1" in lower -> 8
-            "5.1" in lower -> 6
-            "2.1" in lower -> 3
-            "stereo" in lower || "2.0" in lower -> 2
-            "mono" in lower -> 1
-            else -> Regex("""(\d+)""").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-        }
-    }
 
     companion object {
         private const val GLOBAL_KEY = "__global__"

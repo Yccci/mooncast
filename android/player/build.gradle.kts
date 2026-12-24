@@ -13,6 +13,19 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
 
+    flavorDimensions += "engine"
+    productFlavors {
+        create("standard") {
+            dimension = "engine"
+            buildConfigField("boolean", "HAS_MPV", "true")
+        }
+        create("legacy") {
+            dimension = "engine"
+            minSdk = 24
+            buildConfigField("boolean", "HAS_MPV", "false")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -46,7 +59,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1")
-    implementation("dev.jdtech.mpv:libmpv:1.0.0")
+    add("standardImplementation", "dev.jdtech.mpv:libmpv:1.0.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation("junit:junit:4.13.2")

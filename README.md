@@ -174,7 +174,8 @@
 | **Docker Compose** | `ghcr.io/yccci/mooncast:latest` · `mooncast-v<版本号>-docker-kit.zip` | 单 `/data` 目录持久化，支持 `amd64` 与 `arm64` 多架构自动拉取 |
 | **Linux 独立二进制** | `mooncast-v<版本号>-linux-amd64.tar.gz` / `linux-arm64.tar.gz` | 单二进制开箱即用，内嵌前端静态资源，指定数据目录即可运行 |
 | **Android 手机端** | `mooncast-mobile-v<版本号>.apk` | 全面屏悬浮导航 + Media3/`libmpv` 双内核 + 本地多线程拉流 + 动态内存预算 |
-| **Android TV 端** | `mooncast-tv-v<版本号>.apk` | Leanback 遥控器适配、分屏扫码配对、内置拼音首字母键盘、HDMI 直通与 4K 硬解 |
+| **Android TV 端** | `mooncast-tv-v<版本号>.apk` | Android 8.0+，EXO / MPV；Leanback 遥控器适配、分屏扫码配对、内置拼音首字母键盘、HDMI 直通与 4K 硬解 |
+| **Android TV Legacy** | `mooncast-legacy-tv-v<版本号>.apk` | Android 7.0+（API 24），仅 EXO，保留 TV 遥控器界面；独立应用包与更新通道 |
 | **Windows 桌面端** | `mooncast-windows-x64-v<版本号>-setup.exe` | Tauri v2 + 内置 `mpv` 4K/HDR 硬解与本地多线程代理，支持带进度条在线更新 |
 | **macOS 桌面端（Apple Silicon）** | `mooncast-macos-arm64-v<版本号>.dmg` | Apple Silicon（M1-M4）原生 `VideoToolbox` + `MoltenVK` Vulkan 渲染，支持在线更新 |
 

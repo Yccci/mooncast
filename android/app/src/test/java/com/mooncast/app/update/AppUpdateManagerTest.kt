@@ -100,6 +100,23 @@ class AppUpdateManagerTest {
     }
 
     @Test
+    fun legacy_tv_updates_are_isolated_from_standard_tv() {
+        val json = """
+            {"tag_name":"v2.0.3","assets":[
+              {"name":"mooncast-tv-v2.0.3.apk","browser_download_url":"https://example.com/standard.apk"},
+              {"name":"mooncast-legacy-tv-v2.0.3.apk","browser_download_url":"https://example.com/legacy.apk"}
+            ]}
+        """.trimIndent()
+        val manifest = requireNotNull(manager.githubReleaseToManifest(json))
+        assertEquals("https://example.com/standard.apk", manager.parseFlavorNode(manifest, "tv")?.apkUrl)
+        assertEquals("https://example.com/legacy.apk", manager.parseFlavorNode(manifest, "tv_legacy")?.apkUrl)
+        val onlyStandard = requireNotNull(manager.githubReleaseToManifest(
+            """{"tag_name":"v2.0.4","assets":[{"name":"mooncast-tv-v2.0.4.apk","browser_download_url":"https://example.com/standard.apk"}]}"""
+        ))
+        assertEquals("", manager.parseFlavorNode(onlyStandard, "tv_legacy")?.apkUrl)
+    }
+
+    @Test
     fun flavor_manifest_is_not_treated_as_github_release() {
         val json = """{"mobile":{"version_code":1,"apk_url":"https://example.com/a.apk"}}"""
         assertNull(manager.githubReleaseToManifest(json))

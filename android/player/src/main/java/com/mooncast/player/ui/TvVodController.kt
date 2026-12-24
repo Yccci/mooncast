@@ -17,6 +17,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
+import com.mooncast.player.BuildConfig
 import com.mooncast.player.PlayerConfig
 import com.mooncast.player.PlayerEngine
 import com.mooncast.player.R
@@ -56,7 +57,7 @@ class TvVodController(
 
     private val actionViews: List<View> by lazy {
         listOfNotNull(
-            btnKernel, btnDecode, btnSpeed, btnAspect, btnRefresh, btnLoop,
+            btnKernel?.takeIf { BuildConfig.HAS_MPV }, btnDecode, btnSpeed, btnAspect, btnRefresh, btnLoop,
             btnQuality, btnSubtitle, btnDanmaku, btnAudio, btnVideo, btnEpisode
         )
     }
@@ -72,6 +73,7 @@ class TvVodController(
         seekBar = root.findViewById(R.id.seek_bar)
         progressLoading = root.findViewById(R.id.progress_loading)
         btnKernel = root.findViewById(R.id.btn_kernel)
+        if (!BuildConfig.HAS_MPV) btnKernel?.isVisible = false
         btnDecode = root.findViewById(R.id.btn_decode)
         btnSpeed = root.findViewById(R.id.btn_speed)
         btnAspect = root.findViewById(R.id.btn_aspect)

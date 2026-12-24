@@ -91,8 +91,8 @@ class PrefsStore(context: Context) {
      * 默认播放内核。兼容 v1 存过的 media3 / libmpv。
      */
     var defaultPlayerKernel: PlayerKernel
-        get() = parseKernel(plainPrefs.getString(KEY_PLAYER_KERNEL, PlayerKernel.EXO.name))
-        set(value) = plainPrefs.edit().putString(KEY_PLAYER_KERNEL, value.name).apply()
+        get() = if (BuildConfig.IS_LEGACY_TV) PlayerKernel.EXO else parseKernel(plainPrefs.getString(KEY_PLAYER_KERNEL, PlayerKernel.EXO.name))
+        set(value) = plainPrefs.edit().putString(KEY_PLAYER_KERNEL, (if (BuildConfig.IS_LEGACY_TV) PlayerKernel.EXO else value).name).apply()
 
     var decodeMode: DecodeMode
         get() {
@@ -154,8 +154,8 @@ class PrefsStore(context: Context) {
         set(value) = plainPrefs.edit().putFloat(KEY_SUB_SIZE_SP, value.coerceIn(12f, 42f)).apply()
 
     var dolbyVisionPolicy: DolbyVisionPolicy
-        get() = DolbyVisionPolicy.fromStored(plainPrefs.getString(KEY_DV_POLICY, null))
-        set(value) = plainPrefs.edit().putString(KEY_DV_POLICY, value.name).apply()
+        get() = if (BuildConfig.IS_LEGACY_TV) DolbyVisionPolicy.NATIVE_EXO else DolbyVisionPolicy.fromStored(plainPrefs.getString(KEY_DV_POLICY, null))
+        set(value) = plainPrefs.edit().putString(KEY_DV_POLICY, (if (BuildConfig.IS_LEGACY_TV) DolbyVisionPolicy.NATIVE_EXO else value).name).apply()
 
     var defaultQuality: String
         get() = normalizeDefaultQuality(plainPrefs.getString(KEY_DEFAULT_QUALITY, null))
