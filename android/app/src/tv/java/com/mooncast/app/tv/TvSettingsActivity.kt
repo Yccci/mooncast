@@ -9,6 +9,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
 import com.mooncast.app.BuildConfig
+import com.mooncast.app.update.AppUpdateManager
+import com.mooncast.app.update.UpdateCheckResult
+import com.mooncast.app.update.UpdateDialog
 import android.view.View
 import com.mooncast.player.PlayerKernel
 import kotlinx.coroutines.launch
@@ -20,6 +23,8 @@ import kotlinx.coroutines.launch
 class TvSettingsActivity : AppCompatActivity() {
 
     private val services by lazy { tvServices() }
+    private val updateManager by lazy { AppUpdateManager(this, services.prefs, services.api.httpClient) }
+    private val updateDialog by lazy { UpdateDialog(this, services.prefs, updateManager, this) }
 
     private lateinit var lineView: TextView
     private lateinit var accountView: TextView
@@ -31,6 +36,8 @@ class TvSettingsActivity : AppCompatActivity() {
     private lateinit var threadsBtn: Button
     private lateinit var colorToneBtn: Button
     private lateinit var logoutBtn: Button
+    private lateinit var checkUpdateBtn: Button
+    private lateinit var autoUpdateBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +56,18 @@ class TvSettingsActivity : AppCompatActivity() {
         threadsBtn = findViewById(R.id.settings_threads)
         colorToneBtn = findViewById(R.id.settings_color_tone)
         logoutBtn = findViewById(R.id.settings_logout)
+        checkUpdateBtn = findViewById(R.id.settings_check_update)
+        autoUpdateBtn = findViewById(R.id.settings_auto_update)
+        val buildLabel = if (BuildConfig.BUILD_NUMBER > 0) BuildConfig.BUILD_NUMBER.toString() else "本地构建"
+        findViewById<TextView>(R.id.settings_version).text = "当前版本：v${BuildConfig.VERSION_NAME} · Build $buildLabel"
+        findViewById<TextView>(R.id.settings_commit).text = "Git Commit：${BuildConfig.GIT_COMMIT.take(12)}"
+        checkUpdateBtn.setOnClickListener { checkUpdate() }
+        autoUpdateBtn.setOnClickListener {
+            services.prefs.autoUpdateEnabled = !services.prefs.autoUpdateEnabled
+            if (services.prefs.autoUpdateEnabled) services.prefs.lastUpdateCheckMs = 0L
+            bindAutoUpdate()
+        }
+        bindAutoUpdate()
 
         TvFocus.bindCyclicButtons(listOf(lanBtn, syncBtn))
         if (BuildConfig.IS_LEGACY_TV) {
@@ -84,8 +103,42 @@ class TvSettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        updateDialog.onResumeRetryInstall()
         bindLine()
         loadAccount()
+    }
+
+    override fun onDestroy() {
+        updateDialog.dismiss()
+        super.onDestroy()
+    }
+
+    private fun bindAutoUpdate() {
+        val enabled = services.prefs.autoUpdateEnabled
+        autoUpdateBtn.isSelected = enabled
+        autoUpdateBtn.text = if (enabled) "自动检查更新：开启" else "自动检查更新：关闭"
+    }
+
+    private fun checkUpdate() {
+        if (!checkUpdateBtn.isEnabled) return
+        checkUpdateBtn.isEnabled = false
+        checkUpdateBtn.text = "正在检查更新…"
+        lifecycleScope.launch {
+            try {
+                val result = updateManager.check(manual = true)
+                if (isFinishing || isDestroyed) return@launch
+                when (result) {
+                    is UpdateCheckResult.Available -> updateDialog.showAvailable(result.info)
+                    is UpdateCheckResult.UpToDate -> tvToast(result.note ?: "当前已是最新版本 v${result.currentVersionName}")
+                    is UpdateCheckResult.Failed -> updateDialog.showFailed(result.message) { checkUpdate() }
+                }
+            } finally {
+                if (!isDestroyed) {
+                    checkUpdateBtn.text = "检查更新"
+                    checkUpdateBtn.isEnabled = true
+                }
+            }
+        }
     }
 
     private fun bindLine() {

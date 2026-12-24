@@ -41,6 +41,7 @@ class AppUpdateManager(
         val currentCode = BuildConfig.VERSION_CODE
         val currentName = BuildConfig.VERSION_NAME
         if (!manual) {
+            if (!prefs.autoUpdateEnabled) return@withContext UpdateCheckResult.UpToDate(currentName, currentCode)
             val elapsed = System.currentTimeMillis() - prefs.lastUpdateCheckMs
             if (elapsed in 0 until CHECK_INTERVAL_MS) {
                 return@withContext UpdateCheckResult.UpToDate(currentName, currentCode)
@@ -235,6 +236,7 @@ class AppUpdateManager(
         }.orEmpty()
         return AppUpdateInfo(
             versionCode = node.optInt("version_code", 0),
+            buildNumber = node.optInt("build_number", 0),
             versionName = node.optString("version_name", ""),
             force = node.optBoolean("force", false),
             changelog = node.optString("changelog", ""),

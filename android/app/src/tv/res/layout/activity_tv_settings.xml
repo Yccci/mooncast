@@ -164,6 +164,56 @@
                 android:text="MPV 色彩映射：明亮 (Spline)" />
         </LinearLayout>
 
+        <!-- 版本与更新 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/tv_settings_section_gap"
+            android:background="@drawable/bg_tv_card"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="版本与更新"
+                android:textColor="@color/tv_text"
+                android:textSize="@dimen/tv_settings_title_size"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/settings_version"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_settings_row_gap"
+                android:textColor="@color/tv_text"
+                android:textSize="@dimen/tv_settings_value_size" />
+
+            <TextView
+                android:id="@+id/settings_commit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_small_gap"
+                android:textColor="@color/tv_text_secondary"
+                android:textSize="@dimen/tv_settings_label_size" />
+
+            <Button
+                android:id="@+id/settings_check_update"
+                style="@style/Tv.SettingRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_settings_row_gap"
+                android:text="检查更新" />
+
+            <Button
+                android:id="@+id/settings_auto_update"
+                style="@style/Tv.SettingRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_card_spacing"
+                android:text="自动检查更新：开启" />
+        </LinearLayout>
+
         <!-- 危险操作 -->
         <LinearLayout
             android:layout_width="match_parent"

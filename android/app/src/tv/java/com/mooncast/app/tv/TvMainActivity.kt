@@ -155,11 +155,13 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     override fun onDestroy() {
         fallbackDialog?.dismiss()
         fallbackDialog = null
+        updateDialog.dismiss()
         super.onDestroy()
     }
 
     override fun onResume() {
         super.onResume()
+        updateDialog.onResumeRetryInstall()
         if (!tabsReady) return
         highlightRail(activeTab)
         if (activeTab == TvRail.TAB_HISTORY) {
@@ -216,7 +218,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         lifecycleScope.launch {
             if (isFinishing || isDestroyed) return@launch
             when (val r = updateManager.check(manual = false)) {
-                is UpdateCheckResult.Available -> updateDialog.showAvailable(r.info)
+                is UpdateCheckResult.Available -> if (!isFinishing && !isDestroyed && services.prefs.autoUpdateEnabled) updateDialog.showAvailable(r.info)
                 else -> Unit
             }
         }

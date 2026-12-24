@@ -22,6 +22,30 @@ class AppUpdateManagerTest {
     private val manager = AppUpdateManager(ctx, prefs)
 
     @Test
+    fun tv_manifest_carries_build_number_and_version_code() {
+        val json = """{"tv":{"version_name":"2.0.3","version_code":1000003,"build_number":3,"apk_url":"https://example.com/tv.apk"},"tv_legacy":{"version_name":"2.0.3","version_code":1000003,"build_number":3,"apk_url":"https://example.com/legacy.apk"}}"""
+        val standard = requireNotNull(manager.parseFlavorNode(json, "tv"))
+        val legacy = requireNotNull(manager.parseFlavorNode(json, "tv_legacy"))
+        assertEquals(3, standard.buildNumber)
+        assertEquals(1000003, standard.versionCode)
+        assertEquals(3, legacy.buildNumber)
+        assertEquals("https://example.com/legacy.apk", legacy.apkUrl)
+    }
+
+    @Test
+    fun auto_update_preference_persists() {
+        val previous = prefs.autoUpdateEnabled
+        try {
+            prefs.autoUpdateEnabled = false
+            assertFalse(PrefsStore(ctx).autoUpdateEnabled)
+            prefs.autoUpdateEnabled = true
+            assertTrue(PrefsStore(ctx).autoUpdateEnabled)
+        } finally {
+            prefs.autoUpdateEnabled = previous
+        }
+    }
+
+    @Test
     fun parse_mobile_node() {
         val json = """
             {

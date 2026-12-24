@@ -38,6 +38,7 @@ class UpdateDialog(
         val sizeMb = if (info.sizeBytes > 0) df.format(info.sizeBytes / 1024.0 / 1024.0) else "—"
         val body = buildString {
             appendLine("版本：${info.versionName}")
+            if (info.buildNumber > 0) appendLine("构建号：${info.buildNumber}")
             appendLine("体积：${sizeMb} MB")
             appendLine()
             append(info.changelog.ifBlank { "修复与改进" })
@@ -157,6 +158,7 @@ class UpdateDialog(
             pendingApk = apk
             return
         }
+        pendingApk = null
         dismiss()
         manager.installApk(activity, apk)
     }
@@ -164,8 +166,9 @@ class UpdateDialog(
     fun onResumeRetryInstall() {
         val apk = pendingApk ?: return
         if (manager.canInstallPackages()) {
-            manager.installApk(activity, apk)
             pendingApk = null
+            dismiss()
+            manager.installApk(activity, apk)
         }
     }
 

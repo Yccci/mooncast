@@ -8,7 +8,8 @@ data class AppUpdateInfo(
     val apkUrl: String,
     val fallbackUrls: List<String>,
     val sha256: String,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val buildNumber: Int = 0
 )
 
 sealed class UpdateCheckResult {

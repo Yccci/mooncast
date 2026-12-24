@@ -15,36 +15,478 @@ concurrency:
 
 jobs:
   android:
-    uses: ./.github/workflows/release-android.yml
-    with:
-      dry_run: true
-      build_number: ${{ github.run_number }}
-    secrets: inherit
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version & flavor
+        id: resolve
+        env:
+          INPUT_VERSION: ""
+        run: |
+          set -euo pipefail
+          V="${INPUT_VERSION:-}"
+          if [ -z "$V" ]; then
+            V="$(tr -d ' \r\n' < VERSION)"
+          fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
+          FLAVOR="all"
+          [ -z "$FLAVOR" ] && FLAVOR="all"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          echo "flavor=$FLAVOR" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: false
+
+      - name: Initialize Gradle Wrapper
+        working-directory: android
+        run: |
+          if [ ! -f ./gradlew ]; then
+            gradle wrapper --gradle-version 8.11.1 --no-daemon
+          fi
+          chmod +x ./gradlew
+
+      - name: Restore Android Keystore
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_B64:-}" ] || [ -z "${STORE_PASS:-}" ] || [ -z "${KEY_ALIAS:-}" ] || [ -z "${KEY_PASS:-}" ]; then
+            echo "::error::未配置 Android 签名密钥，拒绝打 Debug 包。请在仓库 Settings → Secrets and variables → Actions 中配置 ANDROID_KEYSTORE_BASE64、ANDROID_STORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD。"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > release.jks
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=${STORE_PASS}"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASS}"
+          } > keystore.properties
+
+      - name: Build signed Release APKs
+        working-directory: android
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json' }}
+          MOONCAST_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
+          MOONCAST_BUILD_NUMBER: ${{ github.run_number }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -f keystore.properties
+          FLAVOR="${{ steps.resolve.outputs.flavor }}"
+          TASKS=""
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
+            TASKS="$TASKS :app:assembleMobileRelease"
+          fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
+            TASKS="$TASKS :app:assembleTvRelease"
+          fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ] || [ "$FLAVOR" = "tv_legacy" ]; then
+            TASKS="$TASKS :app:assembleTvLegacyRelease"
+          fi
+          ./gradlew :app:testMobileDebugUnitTest $TASKS --no-daemon
+
+      - name: Cleanup Keystore
+        if: always()
+        working-directory: android
+        run: rm -f release.jks keystore.properties
+
+      - name: Collect Release APKs
+        run: |
+          set -euo pipefail
+          V="${{ steps.resolve.outputs.version }}"
+          FLAVOR="${{ steps.resolve.outputs.flavor }}"
+          mkdir -p android-assets
+          copy_release() {
+            local src="$1" dest="$2"
+            if [ ! -f "$src" ]; then
+              echo "::error::缺少 signed release APK：$src"
+              exit 1
+            fi
+            cp -v "$src" "android-assets/$dest"
+          }
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
+            copy_release \
+              "android/app/build/outputs/apk/mobile/release/app-mobile-release.apk" \
+              "mooncast-mobile-v${V}.apk"
+          fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
+            copy_release \
+              "android/app/build/outputs/apk/tv/release/app-tv-release.apk" \
+              "mooncast-tv-v${V}.apk"
+          fi
+          if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ] || [ "$FLAVOR" = "tv_legacy" ]; then
+            copy_release \
+              "android/app/build/outputs/apk/tvLegacy/release/app-tvLegacy-release.apk" \
+              "mooncast-legacy-tv-v${V}.apk"
+          fi
+          if ls android-assets/*-debug.apk >/dev/null 2>&1; then
+            echo "::error::禁止发布 Debug APK"
+            exit 1
+          fi
+          ls -lh android-assets/
+
+      - name: Upload Android Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-v${{ steps.resolve.outputs.version }}
+          path: android-assets/*
+          retention-days: 3
 
   windows:
-    uses: ./.github/workflows/release-windows.yml
-    with:
-      dry_run: true
-      build_number: ${{ github.run_number }}
-    secrets: inherit
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version & build metadata
+        id: resolve
+        shell: bash
+        env:
+          INPUT_VERSION: ""
+        run: |
+          set -euo pipefail
+          V="${INPUT_VERSION:-}"
+          if [ -z "$V" ]; then
+            V="$(tr -d ' \r\n' < VERSION)"
+          fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
+          BASE_V="${V%%-*}"
+          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE_V"
+          VERSION_CODE="$((${V_MAJ:-0} * 100000 + ${V_MIN:-0} * 1000 + ${V_PAT:-0}))"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.run_number }}" -gt 0 ]; then
+            VERSION_CODE=$((1000000 + ${{ github.run_number }}))
+          fi
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          shared-key: "desktop-windows"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Fetch mpv Windows Sidecar
+        shell: pwsh
+        run: ./desktop/scripts/fetch-mpv.ps1
+
+      - name: Smoke test mooncast_osc.lua with bundled mpv
+        shell: pwsh
+        run: |
+          $mpv = "desktop/binaries/mpv-x86_64-pc-windows-msvc.exe"
+          $script = "desktop/binaries/resources/scripts/mooncast_osc.lua"
+          $out = & $mpv --no-config --load-scripts=no --osc=no --vo=null --ao=null --frames=1 `
+            --msg-level=all=warn,mooncast_osc=info `
+            "--script=$script" "av://lavfi:color=c=black:s=640x360:d=0.1" 2>&1 | Out-String
+          Write-Host $out
+          if ($out -match "Lua error|render error|stack traceback") {
+            throw "mooncast_osc.lua failed mpv smoke test!"
+          }
+
+      - name: Run Rust unit tests (release profile)
+        working-directory: desktop/src-tauri
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
+          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
+        run: cargo test --release
+
+      - name: Build Windows NSIS installer
+        working-directory: desktop
+        shell: pwsh
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
+          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
+        run: |
+          if (Test-Path package-lock.json) { npm ci } else { npm install }
+          npx tauri build --bundles nsis --config src-tauri/tauri.bundle.json
+
+      - name: Collect Windows artifact
+        shell: pwsh
+        run: |
+          $v = "${{ steps.resolve.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path windows-assets | Out-Null
+          $exe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer not found" }
+          Copy-Item -Force $exe.FullName "windows-assets/mooncast-windows-x64-v$v-setup.exe"
+
+      - name: Upload Windows Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-build-v${{ steps.resolve.outputs.version }}
+          path: windows-assets/*
+          retention-days: 3
 
   macos:
-    uses: ./.github/workflows/release-macos.yml
-    with:
-      dry_run: true
-      build_number: ${{ github.run_number }}
-    secrets: inherit
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version & build metadata
+        id: resolve
+        shell: bash
+        env:
+          INPUT_VERSION: ""
+        run: |
+          set -euo pipefail
+          V="${INPUT_VERSION:-}"
+          if [ -z "$V" ]; then
+            V="$(tr -d ' \r\n' < VERSION)"
+          fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
+          BASE_V="${V%%-*}"
+          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE_V"
+          VERSION_CODE="$((${V_MAJ:-0} * 100000 + ${V_MIN:-0} * 1000 + ${V_PAT:-0}))"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.run_number }}" -gt 0 ]; then
+            VERSION_CODE=$((1000000 + ${{ github.run_number }}))
+          fi
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          shared-key: "desktop-macos"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Prepare self-contained mpv Sidecar
+        run: |
+          chmod +x desktop/scripts/fetch-mpv-macos.sh
+          ./desktop/scripts/fetch-mpv-macos.sh aarch64-apple-darwin
+
+      - name: Smoke test mooncast_osc.lua with bundled mpv
+        run: |
+          set -euo pipefail
+          MPV_BIN="desktop/binaries/mpv-aarch64-apple-darwin"
+          OUT="$("$MPV_BIN" --no-config --load-scripts=no --osc=no --vo=null --ao=null --frames=1 \
+            --msg-level=all=warn,mooncast_osc=info \
+            --script="desktop/binaries/resources/scripts/mooncast_osc.lua" \
+            "av://lavfi:color=c=black:s=640x360:d=0.1" 2>&1 || true)"
+          echo "$OUT"
+          if echo "$OUT" | grep -Eq "Lua error|render error|stack traceback"; then
+            echo "ERROR: mooncast_osc.lua failed mpv smoke test!" >&2
+            exit 1
+          fi
+
+      - name: Run Rust unit tests
+        working-directory: desktop/src-tauri
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
+          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
+        run: cargo test
+
+      - name: Build macOS ARM64 DMG
+        working-directory: desktop
+        env:
+          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
+          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npx tauri build --target aarch64-apple-darwin --bundles app --config src-tauri/tauri.bundle.macos.json
+          APP_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/MoonCast.app"
+          FW_COUNT="$(find "${APP_DIR}/Contents/Frameworks" -maxdepth 1 -name '*.dylib' | wc -l | tr -d ' ')"
+          test "${FW_COUNT}" -gt 0
+          codesign --force --deep --sign - "${APP_DIR}"
+          codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+          V="${{ steps.resolve.outputs.version }}"
+          DMG_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
+          STAGE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg-stage"
+          rm -rf "${STAGE_DIR}" && mkdir -p "${STAGE_DIR}" "${DMG_DIR}"
+          cp -R "${APP_DIR}" "${STAGE_DIR}/MoonCast.app"
+          ln -s /Applications "${STAGE_DIR}/Applications"
+          hdiutil create -volname "MoonCast" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_DIR}/MoonCast_${V}_aarch64.dmg"
+
+      - name: Collect macOS DMG
+        run: |
+          set -euo pipefail
+          V="${{ steps.resolve.outputs.version }}"
+          mkdir -p macos-assets
+          DMG_SRC="$(find desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n1)"
+          test -n "$DMG_SRC"
+          cp -v "$DMG_SRC" "macos-assets/mooncast-macos-arm64-v${V}.dmg"
+
+      - name: Upload macOS Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-build-v${{ steps.resolve.outputs.version }}
+          path: macos-assets/*
+          retention-days: 3
 
   server:
-    uses: ./.github/workflows/release-server.yml
-    with:
-      dry_run: true
-      build_number: ${{ github.run_number }}
-      publish_docker: true
-    secrets: inherit
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: resolve
+        env:
+          INPUT_VERSION: ""
+        run: |
+          set -euo pipefail
+          V="${INPUT_VERSION:-}"
+          if [ -z "$V" ]; then
+            V="$(tr -d ' \r\n' < VERSION)"
+          fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build Web & Test Go Backend
+        run: |
+          set -euo pipefail
+          cd web && npm ci && npm run build && cd ..
+          go vet ./...
+          go test ./internal/updater/... ./internal/migrate/... ./internal/server/... ./internal/pansou/... ./internal/pansou_core/plugin/wanou/... ./internal/pan115/... ./internal/quark/...
+
+      - name: Build Linux amd64/arm64 Binaries & fnOS FPKs
+        run: |
+          set -euo pipefail
+          V="${{ steps.resolve.outputs.version }}"
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          mkdir -p server-assets
+
+          # 1. Docker Kit Zip
+          mkdir -p /tmp/docker-kit
+          cp deploy/docker/docker-compose.yml deploy/docker/auto-update.sh /tmp/docker-kit/
+          (cd /tmp/docker-kit && zip -r "${GITHUB_WORKSPACE}/server-assets/mooncast-v${V}-docker-kit.zip" docker-compose.yml auto-update.sh)
+
+          # 2. Download fnpack 1.2.3
+          mkdir -p ~/.cache/fnpack
+          FNPACK="$HOME/.cache/fnpack/fnpack"
+          if [ ! -x "$FNPACK" ]; then
+            curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64" -o "$FNPACK"
+            chmod +x "$FNPACK"
+          fi
+
+          # 3. Linux tar.gz (binary inside named `mooncast` for legacy updater compatibility) + fnOS FPK (amd64/x86 & arm64/arm)
+          for PAIR in "amd64:x86" "arm64:arm"; do
+            ARCH="${PAIR%%:*}"
+            PLAT="${PAIR##*:}"
+            mkdir -p "out/${ARCH}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
+              -ldflags="-s -w -X mooncast/internal/updater.Version=${V} -X mooncast/internal/updater.Commit=${SHORT_SHA} -X mooncast/internal/updater.BuildNumber=${{ github.run_number }}" \
+              -o "out/${ARCH}/mooncast" ./cmd/mooncast
+            tar -C "out/${ARCH}" -czf "server-assets/mooncast-v${V}-linux-${ARCH}.tar.gz" mooncast
+
+            FPK_DIR="/tmp/fpk_${PLAT}"
+            rm -rf "$FPK_DIR"
+            cp -a deploy/fpk "$FPK_DIR"
+            mkdir -p "$FPK_DIR/app/bin"
+            cp "out/${ARCH}/mooncast" "$FPK_DIR/app/bin/mooncast"
+            chmod +x "$FPK_DIR/app/bin/mooncast" "$FPK_DIR/cmd/"*
+            sed -i "s/^version=.*/version=${V}/" "$FPK_DIR/manifest"
+            sed -i "s/^platform=.*/platform=${PLAT}/" "$FPK_DIR/manifest"
+            (cd "$FPK_DIR" && "$FNPACK" build)
+            mv "$FPK_DIR/mooncast.fpk" "server-assets/mooncast_${V}_${PLAT}.fpk"
+          done
+          (cd server-assets && sha256sum mooncast* > SHA256SUMS)
+          ls -lh server-assets/
+
+      - name: Upload Server Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-build-v${{ steps.resolve.outputs.version }}
+          path: server-assets/*
+          retention-days: 3
+
+  build_docker:
+    if: github.ref == 'refs/heads/main'
+    needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lowercase GHCR image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR (release only)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Multi-Arch Docker Image (amd64 + arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            VERSION=${{ needs.server.outputs.version }}
+            COMMIT=${{ github.sha }}
+            BUILD_NUMBER=${{ github.run_number }}
+          tags: |
+            ${{ steps.image.outputs.name }}:v${{ needs.server.outputs.version }}
+            ${{ steps.image.outputs.name }}:latest
 
   publish:
-    needs: [android, windows, macos, server]
+    needs: [android, windows, macos, server, build_docker]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +500,7 @@ jobs:
           echo "tag=v$V" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          pattern: '*-dryrun-v${{ steps.version.outputs.version }}'
+          pattern: '*-build-v${{ steps.version.outputs.version }}'
           path: release-assets
           merge-multiple: true
       - name: Validate assets

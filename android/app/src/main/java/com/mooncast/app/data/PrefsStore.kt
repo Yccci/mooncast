@@ -71,6 +71,10 @@ class PrefsStore(context: Context) {
         get() = plainPrefs.getString(KEY_CACHED_ENDPOINTS, "") ?: ""
         set(value) = plainPrefs.edit().putString(KEY_CACHED_ENDPOINTS, value).apply()
 
+    var autoUpdateEnabled: Boolean
+        get() = plainPrefs.getBoolean(KEY_AUTO_UPDATE_ENABLED, true)
+        set(value) = plainPrefs.edit().putBoolean(KEY_AUTO_UPDATE_ENABLED, value).apply()
+
     var ignoredUpdateVersionCode: Int
         get() = plainPrefs.getInt(KEY_IGNORED_UPDATE_CODE, 0)
         set(value) = plainPrefs.edit().putInt(KEY_IGNORED_UPDATE_CODE, value).apply()
@@ -271,6 +275,7 @@ class PrefsStore(context: Context) {
         private const val KEY_MEDIA_AUDIO_PREFIX = "media_audio_pref_"
         private const val KEY_SUB_SIZE_SP = "subtitle_text_size_sp"
         private const val KEY_SEARCH_HISTORY = "tv_search_history"
+        private const val KEY_AUTO_UPDATE_ENABLED = "auto_update_enabled"
         private const val KEY_IGNORED_UPDATE_CODE = "ignored_update_version_code"
         private const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         private const val KEY_DV_POLICY = "dolby_vision_policy"

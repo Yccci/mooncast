@@ -75,6 +75,9 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        buildConfigField("int", "BUILD_NUMBER", buildNumber.toString())
+        val commitSha = System.getenv("GITHUB_SHA")?.trim()?.takeIf { it.matches(Regex("[0-9a-fA-F]{7,64}")) } ?: "local"
+        buildConfigField("String", "GIT_COMMIT", "\"$commitSha\"")
         // TV 只需中英文资源，去掉依赖库的多余语言包，减小 APK 体积
         resConfigs("zh", "en")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
