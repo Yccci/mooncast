@@ -83,8 +83,6 @@ func NewRouter(h *Handler) http.Handler {
 		// 302 播放与 M3U8 清单接口由短期 HMAC Token 鉴权
 		api.Get("/stream/302/{fid}", h.stream302)
 		api.Head("/stream/302/{fid}", h.stream302)
-		api.Get("/stream/original/{fid}", h.streamOriginal)
-		api.Head("/stream/original/{fid}", h.streamOriginal)
 		api.Get("/stream/m3u8/{fid}", h.streamM3U8)
 		api.Head("/stream/m3u8/{fid}", h.streamM3U8)
 		api.Get("/stream/ts", h.streamTS)
