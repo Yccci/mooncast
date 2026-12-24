@@ -237,18 +237,12 @@ func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domai
 	return c.resolveDownload(ctx, fileID, ua, false)
 }
 
-// ResolveProxyDownload prefers OpenList's encrypted Chrome downurl endpoint,
-// while retaining the account Cookie in the returned headers for server-side
-// streaming. The caller must never expose these headers to a client.
-func (c *Client) ResolveProxyDownload(ctx context.Context, fileID, ua string) (*domain.DownloadInfo, error) {
-	return c.resolveDownload(ctx, fileID, ua, true)
-}
 
 // ResolveNativeDownload issues a per-file CDN URL, following the Link pattern
 // used by OpenList's 115 drivers. Only non-secret playback headers are returned.
 // Account cookies stay on the server; a CDN that requires them must fail closed.
 func (c *Client) ResolveNativeDownload(ctx context.Context, fileID string) (*domain.DownloadInfo, error) {
-	dl, err := c.ResolveProxyDownload(ctx, fileID, clientUA)
+	dl, err := c.resolveDownload(ctx, fileID, clientUA, true)
 	if err != nil {
 		return nil, err
 	}
