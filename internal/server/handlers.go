@@ -999,13 +999,20 @@ func (h *Handler) stream302(w http.ResponseWriter, r *http.Request) {
 	route, err := h.play.Serve302WithRoute(w, r, fid, res, mode)
 	if err != nil {
 		if h.logMgr != nil {
+			stage := route.Stage
+			if stage == "" {
+				stage = "server_302"
+			}
 			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
 				Level:        "ERROR",
-				Stage:        "server_302",
+				Stage:        stage,
 				IP:           r.RemoteAddr,
 				FileID:       fid,
 				Resolution:   res,
 				Format:       mode,
+				Provider:     route.Provider,
+				LinkSource:   route.LinkSource,
+				UpstreamHost: route.TargetHost,
 				ErrorMessage: err.Error(),
 				UserAgent:    r.UserAgent(),
 			})

@@ -499,7 +499,7 @@ func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, 
 		if p.is115FID(fid) {
 			provider = "115"
 			if err := p.require115Client(fid); err != nil {
-				return StreamRouteInfo{}, err
+				return StreamRouteInfo{Provider: provider, Stage: "resolve_115"}, err
 			}
 			var err error
 			dl, err = p.pan115.ResolveNativeDownload(ctx, fid)
@@ -509,7 +509,8 @@ func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, 
 		} else {
 			provider = "quark"
 			if p.tv == nil {
-				return StreamRouteInfo{}, domain.Errorf(domain.CodeInternal, "夸克 TV 直连服务未初始化")
+				return StreamRouteInfo{Provider: provider, Stage: "resolve_quark"},
+					domain.Errorf(domain.CodeInternal, "夸克 TV 直连服务未初始化")
 			}
 			var err error
 			dl, err = p.tv.ResolveOriginalDownload(ctx, fid)
