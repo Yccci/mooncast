@@ -1,13 +1,17 @@
 name: Release Android (Mobile + TV + Legacy TV APK)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - VERSION
-    tags:
-      - 'release-v[0-9]*'
+  workflow_call:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+      version:
+        type: string
+        default: ''
+      flavor:
+        type: string
+        default: all
   workflow_dispatch:
     inputs:
       version:
@@ -42,17 +46,15 @@ jobs:
 
       - name: Resolve version & flavor
         id: resolve
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          V="${{ inputs.version }}"
+          V="${INPUT_VERSION:-}"
           if [ -z "$V" ]; then
-            if [[ "${GITHUB_REF}" == refs/tags/release-v* ]]; then
-              TAG="${GITHUB_REF#refs/tags/}"
-              V="${TAG#release-v}"
-            else
-              V="$(tr -d ' \r\n' < VERSION)"
-            fi
+            V="$(tr -d ' \r\n' < VERSION)"
           fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
           FLAVOR="${{ inputs.flavor }}"
           [ -z "$FLAVOR" ] && FLAVOR="all"
           echo "version=$V" >> "$GITHUB_OUTPUT"
@@ -160,7 +162,7 @@ jobs:
           ls -lh android-assets/
 
       - name: Upload Android Dry-Run Artifact
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@v4
         with:
           name: android-dryrun-v${{ steps.resolve.outputs.version }}
@@ -168,7 +170,7 @@ jobs:
           retention-days: 3
 
       - name: Publish Android APKs to GitHub Release
-        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.resolve.outputs.tag }}

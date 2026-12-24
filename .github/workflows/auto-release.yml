@@ -1,0 +1,95 @@
+name: Automatic Release (All Platforms)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: mooncast-auto-release-main
+  cancel-in-progress: true
+
+jobs:
+  android:
+    uses: ./.github/workflows/release-android.yml
+    with:
+      dry_run: true
+    secrets: inherit
+
+  windows:
+    uses: ./.github/workflows/release-windows.yml
+    with:
+      dry_run: true
+    secrets: inherit
+
+  macos:
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      dry_run: true
+    secrets: inherit
+
+  server:
+    uses: ./.github/workflows/release-server.yml
+    with:
+      dry_run: true
+      publish_docker: true
+    secrets: inherit
+
+  publish:
+    needs: [android, windows, macos, server]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve release version after successful builds
+        id: version
+        run: |
+          set -euo pipefail
+          V="$(tr -d ' \r\n' < VERSION)"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-dryrun-v${{ steps.version.outputs.version }}'
+          path: release-assets
+          merge-multiple: true
+      - name: Validate assets
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          for f in "mooncast-mobile-v$VERSION.apk" "mooncast-tv-v$VERSION.apk" "mooncast-legacy-tv-v$VERSION.apk" "mooncast-windows-x64-v$VERSION-setup.exe" "mooncast-macos-arm64-v$VERSION.dmg" "mooncast-v$VERSION-docker-kit.zip" "mooncast-v$VERSION-linux-amd64.tar.gz" "mooncast-v$VERSION-linux-arm64.tar.gz" "mooncast_${VERSION}_x86.fpk" "mooncast_${VERSION}_arm.fpk" SHA256SUMS; do
+            test -s "$f"
+          done
+          sha256sum -c SHA256SUMS
+      - name: Publish or replace release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - "$VERSION" <<'PY'
+          import sys
+          ver = sys.argv[1]
+          lines = open("CHANGELOG.md", encoding="utf-8").read().splitlines()
+          out, capture = [], False
+          for line in lines:
+              if line.strip() == f"## v{ver}":
+                  capture = True
+              elif capture and line.startswith("## v"):
+                  break
+              if capture:
+                  out.append(line)
+          open("release-notes.md", "w", encoding="utf-8").write("\n".join(out).strip() or f"月映 · MoonCast v{ver}")
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* --target "$GITHUB_SHA" --title "月映 · MoonCast $TAG" --notes-file release-notes.md
+          fi

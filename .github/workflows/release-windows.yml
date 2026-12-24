@@ -1,13 +1,14 @@
 name: Release Windows (x64 Installer)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - VERSION
-    tags:
-      - 'release-v[0-9]*'
+  workflow_call:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+      version:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       version:
@@ -33,17 +34,15 @@ jobs:
       - name: Resolve version & build metadata
         id: resolve
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          V="${{ inputs.version }}"
+          V="${INPUT_VERSION:-}"
           if [ -z "$V" ]; then
-            if [[ "${GITHUB_REF}" == refs/tags/release-v* ]]; then
-              TAG="${GITHUB_REF#refs/tags/}"
-              V="${TAG#release-v}"
-            else
-              V="$(tr -d ' \r\n' < VERSION)"
-            fi
+            V="$(tr -d ' \r\n' < VERSION)"
           fi
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
           BASE_V="${V%%-*}"
           IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE_V"
           VERSION_CODE="$((${V_MAJ:-0} * 100000 + ${V_MIN:-0} * 1000 + ${V_PAT:-0}))"
@@ -112,7 +111,7 @@ jobs:
           Copy-Item -Force $exe.FullName "windows-assets/mooncast-windows-x64-v$v-setup.exe"
 
       - name: Upload Windows Dry-Run Artifact
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@v4
         with:
           name: windows-dryrun-v${{ steps.resolve.outputs.version }}
@@ -120,7 +119,7 @@ jobs:
           retention-days: 3
 
       - name: Publish Windows Installer to GitHub Release
-        if: ${{ github.event_name == 'push' || !inputs.dry_run }}
+        if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.resolve.outputs.tag }}
