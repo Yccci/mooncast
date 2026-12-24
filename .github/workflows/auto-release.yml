@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      target:
+        description: '选择构建平台（新 VERSION 强制全平台）'
+        type: choice
+        default: all
+        options: [all, android, desktop, windows, macos, server]
 
 permissions:
   contents: write
@@ -11,11 +17,35 @@ permissions:
 
 concurrency:
   group: mooncast-auto-release-main
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
-  android:
+  changes:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.plan.outputs.android }}
+      windows: ${{ steps.plan.outputs.windows }}
+      macos: ${{ steps.plan.outputs.macos }}
+      server: ${{ steps.plan.outputs.server }}
+      version: ${{ steps.plan.outputs.version }}
+      new_release: ${{ steps.plan.outputs.new_release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect changed platforms
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ inputs.target || 'all' }}
+        run: python3 .github/scripts/selective_release.py plan
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -145,10 +175,12 @@ jobs:
         with:
           name: android-build-v${{ steps.resolve.outputs.version }}
           path: android-assets/*
+          overwrite: true
           retention-days: 3
 
   windows:
-    if: github.ref == 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -241,10 +273,12 @@ jobs:
         with:
           name: windows-build-v${{ steps.resolve.outputs.version }}
           path: windows-assets/*
+          overwrite: true
           retention-days: 3
 
   macos:
-    if: github.ref == 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 40
     steps:
@@ -353,10 +387,12 @@ jobs:
         with:
           name: macos-build-v${{ steps.resolve.outputs.version }}
           path: macos-assets/*
+          overwrite: true
           retention-days: 3
 
   server:
-    if: github.ref == 'refs/heads/main'
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
@@ -445,10 +481,10 @@ jobs:
         with:
           name: server-build-v${{ steps.resolve.outputs.version }}
           path: server-assets/*
+          overwrite: true
           retention-days: 3
 
   build_docker:
-    if: github.ref == 'refs/heads/main'
     needs: server
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -486,98 +522,28 @@ jobs:
             ${{ steps.image.outputs.name }}:latest
 
   publish:
-    needs: [android, windows, macos, server, build_docker]
+    needs: [changes, android, windows, macos, server, build_docker]
+    if: >-
+      ${{ always() && !cancelled() && needs.changes.result == 'success' &&
+      (needs.android.result == 'success' || needs.windows.result == 'success' ||
+      needs.macos.result == 'success' || (needs.server.result == 'success' && needs.build_docker.result == 'success')) &&
+      (needs.changes.outputs.new_release != 'true' ||
+      (needs.android.result == 'success' && needs.windows.result == 'success' &&
+      needs.macos.result == 'success' && needs.server.result == 'success' && needs.build_docker.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Resolve release version after successful builds
-        id: version
-        run: |
-          set -euo pipefail
-          V="$(tr -d ' \r\n' < VERSION)"
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "tag=v$V" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
-          pattern: '*-build-v${{ steps.version.outputs.version }}'
+          pattern: '*-build-v${{ needs.changes.outputs.version }}'
           path: release-assets
           merge-multiple: true
-      - name: Validate assets
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          cd release-assets
-          for f in "mooncast-mobile-v$VERSION.apk" "mooncast-tv-v$VERSION.apk" "mooncast-legacy-tv-v$VERSION.apk" "mooncast-windows-x64-v$VERSION-setup.exe" "mooncast-macos-arm64-v$VERSION.dmg" "mooncast-v$VERSION-docker-kit.zip" "mooncast-v$VERSION-linux-amd64.tar.gz" "mooncast-v$VERSION-linux-arm64.tar.gz" "mooncast_${VERSION}_x86.fpk" "mooncast_${VERSION}_arm.fpk" SHA256SUMS; do
-            test -s "$f"
-          done
-          sha256sum -c SHA256SUMS
-          (sha256sum mooncast* > SHA256SUMS)
-      - name: Publish or replace release assets
+      - name: Merge successful platform builds and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-          BUILD_NUMBER: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
-          python3 - "$VERSION" <<'PY'
-          import sys
-          ver = sys.argv[1]
-          lines = open("CHANGELOG.md", encoding="utf-8").read().splitlines()
-          out, capture = [], False
-          for line in lines:
-              if line.strip() == f"## v{ver}":
-                  capture = True
-              elif capture and line.startswith("## v"):
-                  break
-              if capture:
-                  out.append(line)
-          open("release-notes.md", "w", encoding="utf-8").write("\n".join(out).strip() or f"月映 · MoonCast v{ver}")
-          PY
-          python3 - <<'PY'
-          import os, json, hashlib, pathlib, datetime
-          v, tag = os.environ["VERSION"], os.environ["TAG"]
-          build = int(os.environ["BUILD_NUMBER"])
-          code = 1000000 + build
-          assert 0 < build and code <= 2100000000
-          root = pathlib.Path("release-assets")
-          prefix = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/{tag}/'
-          notes = pathlib.Path("release-notes.md").read_text()
-          names = {
-              "mobile": f"mooncast-mobile-v{v}.apk",
-              "tv": f"mooncast-tv-v{v}.apk",
-              "tv_legacy": f"mooncast-legacy-tv-v{v}.apk",
-              "windows": f"mooncast-windows-x64-v{v}-setup.exe",
-              "macos_arm64": f"mooncast-macos-arm64-v{v}.dmg",
-              "linux-amd64": f"mooncast-v{v}-linux-amd64.tar.gz",
-              "linux-arm64": f"mooncast-v{v}-linux-arm64.tar.gz",
-              "fnos-x86": f"mooncast_{v}_x86.fpk",
-              "fnos-arm": f"mooncast_{v}_arm.fpk",
-              "docker-kit": f"mooncast-v{v}-docker-kit.zip",
-          }
-          result = {"latest_version": v, "version_name": v, "version_code": code,
-                    "build_number": build, "commit": os.environ["GITHUB_SHA"],
-                    "published_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    "notes": notes, "assets": {}}
-          for key, name in names.items():
-              file = root / name
-              with file.open("rb") as stream:
-                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
-              url = prefix + name
-              size = file.stat().st_size
-              result["assets"][key] = {"name": name, "size": size, "url": url, "sha256": digest}
-              if key in ("mobile", "tv", "tv_legacy", "windows", "macos_arm64"):
-                  result[key] = {"version_name": v, "version_code": code, "build_number": build,
-                                 "force": False, "changelog": notes, "sha256": digest,
-                                 "size_bytes": size, "apk_url": url, "download_url": url}
-          pathlib.Path("version.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-          PY
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
-          else
-            gh release create "$TAG" release-assets/* --target "$GITHUB_SHA" --title "月映 · MoonCast $TAG" --notes-file release-notes.md
-          fi
-
-          gh release upload "$TAG" version.json --clobber
+          ANDROID: ${{ needs.android.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          MACOS: ${{ needs.macos.result }}
+          SERVER: ${{ needs.server.result }}
+          DOCKER: ${{ needs.build_docker.result }}
+        run: python3 .github/scripts/selective_release.py publish

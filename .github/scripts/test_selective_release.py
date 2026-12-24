@@ -1,0 +1,58 @@
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from selective_release import affected, merge, names
+
+
+class SelectiveReleaseTests(unittest.TestCase):
+    def test_paths(self):
+        for group in ("windows", "macos", "server"):
+            self.assertFalse(affected("android/app/build.gradle.kts", group))
+        self.assertTrue(affected("android/app/build.gradle.kts", "android"))
+        self.assertTrue(affected("web/src/api.ts", "server"))
+        self.assertTrue(affected("internal/updater/source.go", "server"))
+        self.assertTrue(affected("desktop/package.json", "windows"))
+        self.assertTrue(affected("desktop/package.json", "macos"))
+        for group in ("android", "windows", "macos", "server"):
+            self.assertTrue(affected("VERSION", group))
+            self.assertFalse(affected("README.md", group))
+            self.assertFalse(affected("docs/guide.md", group))
+
+    def test_partial_build_preserves_server_and_desktop(self):
+        old = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                Path("CHANGELOG.md").write_text("## v2.0.3\n- test\n")
+                root = Path("release-assets")
+                root.mkdir()
+                v = "2.0.3"
+                for group in ("android", "windows", "macos", "server"):
+                    for name in names(v)[group].values():
+                        (root / name).write_bytes(name.encode())
+                (root / "SHA256SUMS").write_text("".join(
+                    f"{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {name}\n"
+                    for name in names(v)["server"].values()))
+                first, _ = merge(v, {}, {}, ["android", "windows", "macos", "server"],
+                                 root, 10, "a" * 40, "Yccci/mooncast")
+                (root / names(v)["android"]["tv"]).write_bytes(b"new TV APK")
+                second, _ = merge(v, {}, first, ["android"], root, 11, "b" * 40, "Yccci/mooncast")
+                self.assertEqual(second["build_number"], 10)
+                self.assertEqual(second["commit"], "a" * 40)
+                self.assertEqual(second["windows"], first["windows"])
+                self.assertEqual(second["macos_arm64"], first["macos_arm64"])
+                self.assertEqual(second["assets"]["linux-amd64"], first["assets"]["linux-amd64"])
+                self.assertEqual(second["tv"]["version_code"], 1000011)
+                self.assertEqual(second["platform_builds"]["android"]["commit"], "b" * 40)
+                third, _ = merge(v, {}, second, ["server"], root, 12, "c" * 40, "Yccci/mooncast")
+                self.assertEqual(third["tv"], second["tv"])
+                self.assertEqual(third["build_number"], 12)
+                self.assertEqual(third["platform_builds"]["windows"]["build_number"], 10)
+            finally:
+                os.chdir(old)
+
+
+if __name__ == "__main__":
+    unittest.main()
