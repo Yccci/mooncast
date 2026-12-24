@@ -2,6 +2,10 @@ name: Release Windows (x64 Installer)
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - VERSION
     tags:
       - 'release-v[0-9]*'
   workflow_dispatch:
@@ -33,7 +37,7 @@ jobs:
           set -euo pipefail
           V="${{ inputs.version }}"
           if [ -z "$V" ]; then
-            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            if [[ "${GITHUB_REF}" == refs/tags/release-v* ]]; then
               TAG="${GITHUB_REF#refs/tags/}"
               V="${TAG#release-v}"
             else
@@ -120,4 +124,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.resolve.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           files: windows-assets/*
