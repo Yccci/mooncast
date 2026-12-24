@@ -7,7 +7,7 @@ plugins {
 }
 
 val versionFile = rootProject.file("../VERSION")
-val appVersionName: String = if (versionFile.exists()) {
+val appVersionName: String = System.getenv("MOONCAST_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: if (versionFile.exists()) {
     versionFile.readText().trim().ifEmpty { "2.0.2" }
 } else {
     "2.0.2"
@@ -30,7 +30,7 @@ fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 val forkEndpointsUrl = "https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json"
-val forkReleaseApiUrl = "https://api.github.com/repos/Yccci/mooncast/releases/latest"
+val forkReleaseApiUrl = "https://github.com/Yccci/mooncast/releases/latest/download/version.json"
 fun forkUrlFromSecret(raw: String, forkDefault: String, treatEncAsBlank: Boolean = false): String {
     val trimmed = raw.trim()
     if (trimmed.isBlank()) return forkDefault
@@ -51,7 +51,10 @@ val versionParts = appVersionName
 val versionMajor = versionParts.getOrNull(0)?.toIntOrNull() ?: 0
 val versionMinor = versionParts.getOrNull(1)?.toIntOrNull() ?: 0
 val versionPatch = versionParts.getOrNull(2)?.toIntOrNull() ?: 0
-val appVersionCode = (versionMajor * 100_000 + versionMinor * 1_000 + versionPatch).coerceAtLeast(1)
+val buildNumber = System.getenv("MOONCAST_BUILD_NUMBER")?.toIntOrNull() ?: 0
+require(buildNumber in 0..2099000000) { "Invalid build number" }
+val appVersionCode = if (buildNumber > 0) 1_000_000 + buildNumber else
+    (versionMajor * 100_000 + versionMinor * 1_000 + versionPatch).coerceAtLeast(1)
 
 val keystorePropsFile = rootProject.file("keystore.properties")
 val keystoreProps = Properties().apply {

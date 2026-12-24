@@ -119,7 +119,8 @@ func (tr *githubPackagesTransport) RoundTrip(req *http.Request) (*http.Response,
 		req.URL.RawQuery = ""
 		req.Host = u.Host
 	}
-	if strings.Contains(req.URL.Host, "gitee.com") ||
+	if strings.HasSuffix(req.URL.Path, "/latest/download/version.json") ||
+		strings.Contains(req.URL.Host, "gitee.com") ||
 		strings.Contains(req.URL.Host, "ghfast.top") ||
 		strings.Contains(req.URL.Host, "gh-proxy.com") ||
 		(strings.Contains(req.URL.Host, "api.github.com") && !strings.Contains(req.URL.Host, "raw.githubusercontent.com")) {
@@ -392,5 +393,26 @@ func TestCheckUpdateCanApplyInDockerMode(t *testing.T) {
 	}
 	if !chk.CanApply {
 		t.Fatal("CanApply = false in docker mode, want true so 立即更新 is offered")
+	}
+}
+
+func TestHasNewBuild(t *testing.T) {
+	for _, tt := range []struct {
+		current, latest string
+		currentBuild, latestBuild int64
+		want bool
+	}{
+		{"2.0.3", "2.0.3", 1, 2, true},
+		{"2.0.3", "2.0.3", 2, 2, false},
+		{"2.0.3", "2.0.3", 2, 1, false},
+		{"2.0.3", "2.0.3", 0, 1, true},
+		{"2.0.3", "2.0.4", 2, 3, true},
+		{"2.0.4", "2.0.3", 2, 3, false},
+		{"2.0.3", "2.0.4", 0, 0, true},
+		{"2.0.3", "2.0.3", 2, 0, false},
+	} {
+		if got := hasNewBuild(tt.current, tt.latest, tt.currentBuild, tt.latestBuild); got != tt.want {
+			t.Errorf("hasNewBuild(%+v) = %v", tt, got)
+		}
 	}
 }

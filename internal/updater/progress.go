@@ -17,6 +17,7 @@ type Request struct {
 	ExpectedSHA256 string `json:"expected_sha256"`
 }
 type Snapshot struct {
+	TargetBuild int64 `json:"target_build"`
 	ID      string    `json:"job_id"`
 	Target  string    `json:"target_version"`
 	Stage   string    `json:"stage"`
@@ -61,7 +62,7 @@ func marker() string {
 }
 func (j *job) record() error {
 	s := j.snapshot()
-	b, e := json.Marshal(Snapshot{ID: s.ID, Target: s.Target, Stage: s.Stage, Reason: s.Reason})
+	b, e := json.Marshal(Snapshot{ID: s.ID, Target: s.Target, TargetBuild: s.TargetBuild, Stage: s.Stage, Reason: s.Reason})
 	if e != nil {
 		return e
 	}
@@ -91,7 +92,7 @@ func loadLocked() {
 	if e != nil || json.Unmarshal(b, &s) != nil || s.ID == "" {
 		return
 	}
-	if s.Stage != "failed" && s.Target == Version {
+	if s.Stage != "failed" && s.Target == Version && (s.TargetBuild == 0 || s.TargetBuild == currentBuildNumber()) {
 		s.Stage = "success"
 		s.Logs = []string{"目标版本已启动"}
 	} else {
@@ -153,6 +154,7 @@ func (j *job) begin(c *CheckResult) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	j.s.Node = c.SelectedNode
+	j.s.TargetBuild = c.LatestBuild
 	j.s.Attempt++
 	j.s.Total = c.AssetSize
 	j.s.Bytes = 0

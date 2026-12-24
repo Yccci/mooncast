@@ -3,6 +3,9 @@ name: Release Server (Docker + fnOS FPK + Linux)
 on:
   workflow_call:
     inputs:
+      build_number:
+        type: number
+        default: 0
       dry_run:
         type: boolean
         default: false
@@ -19,7 +22,7 @@ on:
         required: false
         type: string
       dry_run:
-        description: '仅演练编译打包，不发布 Release / Docker（推荐测试时保持 true）'
+        description: '单平台仅允许演练；正式发布请运行 Automatic Release'
         required: true
         default: true
         type: boolean
@@ -36,6 +39,12 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
     steps:
+      - name: Require unified workflow for publishing
+        if: ${{ !inputs.dry_run && inputs.build_number == 0 }}
+        shell: bash
+        run: |
+          echo 'Use Automatic Release (All Platforms) for publishing.' >&2
+          exit 1
       - uses: actions/checkout@v4
 
       - name: Resolve version
@@ -67,7 +76,7 @@ jobs:
           set -euo pipefail
           cd web && npm ci && npm run build && cd ..
           go vet ./...
-          go test ./internal/migrate/... ./internal/server/... ./internal/pansou/... ./internal/pansou_core/plugin/wanou/... ./internal/pan115/... ./internal/quark/...
+          go test ./internal/updater/... ./internal/migrate/... ./internal/server/... ./internal/pansou/... ./internal/pansou_core/plugin/wanou/... ./internal/pan115/... ./internal/quark/...
 
       - name: Build Linux amd64/arm64 Binaries & fnOS FPKs
         run: |
@@ -95,7 +104,7 @@ jobs:
             PLAT="${PAIR##*:}"
             mkdir -p "out/${ARCH}"
             CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
-              -ldflags="-s -w -X mooncast/internal/updater.Version=${V} -X mooncast/internal/updater.Commit=${SHORT_SHA}" \
+              -ldflags="-s -w -X mooncast/internal/updater.Version=${V} -X mooncast/internal/updater.Commit=${SHORT_SHA} -X mooncast/internal/updater.BuildNumber=${{ inputs.build_number || 0 }}" \
               -o "out/${ARCH}/mooncast" ./cmd/mooncast
             tar -C "out/${ARCH}" -czf "server-assets/mooncast-v${V}-linux-${ARCH}.tar.gz" mooncast
 
@@ -184,6 +193,7 @@ jobs:
           build-args: |
             VERSION=${{ needs.build_and_test.outputs.version }}
             COMMIT=${{ github.sha }}
+            BUILD_NUMBER=${{ inputs.build_number || 0 }}
           tags: |
             ${{ steps.image.outputs.name }}:v${{ needs.build_and_test.outputs.version }}
             ${{ steps.image.outputs.name }}:latest

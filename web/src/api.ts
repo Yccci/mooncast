@@ -538,6 +538,8 @@ export const api = {
       reason_code: string;
       expected_sha256?: string;
       current_version: string;
+      current_build?: number;
+      latest_build?: number;
       commit: string;
       latest_version: string;
       has_update: boolean;

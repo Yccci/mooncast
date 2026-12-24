@@ -3,6 +3,9 @@ name: Release Android (Mobile + TV + Legacy TV APK)
 on:
   workflow_call:
     inputs:
+      build_number:
+        type: number
+        default: 0
       dry_run:
         type: boolean
         default: false
@@ -29,7 +32,7 @@ on:
           - tv_legacy
           - mobile
       dry_run:
-        description: '仅演练编译打包，不发布 Release（推荐测试时保持 true）'
+        description: '单平台仅允许演练；正式发布请运行 Automatic Release'
         required: true
         default: true
         type: boolean
@@ -42,6 +45,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - name: Require unified workflow for publishing
+        if: ${{ !inputs.dry_run && inputs.build_number == 0 }}
+        shell: bash
+        run: |
+          echo 'Use Automatic Release (All Platforms) for publishing.' >&2
+          exit 1
       - uses: actions/checkout@v4
 
       - name: Resolve version & flavor
@@ -104,7 +113,9 @@ jobs:
         working-directory: android
         env:
           MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://raw.githubusercontent.com/Yccci/mooncast/main/endpoints.json' }}
-          MOONCAST_UPDATE_URL: ${{ secrets.MOONCAST_UPDATE_URL || 'https://api.github.com/repos/Yccci/mooncast/releases/latest' }}
+          MOONCAST_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
+          MOONCAST_BUILD_NUMBER: ${{ inputs.build_number }}
+          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
         run: |
           set -euo pipefail
           test -f keystore.properties
@@ -119,7 +130,7 @@ jobs:
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ] || [ "$FLAVOR" = "tv_legacy" ]; then
             TASKS="$TASKS :app:assembleTvLegacyRelease"
           fi
-          ./gradlew $TASKS --no-daemon
+          ./gradlew :app:testMobileDebugUnitTest $TASKS --no-daemon
 
       - name: Cleanup Keystore
         if: always()

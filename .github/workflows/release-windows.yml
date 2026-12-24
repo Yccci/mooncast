@@ -3,6 +3,9 @@ name: Release Windows (x64 Installer)
 on:
   workflow_call:
     inputs:
+      build_number:
+        type: number
+        default: 0
       dry_run:
         type: boolean
         default: false
@@ -16,7 +19,7 @@ on:
         required: false
         type: string
       dry_run:
-        description: '仅演练编译打包，不发布 Release（推荐测试时保持 true）'
+        description: '单平台仅允许演练；正式发布请运行 Automatic Release'
         required: true
         default: true
         type: boolean
@@ -29,6 +32,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
+      - name: Require unified workflow for publishing
+        if: ${{ !inputs.dry_run && inputs.build_number == 0 }}
+        shell: bash
+        run: |
+          echo 'Use Automatic Release (All Platforms) for publishing.' >&2
+          exit 1
       - uses: actions/checkout@v4
 
       - name: Resolve version & build metadata
@@ -48,6 +57,9 @@ jobs:
           VERSION_CODE="$((${V_MAJ:-0} * 100000 + ${V_MIN:-0} * 1000 + ${V_PAT:-0}))"
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.build_number || 0 }}" -gt 0 ]; then
+            VERSION_CODE=$((1000000 + ${{ inputs.build_number || 0 }}))
+          fi
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@stable
@@ -84,7 +96,7 @@ jobs:
         working-directory: desktop/src-tauri
         env:
           MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
-          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
           MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
           MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
         run: cargo test --release
@@ -94,7 +106,7 @@ jobs:
         shell: pwsh
         env:
           MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
-          MOONCAST_DEFAULT_UPDATE_URL: ${{ secrets.MOONCAST_DEFAULT_UPDATE_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json' }}
+          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
           MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
           MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
         run: |

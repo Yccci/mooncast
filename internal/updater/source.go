@@ -29,6 +29,7 @@ func get(ctx context.Context, u string, max int64) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
+	r.Header.Set("Cache-Control", "no-cache")
 	resp, e := client(9 * time.Second).Do(r)
 	if e != nil {
 		return nil, fmt.Errorf("发布源连接失败")
@@ -48,6 +49,14 @@ func releaseRoot(n NodeInfo) string {
 }
 func discover(ctx context.Context, n NodeInfo) (PackageIndex, error) {
 	var p PackageIndex
+	// Prefer the unified release manifest, published only after all assets are uploaded.
+	manifestURL := releaseRoot(n) + "/latest/download/version.json"
+	if b, err := get(ctx, manifestURL, 2<<20); err == nil {
+		if json.Unmarshal(b, &p) == nil && validVersion.MatchString(p.LatestVersion) && p.BuildNumber > 0 {
+			return p, nil
+		}
+	}
+	p = PackageIndex{}
 	path := fmt.Sprintf("/%s/%s/updates/packages.json", RepoOwner, RepoName)
 	b, e := get(ctx, fmt.Sprintf("%s%s?t=%d", n.RawPrefix, path, time.Now().Unix()), 2<<20)
 	if e == nil && json.Unmarshal(b, &p) == nil && validVersion.MatchString(p.LatestVersion) {
@@ -121,7 +130,9 @@ func checkNode(ctx context.Context, n NodeInfo) (*CheckResult, error) {
 		CurrentVersion: Version,
 		Commit:         Commit,
 		LatestVersion:  v,
-		HasUpdate:      compareSemver(Version, v) < 0,
+		HasUpdate:      hasNewBuild(Version, v, currentBuildNumber(), p.BuildNumber),
+		CurrentBuild:   currentBuildNumber(),
+		LatestBuild:    p.BuildNumber,
 		PublishedAt:    p.PublishedAt,
 		Notes:          p.Notes,
 		ReleaseURL:     ReleasePageURL + "/tag/v" + v,

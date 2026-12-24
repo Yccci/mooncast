@@ -403,7 +403,7 @@ impl AppUpdateManager {
     }
 
     async fn fetch_manifest_json(&self, raw_url: &str) -> ManifestFetch {
-        match self.manifest_client.get(raw_url).send().await {
+        match self.manifest_client.get(raw_url).header("Cache-Control", "no-cache").send().await {
             Ok(resp) => {
                 if resp.status().as_u16() == 404 {
                     return ManifestFetch::NotFound;

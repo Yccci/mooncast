@@ -1,7 +1,7 @@
 const FALLBACK_SUB_URL: &str =
     "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json";
 const FALLBACK_UPDATE_URL: &str =
-    "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/version.json";
+    "https://github.com/Yccci/mooncast/releases/latest/download/version.json";
 
 fn resolve_env_url(key: &str, fallback: &str) -> String {
     match std::env::var(key) {

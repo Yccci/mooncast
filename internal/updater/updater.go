@@ -18,6 +18,7 @@ var (
 	BuildNotes   string
 	Version      = "2.0.3"
 	Commit       = "local"
+	BuildNumber  = "0"
 	validVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-beta(\.[0-9]+)?)?$`)
 	validSHA     = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
@@ -44,6 +45,8 @@ var defaultNodes = []NodeInfo{
 }
 
 type PackageIndex struct {
+	BuildNumber int64 `json:"build_number"`
+	Commit string `json:"commit"`
 	LatestVersion string `json:"latest_version"`
 	PublishedAt   string `json:"published_at"`
 	Notes         string `json:"notes"`
@@ -57,6 +60,8 @@ type PackageIndex struct {
 }
 
 type CheckResult struct {
+	CurrentBuild int64 `json:"current_build"`
+	LatestBuild int64 `json:"latest_build"`
 	CurrentNotes   string `json:"current_notes,omitempty"`
 	Status         string `json:"verification_status"`
 	Reason         string `json:"reason_code"`
@@ -144,6 +149,20 @@ func compareSemver(a, b string) int {
 		return 1
 	}
 	return 0
+}
+
+func currentBuildNumber() int64 {
+	n, _ := strconv.ParseInt(BuildNumber, 10, 64)
+	return n
+}
+
+func hasNewBuild(current, latest string, currentBuild, latestBuild int64) bool {
+	cmp := compareSemver(current, latest)
+	if cmp > 0 { return false }
+	if latestBuild > 0 && currentBuild > 0 {
+		return latestBuild > currentBuild
+	}
+	return cmp < 0 || (cmp == 0 && latestBuild > currentBuild)
 }
 
 func ProbeNodes(ctx context.Context) []NodeInfo {

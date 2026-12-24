@@ -114,6 +114,7 @@ class AppUpdateManager(
             val req = Request.Builder()
                 .url(u)
                 .header("User-Agent", "MoonCastAndroid/${BuildConfig.VERSION_NAME}")
+                .header("Cache-Control", "no-cache")
                 .get()
                 .build()
             return runCatching {
@@ -126,7 +127,10 @@ class AppUpdateManager(
                 }
             }
         }
-        val rawResult = pullOnce(url)
+        var rawResult = pullOnce(url)
+        if (url == "https://github.com/Yccci/mooncast/releases/latest/download/version.json" && rawResult.exceptionOrNull() is NotFoundException) {
+            rawResult = pullOnce("https://api.github.com/repos/Yccci/mooncast/releases/latest")
+        }
         rawResult.onSuccess {
             DiagnosticLog.i("ota", "raw ok len=${it.length}")
             if (it.trimStart().startsWith("{")) bodies.add(it)

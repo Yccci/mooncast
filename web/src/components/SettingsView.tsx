@@ -681,7 +681,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
           if(health.status==='ok'&&health.version===target){
             setUpdatePct(100);setUpdating(false);
             setUpdateStatusText(`已升级至 v${target}，服务运行正常`);
-            setUpdateInfo(old=>old?{...old,current_version:target,has_update:false,can_apply:false}:old);
+            setUpdateInfo(old=>old?{...old,current_version:target,current_build:old.latest_build,has_update:false,can_apply:false}:old);
             return;
           }
         } else attempts=0;
@@ -2100,7 +2100,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 <div>
                   <h3 className="text-[16px] font-bold">系统更新</h3>
                   <p className="text-[12px] text-[var(--text-tertiary)]">
-                    当前版本：{displayCurrent ? `v${displayCurrent}` : checkFailed ? '暂不可用' : '检测中…'} · 最新正式版：{updateInfo?.latest_version ? `v${updateInfo.latest_version}` : checkFailed ? '暂不可用' : '检测中…'}
+                    当前版本：{displayCurrent ? `v${displayCurrent}${updateInfo?.current_build ? ` (Build ${updateInfo.current_build})` : ""}` : checkFailed ? '暂不可用' : '检测中…'} · 最新正式版：{updateInfo?.latest_version ? `v${updateInfo.latest_version}${updateInfo.latest_build ? ` (Build ${updateInfo.latest_build})` : ""}` : checkFailed ? '暂不可用' : '检测中…'}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2137,7 +2137,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                           {!updateInfo
                             ? (checkFailed?'暂时无法连接发布源，显示内置说明':'正在检查更新...')
                             : updateInfo.has_update
-                              ? `发现新版本 v${updateInfo.latest_version}`
+                              ? `发现新构建 v${updateInfo.latest_version}${updateInfo.latest_build ? ` (Build ${updateInfo.latest_build})` : ""}`
                               : `当前运行 v${updateInfo.current_version}`}
                         </span>
                         {updateInfo?.deploy_mode === 'docker' && (

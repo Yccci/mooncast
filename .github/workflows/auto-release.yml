@@ -18,24 +18,28 @@ jobs:
     uses: ./.github/workflows/release-android.yml
     with:
       dry_run: true
+      build_number: ${{ github.run_number }}
     secrets: inherit
 
   windows:
     uses: ./.github/workflows/release-windows.yml
     with:
       dry_run: true
+      build_number: ${{ github.run_number }}
     secrets: inherit
 
   macos:
     uses: ./.github/workflows/release-macos.yml
     with:
       dry_run: true
+      build_number: ${{ github.run_number }}
     secrets: inherit
 
   server:
     uses: ./.github/workflows/release-server.yml
     with:
       dry_run: true
+      build_number: ${{ github.run_number }}
       publish_docker: true
     secrets: inherit
 
@@ -67,11 +71,13 @@ jobs:
             test -s "$f"
           done
           sha256sum -c SHA256SUMS
+          (sha256sum mooncast* > SHA256SUMS)
       - name: Publish or replace release assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           python3 - "$VERSION" <<'PY'
@@ -88,8 +94,48 @@ jobs:
                   out.append(line)
           open("release-notes.md", "w", encoding="utf-8").write("\n".join(out).strip() or f"月映 · MoonCast v{ver}")
           PY
+          python3 - <<'PY'
+          import os, json, hashlib, pathlib, datetime
+          v, tag = os.environ["VERSION"], os.environ["TAG"]
+          build = int(os.environ["BUILD_NUMBER"])
+          code = 1000000 + build
+          assert 0 < build and code <= 2100000000
+          root = pathlib.Path("release-assets")
+          prefix = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/releases/download/{tag}/'
+          notes = pathlib.Path("release-notes.md").read_text()
+          names = {
+              "mobile": f"mooncast-mobile-v{v}.apk",
+              "tv": f"mooncast-tv-v{v}.apk",
+              "tv_legacy": f"mooncast-legacy-tv-v{v}.apk",
+              "windows": f"mooncast-windows-x64-v{v}-setup.exe",
+              "macos_arm64": f"mooncast-macos-arm64-v{v}.dmg",
+              "linux-amd64": f"mooncast-v{v}-linux-amd64.tar.gz",
+              "linux-arm64": f"mooncast-v{v}-linux-arm64.tar.gz",
+              "fnos-x86": f"mooncast_{v}_x86.fpk",
+              "fnos-arm": f"mooncast_{v}_arm.fpk",
+              "docker-kit": f"mooncast-v{v}-docker-kit.zip",
+          }
+          result = {"latest_version": v, "version_name": v, "version_code": code,
+                    "build_number": build, "commit": os.environ["GITHUB_SHA"],
+                    "published_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    "notes": notes, "assets": {}}
+          for key, name in names.items():
+              file = root / name
+              with file.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              url = prefix + name
+              size = file.stat().st_size
+              result["assets"][key] = {"name": name, "size": size, "url": url, "sha256": digest}
+              if key in ("mobile", "tv", "tv_legacy", "windows", "macos_arm64"):
+                  result[key] = {"version_name": v, "version_code": code, "build_number": build,
+                                 "force": False, "changelog": notes, "sha256": digest,
+                                 "size_bytes": size, "apk_url": url, "download_url": url}
+          pathlib.Path("version.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+          PY
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* --target "$GITHUB_SHA" --title "月映 · MoonCast $TAG" --notes-file release-notes.md
           fi
+
+          gh release upload "$TAG" version.json --clobber
