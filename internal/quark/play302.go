@@ -858,7 +858,7 @@ func (p *PlayService) ServeM3U8ManifestWithRoute(w http.ResponseWriter, r *http.
 		}
 	}
 	route := StreamRouteInfo{
-		LinkKind:   "NAS代理",
+		LinkKind:   "HLS同源代理",
 		DetailKind: "M3U8分片转发",
 		Resolution: wantRes,
 		Format:     "m3u8",

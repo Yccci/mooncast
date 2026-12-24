@@ -113,8 +113,6 @@ func Test115NativeOriginalDoesNotFallBackToNASOnResolutionFailure(t *testing.T) 
 	}
 }
 
-
-
 func Test115WebOriginalUsesDirect302WithoutNASProxy(t *testing.T) {
 	c, err := pan115.NewClient(nil, nil)
 	if err != nil {
