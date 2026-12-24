@@ -1,5 +1,6 @@
 package com.mooncast.player.track
 
+import com.mooncast.player.BuildConfig
 import com.mooncast.player.TrackItem
 import com.mooncast.player.TrackKind
 import org.junit.Assert.assertEquals
@@ -79,13 +80,14 @@ class TrackFormatterTest {
     }
 
     @Test
-    fun withUnsupportedHint_appendsNeedMpv() {
+    fun withUnsupportedHint_matchesAvailableKernel() {
         val name = TrackFormatter.formatAudioTrack(
             rawLabel = "DTS5.1 国语 [Gyweb]",
             language = "chi",
             supported = false
         )
-        assertTrue(name.endsWith(TrackFormatter.UNSUPPORTED_HINT))
+        val hint = if (BuildConfig.HAS_MPV) TrackFormatter.UNSUPPORTED_HINT else TrackFormatter.LEGACY_UNSUPPORTED_HINT
+        assertTrue(name.endsWith(hint))
         assertTrue(name.startsWith("DTS5.1 国语 [Gyweb]"))
     }
 
