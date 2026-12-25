@@ -129,7 +129,6 @@ class ExoEngine(
     private var pendingResumeMs: Long = 0L
     private var currentFileSize: Long = 0L
     private var pendingPlayWhenReady: Boolean = true
-    private var preferredApplied: Boolean = false
     private var activeBufferTier: BufferTier = BufferTier.LARGE
 
     override val kernel: PlayerKernel = PlayerKernel.EXO
@@ -427,7 +426,6 @@ class ExoEngine(
         externalSubs.addAll(externalSubtitles)
         videoDecoder = ""
         audioDecoder = ""
-        preferredApplied = false
         loadInternal(url, headers, resumePositionMs, title, fileName, externalSubtitles)
     }
 
@@ -652,14 +650,6 @@ class ExoEngine(
         captureFormatInfo()
         listener?.onTracksChanged(list)
         emitMediaInfo()
-        if (!preferredApplied) {
-            val preferred = trackManager.findPreferred(list)
-            val already = list.any { it.kind == preferred?.kind && it.selected && it.id == preferred.id }
-            if (preferred != null && !already && preferred.supported) {
-                exoPlayer?.let { trackManager.selectOnExo(it, preferred) }
-            }
-            preferredApplied = true
-        }
     }
 
     override fun onPlayerError(error: PlaybackException) {

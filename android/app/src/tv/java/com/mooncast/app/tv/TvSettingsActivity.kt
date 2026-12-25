@@ -84,6 +84,22 @@ class TvSettingsActivity : AppCompatActivity() {
         exoBtn.setOnClickListener { setKernel(PlayerKernel.EXO) }
         mpvBtn.setOnClickListener { setKernel(PlayerKernel.MPV) }
         hdmiBtn.setOnClickListener { toggleHdmi() }
+        val audioBtn = findViewById<Button>(R.id.settings_audio_preference)
+        fun bindAudio() {
+            audioBtn.text = "音轨偏好：" + com.mooncast.player.track.AudioTrackPolicy.optionLabel(services.prefs.preferredAudioKeyword)
+        }
+        bindAudio()
+        audioBtn.setOnClickListener {
+            val options = com.mooncast.player.track.AudioTrackPolicy.options
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("全局音轨偏好")
+                .setSingleChoiceItems(options.map { it.second }.toTypedArray(),
+                    options.indexOfFirst { it.first == services.prefs.preferredAudioKeyword }) { dialog, which ->
+                    services.prefs.preferredAudioKeyword = options[which].first
+                    bindAudio()
+                    dialog.dismiss()
+                }.setNegativeButton("取消", null).show()
+        }
         threadsBtn.setOnClickListener { cycleThreads() }
         colorToneBtn.setOnClickListener {
             services.prefs.colorToneMode = services.prefs.colorToneMode.toggle()

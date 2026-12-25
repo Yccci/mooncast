@@ -45,6 +45,7 @@ abstract class BasePlayerController(
         fun onRefresh()
         fun onRotate()
         fun onNeedMpv(track: TrackItem)
+        fun onManualTrackSelected(track: TrackItem) {}
         fun onSubtitleSearch() {}
         fun onDanmakuToggle() {}
         fun onDanmakuSettings() {}
@@ -439,6 +440,7 @@ abstract class BasePlayerController(
                 if (!track.supported) {
                     callbacks?.onNeedMpv(track)
                 } else {
+                    callbacks?.onManualTrackSelected(track)
                     player.selectTrack(track)
                 }
             },

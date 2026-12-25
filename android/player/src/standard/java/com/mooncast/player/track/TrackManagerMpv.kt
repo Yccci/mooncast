@@ -77,7 +77,8 @@ fun TrackManager.collectFromMpv(mpv: MPVLib): List<TrackItem> {
             channels = channels,
             bitrateBps = bitrate,
             selected = selected,
-            supported = true
+            supported = true,
+            isDefault = mpv.getPropertyBoolean("track-list/$i/default") == true
         )
     }
     return result

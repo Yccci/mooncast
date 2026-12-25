@@ -126,7 +126,6 @@ class MpvEngine(
     private var cacheBufferingPct: Int = 100
     private var currentFileSize: Long = 0L
     private var activeDvSoftDecode: Boolean = false
-    private var preferredApplied: Boolean = false
 
     override val kernel: PlayerKernel = PlayerKernel.MPV
     override val isAvailable: Boolean
@@ -348,7 +347,6 @@ class MpvEngine(
         cacheDurationSec = 0.0
         cacheBufferingPct = 100
         eofReached = false
-        preferredApplied = false
         applyHeaders(headers)
         if (surfaceReady) {
             reallyLoad()
@@ -691,13 +689,6 @@ class MpvEngine(
         val instance = mpv ?: return
         tracks = runCatching { trackManager.collectFromMpv(instance) }.getOrElse { emptyList() }
         listener?.onTracksChanged(tracks)
-        if (!preferredApplied) {
-            val preferred = trackManager.findPreferred(tracks)
-            if (preferred != null && tracks.none { it.kind == TrackKind.AUDIO && it.selected && it.id == preferred.id }) {
-                trackManager.selectOnMpv(instance, preferred)
-            }
-            preferredApplied = true
-        }
     }
 
     private fun refreshMediaInfo() {

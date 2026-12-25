@@ -182,7 +182,9 @@ class TrackManager {
             channels = channels,
             bitrateBps = bitrate,
             selected = selected,
-            supported = supported
+            supported = supported,
+            isDefault = format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
+            isAuxiliary = format.roleFlags and (C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO) != 0
         )
     }
 

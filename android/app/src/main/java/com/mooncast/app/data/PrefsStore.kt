@@ -210,6 +210,19 @@ class PrefsStore(context: Context) {
         return if (lowRam || BuildConfig.IS_TV) 6 else 8
     }
 
+    // Explicit global setting is independent of per-title manual choices.
+    fun getAudioTrackMemory(mediaKey: String): String =
+        if (mediaKey.isBlank()) "" else plainPrefs.getString("audio_track_memory_v2_$mediaKey", "").orEmpty()
+
+    fun setAudioTrackMemory(mediaKey: String, value: String) {
+        if (mediaKey.isNotBlank() && value.isNotBlank()) {
+            plainPrefs.edit().putString("audio_track_memory_v2_$mediaKey", value).apply()
+        }
+    }
+
+    fun getScopedAudioPreference(mediaKey: String): String =
+        if (mediaKey.isBlank()) "" else plainPrefs.getString("$KEY_MEDIA_AUDIO_PREFIX$mediaKey", "").orEmpty()
+
     fun getMediaAudioPreference(mediaKey: String): String {
         if (mediaKey.isBlank()) return preferredAudioKeyword
         val scoped = plainPrefs.getString("$KEY_MEDIA_AUDIO_PREFIX$mediaKey", "") ?: ""

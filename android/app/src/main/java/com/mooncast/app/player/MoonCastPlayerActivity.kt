@@ -58,7 +58,7 @@ import com.mooncast.player.engine.createMpvEngine
 import com.mooncast.player.engine.PlayerHttp
 import com.mooncast.player.engine.ResolvedStream
 import com.mooncast.player.engine.StreamRedirectResolver
-import com.mooncast.player.track.TrackFormatter
+import com.mooncast.player.track.AudioTrackPolicy
 import com.mooncast.player.ui.BasePlayerController
 import com.mooncast.player.ui.EpisodeItem
 import com.mooncast.player.ui.EpisodeSheet
@@ -353,6 +353,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         created.setHdmiPassthrough(prefs.hdmiPassthrough)
         created.setLooping(looping)
         engine = created
+        appliedAutoAudioPref = false
         applyWindowColorMode(created.kernel)
         hud?.bind(created, this)
         wrapEngineListener(created)
@@ -376,17 +377,20 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             override fun onTracksChanged(tracks: List<TrackItem>) {
                 hudListener?.onTracksChanged(tracks)
                 currentTracks = tracks
-                maybeApplyAudioPreference(tracks)
                 pendingSelectTrack?.let { pending ->
-                    val match = tracks.firstOrNull {
-                        it.kind == pending.kind &&
-                            (it.id == pending.id || it.displayName == pending.displayName)
+                    if (tracks.none { it.kind == pending.kind }) return@let
+                    pendingSelectTrack = null
+                    val match = if (pending.kind == TrackKind.AUDIO) {
+                        AudioTrackPolicy.matchRemembered(tracks.filter { it.supported }, AudioTrackPolicy.remember(pending))
+                    } else tracks.firstOrNull {
+                        it.kind == pending.kind && (it.id == pending.id || it.displayName == pending.displayName)
                     }
                     if (match != null) {
-                        created.selectTrack(match)
-                        pendingSelectTrack = null
+                        if (pending.kind == TrackKind.AUDIO) appliedAutoAudioPref = true
+                        if (!match.selected) created.selectTrack(match)
                     }
                 }
+                maybeApplyAudioPreference(tracks)
             }
 
             override fun onPlayerError(message: String) {
@@ -662,6 +666,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             currentEpisodeName = targetEpName
         }
         currentFid = plan.initialCurrentFid
+        pendingSelectTrack = null
         appliedAutoAudioPref = false
         retriedCurrentStream = false
         decoderFallbackToMpvTried = false
@@ -977,26 +982,33 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         return ExternalSubSource(url = url, title = sub.fileName.ifBlank { "外挂字幕" })
     }
 
-    private fun maybeApplyAudioPreference(tracks: List<TrackItem>) {
-        if (appliedAutoAudioPref) return
-        val audio = tracks.filter { it.kind == TrackKind.AUDIO }
-        if (audio.isEmpty()) return
-        appliedAutoAudioPref = true
-        val prefKw = prefs.getMediaAudioPreference(launchArgs.mediaKey)
-        val idx = TrackFormatter.findPreferred(audio, prefKw)
-        if (idx >= 0 && !audio[idx].selected) {
-            val target = audio[idx]
-            if (!target.supported && engine?.kernel != PlayerKernel.MPV) {
-                if (!BuildConfig.IS_LEGACY_TV) {
-                    pendingSelectTrack = target
-                    initEngine(PlayerKernel.MPV)
-                } else {
-                    DiagnosticLog.w("play", "Legacy TV: preferred audio track is not supported by ExoPlayer")
-                }
-            } else {
-                engine?.selectTrack(target)
-            }
+    private fun audioMemoryKey(): String {
+        // Preview session IDs are temporary. A share URL and title identify the series across sessions.
+        if (launchArgs.mode == "preview" && launchArgs.shareUrl.isNotBlank()) {
+            val stable = launchArgs.shareUrl.substringBefore('#') + "|" + launchArgs.title.trim()
+            return "share:" + java.security.MessageDigest.getInstance("SHA-256")
+                .digest(stable.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         }
+        return launchArgs.mediaKey
+    }
+
+    private fun maybeApplyAudioPreference(tracks: List<TrackItem>) {
+        if (appliedAutoAudioPref || pendingSelectTrack?.kind == TrackKind.AUDIO) return
+        if (tracks.none { it.kind == TrackKind.AUDIO && it.supported }) return
+        appliedAutoAudioPref = true
+        val target = AudioTrackPolicy.choose(
+            tracks,
+            prefs.getAudioTrackMemory(audioMemoryKey()),
+            prefs.getScopedAudioPreference(launchArgs.mediaKey),
+            prefs.preferredAudioKeyword
+        )
+        if (target != null && !target.selected) engine?.selectTrack(target)
+    }
+
+    override fun onManualTrackSelected(track: TrackItem) {
+        if (track.kind != TrackKind.AUDIO) return
+        appliedAutoAudioPref = true
+        prefs.setAudioTrackMemory(audioMemoryKey(), AudioTrackPolicy.remember(track))
     }
 
     private fun persistPlayerPrefs() {
@@ -1309,6 +1321,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             Toast.makeText(this, "Legacy 版仅支持 EXO，当前轨道不可用", Toast.LENGTH_SHORT).show()
             return
         }
+        onManualTrackSelected(track)
         pendingSelectTrack = track
         if (engine?.kernel != PlayerKernel.MPV) {
             initEngine(PlayerKernel.MPV)

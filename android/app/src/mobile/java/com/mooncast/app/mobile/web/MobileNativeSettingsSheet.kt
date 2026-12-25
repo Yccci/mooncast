@@ -50,6 +50,7 @@ object MobileNativeSettingsSheet {
         val decodeLabel = root.findViewById<TextView>(R.id.settings_decode_label)
         val dvLabel = root.findViewById<TextView>(R.id.settings_dv_label)
         val colorToneLabel = root.findViewById<TextView>(R.id.settings_color_tone_label)
+        val audioLabel = root.findViewById<TextView>(R.id.settings_audio_preference)
         val threadsLabel = root.findViewById<TextView>(R.id.settings_threads_label)
         val updateBtn = root.findViewById<MaterialButton>(R.id.settings_check_update)
 
@@ -71,6 +72,7 @@ object MobileNativeSettingsSheet {
             dvLabel.text = "杜比视界：${prefs.dolbyVisionPolicy.label()}"
             colorToneLabel.text = "MPV 色彩映射：${prefs.colorToneMode.label}（点击切换对比）"
             threadsLabel.text = formatProxyThreadsLabel()
+            audioLabel.text = "音轨偏好：" + com.mooncast.player.track.AudioTrackPolicy.optionLabel(prefs.preferredAudioKeyword)
             kernelGroup.check(
                 if (prefs.defaultPlayerKernel == PlayerKernel.MPV) R.id.settings_kernel_mpv else R.id.settings_kernel_exo
             )
@@ -108,6 +110,17 @@ object MobileNativeSettingsSheet {
         dvLabel.setOnClickListener {
             prefs.dolbyVisionPolicy = prefs.dolbyVisionPolicy.next()
             bindPlayerPrefs()
+        }
+        audioLabel.setOnClickListener {
+            val options = com.mooncast.player.track.AudioTrackPolicy.options
+            androidx.appcompat.app.AlertDialog.Builder(activity)
+                .setTitle("全局音轨偏好")
+                .setSingleChoiceItems(options.map { it.second }.toTypedArray(),
+                    options.indexOfFirst { it.first == prefs.preferredAudioKeyword }) { dialog, which ->
+                    prefs.preferredAudioKeyword = options[which].first
+                    bindPlayerPrefs()
+                    dialog.dismiss()
+                }.setNegativeButton("取消", null).show()
         }
         colorToneLabel.setOnClickListener {
             prefs.colorToneMode = prefs.colorToneMode.toggle()

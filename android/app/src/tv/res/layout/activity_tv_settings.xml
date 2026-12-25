@@ -148,6 +148,14 @@
                 android:text="@string/tv_hdmi_off" />
 
             <Button
+                android:id="@+id/settings_audio_preference"
+                style="@style/Tv.SettingRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/tv_card_spacing"
+                android:text="音轨偏好：自动" />
+
+            <Button
                 android:id="@+id/settings_threads"
                 style="@style/Tv.SettingRow"
                 android:layout_width="match_parent"

@@ -14,7 +14,9 @@ data class TrackItem(
     val channels: Int = 0,
     val bitrateBps: Int = 0,
     val selected: Boolean = false,
-    val supported: Boolean = true
+    val supported: Boolean = true,
+    val isDefault: Boolean = false,
+    val isAuxiliary: Boolean = false
 )
 
 data class ExternalSubSource(
