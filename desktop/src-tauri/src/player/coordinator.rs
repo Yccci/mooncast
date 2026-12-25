@@ -301,6 +301,7 @@ impl PlaybackSessionCoordinator {
             danmaku_area: snap.danmaku_area,
             danmaku_speed: snap.danmaku_speed,
             danmaku_opacity: snap.danmaku_opacity,
+            danmaku_density: snap.danmaku_density,
         }));
 
         let episodes_arc = Arc::new(RwLock::new(args.episodes.clone()));
@@ -1277,7 +1278,9 @@ impl PlaybackSessionCoordinator {
         area: f64,
         speed: f64,
         opacity: f64,
+        density: Option<u8>,
     ) -> Result<(), String> {
+        let density = density.unwrap_or(self.prefs.snapshot().danmaku_density).min(4);
         let font_scale = font_scale.clamp(0.6, 2.0);
         let area = area.clamp(0.25, 1.0);
         let speed = speed.clamp(0.5, 2.0);
@@ -1290,6 +1293,7 @@ impl PlaybackSessionCoordinator {
                 st.danmaku_area = area;
                 st.danmaku_speed = speed;
                 st.danmaku_opacity = opacity;
+                st.danmaku_density = density;
             }
         }
         self.prefs
@@ -1298,6 +1302,7 @@ impl PlaybackSessionCoordinator {
                 p.danmaku_area = area;
                 p.danmaku_speed = speed;
                 p.danmaku_opacity = opacity;
+                p.danmaku_density = density;
             })
             .map_err(|e| e.to_string())
     }

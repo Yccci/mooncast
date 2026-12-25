@@ -170,6 +170,10 @@ class PrefsStore(context: Context) {
         get() = plainPrefs.getBoolean(KEY_DANMAKU_ENABLED, true)
         set(value) = plainPrefs.edit().putBoolean(KEY_DANMAKU_ENABLED, value).apply()
 
+    var danmakuDensity: Int
+        get() = plainPrefs.getInt(KEY_DANMAKU_DENSITY, 1).coerceIn(0, 4)
+        set(value) = plainPrefs.edit().putInt(KEY_DANMAKU_DENSITY, value.coerceIn(0, 4)).apply()
+
     var danmakuFontScale: Float
         get() = clampedFloat(KEY_DANMAKU_FONT_SCALE, 1f, 0.6f, 2f)
         set(value) = plainPrefs.edit().putFloat(KEY_DANMAKU_FONT_SCALE, value.coerceIn(0.6f, 2f)).apply()
@@ -284,6 +288,7 @@ class PrefsStore(context: Context) {
         private const val KEY_PROXY_THREADS = "proxy_threads"
         private const val KEY_DEFAULT_QUALITY = "default_quality"
         private const val KEY_DANMAKU_ENABLED = "danmaku_overlay_enabled"
+        private const val KEY_DANMAKU_DENSITY = "danmaku_density"
         private const val KEY_DANMAKU_FONT_SCALE = "danmaku_font_scale"
         private const val KEY_DANMAKU_AREA = "danmaku_area"
         private const val KEY_DANMAKU_SPEED = "danmaku_speed"

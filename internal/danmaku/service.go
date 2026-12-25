@@ -25,7 +25,6 @@ const (
 	settingBase    = "danmu_api_base"
 	settingToken   = "danmu_api_token"
 
-	maxComments    = 8000
 	defaultTimeout = 30 * time.Second
 	commentJSONFmt = "json"
 	maxBodyBytes   = 32 << 20
@@ -188,9 +187,6 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 		empty.Message = "弹幕内容拉取失败"
 		return empty
 	}
-	if len(comments) > maxComments {
-		comments = comments[:maxComments]
-	}
 	return LoadResult{
 		Enabled:      true,
 		Configured:   true,
@@ -337,13 +333,16 @@ func (s *Service) doJSONStatus(ctx context.Context, method, rawURL string, body 
 		return 0, err
 	}
 	defer resp.Body.Close()
-	limited := io.LimitReader(resp.Body, maxBodyBytes)
+	limited := io.LimitReader(resp.Body, maxBodyBytes+1)
 	payload, err := io.ReadAll(limited)
 	if err != nil {
 		return resp.StatusCode, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	if len(payload) > maxBodyBytes {
+		return resp.StatusCode, fmt.Errorf("弹幕接口响应超过 32 MiB")
 	}
 	if dest == nil {
 		return resp.StatusCode, nil

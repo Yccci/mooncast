@@ -1,5 +1,5 @@
 import type { DanmakuStylePrefs } from './style';
-import { DEFAULT_DANMAKU_STYLE } from './style';
+import { DEFAULT_DANMAKU_STYLE, DANMAKU_DENSITIES } from './style';
 
 interface DanmakuStylePaneProps {
   enabled: boolean;
@@ -88,6 +88,19 @@ export function DanmakuStylePane({
         </span>
       </div>
 
+      <div className="p-2.5 rounded-xl bg-white/[0.05] border border-white/10 space-y-2">
+        <div className="flex items-center justify-between text-[11.5px]">
+          <span className="text-white/80 font-medium">弹幕密度</span>
+          <span className="text-[#60A5FA]">{style.density === 4 ? '不限数量' : '同屏最多 ' + DANMAKU_DENSITIES[style.density]?.max + ' 条'}</span>
+        </div>
+        <div className="grid grid-cols-5 gap-1">
+          {DANMAKU_DENSITIES.map((preset, density) => (
+            <button key={density} type="button" data-testid={'danmaku-density-' + density}
+              aria-pressed={style.density === density} onClick={() => patch({ density })}
+              className={`rounded-md py-1.5 text-[11px] cursor-pointer ${style.density === density ? 'bg-[#0A84FF] text-white' : 'bg-white/10 text-white/75'}`}>{preset.label}</button>
+          ))}
+        </div>
+      </div>
       <SliderRow
         label="字体大小"
         value={style.fontScale}

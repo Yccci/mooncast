@@ -73,4 +73,12 @@
     <string name="player_info_stream">直链模式</string>
     <string name="player_info_kernel">内核</string>
     <string name="player_info_decode">解码</string>
+    <string name="player_danmaku_density">弹幕密度</string>
+    <string-array name="player_danmaku_density_labels">
+        <item>低（5 条）</item>
+        <item>适中（12 条）</item>
+        <item>高（20 条）</item>
+        <item>极高（40 条）</item>
+        <item>不限数量</item>
+    </string-array>
 </resources>

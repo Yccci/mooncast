@@ -1224,7 +1224,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             prefs.danmakuFontScale,
             prefs.danmakuArea,
             prefs.danmakuSpeed,
-            prefs.danmakuOpacity
+            prefs.danmakuOpacity,
+            prefs.danmakuDensity
         )
         hud?.setDanmakuLabel(prefs.danmakuEnabled)
     }
@@ -1282,6 +1283,30 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             root.addView(label, sliderLp)
             root.addView(bar, sliderLp)
         }
+        val densityLabels = resources.getStringArray(com.mooncast.player.R.array.player_danmaku_density_labels)
+        val densityLabel = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, dp(12), 0, dp(4))
+            text = getString(com.mooncast.player.R.string.player_danmaku_density) + " · " + densityLabels[prefs.danmakuDensity]
+        }
+        val densityBar = SeekBar(this).apply {
+            max = 4
+            progress = prefs.danmakuDensity
+            contentDescription = getString(com.mooncast.player.R.string.player_danmaku_density)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    densityLabel.text = getString(com.mooncast.player.R.string.player_danmaku_density) + " · " + densityLabels[progress]
+                    if (fromUser) {
+                        prefs.danmakuDensity = progress
+                        applyDanmakuOverlayPrefs()
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            })
+        }
+        root.addView(densityLabel, sliderLp)
+        root.addView(densityBar, sliderLp)
         addSlider(com.mooncast.player.R.string.player_danmaku_font, 60, 200, prefs.danmakuFontScale) {
             prefs.danmakuFontScale = it
             applyDanmakuOverlayPrefs()
@@ -1300,7 +1325,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
         MaterialAlertDialogBuilder(this)
             .setTitle(com.mooncast.player.R.string.player_danmaku_settings)
-            .setView(root)
+            .setView(android.widget.ScrollView(this).apply { addView(root) })
             .setPositiveButton(android.R.string.ok, null)
             .show()
     }

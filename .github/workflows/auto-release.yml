@@ -217,9 +217,9 @@ jobs:
       - name: Build Web & Test Go Backend
         run: |
           set -euo pipefail
-          cd web && npm ci && npm run build && cd ..
+          cd web && npm ci && npm run build && node --test tests/danmakuDensity.test.cjs && cd ..
           go vet ./...
-          go test ./internal/updater/... ./internal/migrate/... ./internal/server/... ./internal/pansou/... ./internal/pansou_core/plugin/wanou/... ./internal/pan115/... ./internal/quark/...
+          go test ./internal/updater/... ./internal/migrate/... ./internal/server/... ./internal/pansou/... ./internal/pansou_core/plugin/wanou/... ./internal/pan115/... ./internal/quark/... ./internal/danmaku/...
 
       - name: Build Linux amd64/arm64 Binaries and Docker Kit
         run: |

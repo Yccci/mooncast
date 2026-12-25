@@ -778,10 +778,11 @@ pub async fn hud_set_danmaku_style(
     area: f64,
     speed: f64,
     opacity: f64,
+    density: Option<u8>,
 ) -> Result<(), String> {
     ensure_local_shell(&window)?;
     state
         .coordinator
-        .set_danmaku_style(font_scale, area, speed, opacity)
+        .set_danmaku_style(font_scale, area, speed, opacity, density)
         .await
 }

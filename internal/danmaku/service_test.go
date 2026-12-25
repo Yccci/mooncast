@@ -398,3 +398,30 @@ func TestDanmakuIgnoresGlobalSearchProxy(t *testing.T) {
 		t.Fatalf("unexpected routing: proxy=%d match=%d comment=%d", proxyCalls.Load(), matches.Load(), comments.Load())
 	}
 }
+
+func TestLoadKeepsWholeEpisode(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/match":
+			_, _ = io.WriteString(w, `{"matches":[{"episodeId":23}]}`)
+		case "/api/v2/comment/23":
+			items := make([]map[string]any, 10001)
+			for i := range items {
+				items[i] = map[string]any{"time":i,"text":"弹幕"}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"comments":items})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	if err := db.SetSetting(ctx, settingBase, server.URL); err != nil { t.Fatal(err) }
+	svc := NewService(db, slog.Default())
+	defer svc.client.CloseIdleConnections()
+	res := svc.Load(ctx, LoadRequest{FileName:"测试.S01E23.mkv"})
+	if res.Count != 10001 || len(res.Comments) != 10001 || res.Comments[10000].Time != 10000 {
+		t.Fatalf("whole episode truncated: count=%d", res.Count)
+	}
+}

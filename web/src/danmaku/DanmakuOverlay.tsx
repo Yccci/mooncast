@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { DanmakuComment } from '../types';
 import { colorToCss } from './useDanmaku';
-import { DEFAULT_DANMAKU_STYLE, type DanmakuStylePrefs } from './style';
+import { DEFAULT_DANMAKU_STYLE, DANMAKU_DENSITIES, type DanmakuStylePrefs } from './style';
 
 interface DanmakuOverlayProps {
   comments: DanmakuComment[];
@@ -20,8 +20,7 @@ interface LiveItem {
   y: number;
   w: number;
   baseSpeed: number;
-  born: number;
-  expire: number;
+  remaining: number;
 }
 
 function modeOf(n: number): LiveItem['mode'] {
@@ -43,6 +42,7 @@ export function DanmakuOverlay({
   const lastTimeRef = useRef(currentTime);
   const cursorRef = useRef(0);
   const sortedRef = useRef<DanmakuComment[]>([]);
+  const resetRef = useRef(true);
   const timeRef = useRef(currentTime);
   const pausedRef = useRef(paused);
   const enabledRef = useRef(enabled);
@@ -63,9 +63,7 @@ export function DanmakuOverlay({
 
   useEffect(() => {
     sortedRef.current = [...comments].sort((a, b) => a.time - b.time);
-    cursorRef.current = 0;
-    itemsRef.current = [];
-    lastTimeRef.current = timeRef.current;
+    resetRef.current = true;
   }, [comments]);
 
   useEffect(() => {
@@ -75,6 +73,10 @@ export function DanmakuOverlay({
     if (!ctx) return;
     let raf = 0;
     let lastTs = performance.now();
+    let accepted: number[] = [];
+    const recent = new Map<string, number>();
+    let layout = '';
+    let wasEnabled = false;
 
     const resize = () => {
       const parent = canvas.parentElement;
@@ -86,51 +88,67 @@ export function DanmakuOverlay({
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      resetRef.current = true;
     };
     resize();
     const ro = new ResizeObserver(resize);
     if (canvas.parentElement) ro.observe(canvas.parentElement);
 
-    const spawn = (nowSec: number, lastSec: number) => {
+    const reset = (nowSec: number) => {
       const list = sortedRef.current;
-      if (!list.length) return;
-      if (nowSec + 0.05 < lastSec) {
-        cursorRef.current = 0;
-        itemsRef.current = [];
+      let lo = 0, hi = list.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (list[mid].time < nowSec - 0.15) lo = mid + 1;
+        else hi = mid;
       }
+      cursorRef.current = lo;
+      itemsRef.current = [];
+      accepted = [];
+      recent.clear();
+      lastTimeRef.current = nowSec;
+      resetRef.current = false;
+    };
+
+    const spawn = (nowSec: number, lastSec: number, ts: number) => {
+      const list = sortedRef.current;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       const st = styleRef.current;
+      const preset = DANMAKU_DENSITIES[st.density] ?? DANMAKU_DENSITIES[1];
       const fontPx = Math.max(12, 20 * st.fontScale);
       const rowH = fontPx + 8;
-      const band = Math.max(rowH * 3, h * st.area);
-      const rows = Math.max(3, Math.floor(band / rowH));
+      const rows = Math.max(0, Math.floor((h * st.area - 8) / rowH));
+      const allRows = Math.max(0, Math.floor((h - 16) / rowH));
+      accepted = accepted.filter(t => t > ts - 1000);
+      for (const [key, time] of recent) if (time < nowSec - 3) recent.delete(key);
       ctx.font = `bold ${fontPx}px "PingFang SC","Microsoft YaHei",sans-serif`;
       while (cursorRef.current < list.length && list[cursorRef.current].time <= nowSec) {
         const c = list[cursorRef.current++];
-        if (c.time < lastSec - 0.15) continue;
+        if (c.time < lastSec - 0.15 || itemsRef.current.length >= preset.max || accepted.length >= preset.rate) continue;
+        const key = c.text.trim().replace(/\s+/g, ' ');
+        if (recent.has(key)) continue;
         const textW = Math.ceil(ctx.measureText(c.text).width) + 8;
         const mode = modeOf(c.mode);
-        const row = Math.floor(Math.random() * rows);
-        const item: LiveItem = {
-          text: c.text,
-          color: colorToCss(c.color),
-          mode,
-          x: w + 8,
-          y: 8 + row * rowH,
-          w: textW,
-          baseSpeed: 90 + Math.min(140, textW * 0.12),
-          born: performance.now(),
-          expire: performance.now() + 4200,
-        };
-        if (mode === 'bottom') {
-          item.y = h - 16 - ((row % Math.max(1, Math.min(4, rows))) + 1) * rowH;
-          item.x = (w - textW) / 2;
-        } else if (mode === 'top') {
-          item.y = 10 + (row % Math.max(1, Math.min(4, rows))) * rowH;
-          item.x = (w - textW) / 2;
+        const baseSpeed = 90 + Math.min(140, textW * 0.12);
+        const rowCount = mode === 'scroll' ? rows : Math.min(4, allRows);
+        let y: number | undefined;
+        for (let row = 0; row < rowCount; row++) {
+          const candidate = mode === 'bottom' ? h - 8 - (row + 1) * rowH : 8 + row * rowH;
+          const blocked = itemsRef.current.some(it => {
+            if (Math.abs(it.y - candidate) >= rowH) return false;
+            if (mode !== 'scroll' || it.mode !== 'scroll') return true;
+            const gap = w + 8 - (it.x + it.w);
+            const remaining = Math.max(0, it.x + it.w + 20);
+            return gap < 16 || (baseSpeed > it.baseSpeed && gap - (baseSpeed - it.baseSpeed) * remaining / it.baseSpeed < 16);
+          });
+          if (!blocked) { y = candidate; break; }
         }
-        itemsRef.current.push(item);
+        if (y === undefined) continue;
+        itemsRef.current.push({text:c.text, color:colorToCss(c.color), mode,
+          x:mode === 'scroll' ? w + 8 : (w - textW) / 2, y, w:textW, baseSpeed, remaining:4.2});
+        if (Number.isFinite(preset.rate)) accepted.push(ts);
+        recent.set(key, nowSec);
       }
     };
 
@@ -140,40 +158,43 @@ export function DanmakuOverlay({
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       ctx.clearRect(0, 0, w, h);
+      const nowSec = timeRef.current;
+      const st = styleRef.current;
+      const layoutKey = [w,h,st.fontScale,st.area,st.density].join(':');
+      if (resetRef.current || layout !== layoutKey || wasEnabled !== enabledRef.current ||
+          nowSec + 0.08 < lastTimeRef.current || nowSec - lastTimeRef.current > 1.5) {
+        reset(nowSec);
+        layout = layoutKey;
+        wasEnabled = enabledRef.current;
+      }
       if (!enabledRef.current) {
+        lastTimeRef.current = nowSec;
         raf = requestAnimationFrame(loop);
         return;
       }
-      const nowSec = timeRef.current;
-      if (!pausedRef.current) {
-        spawn(nowSec, lastTimeRef.current);
-        lastTimeRef.current = nowSec;
-      } else {
-        lastTimeRef.current = nowSec;
-      }
-      const st = styleRef.current;
       const fontPx = Math.max(12, 20 * st.fontScale);
-      const rowH = fontPx + 8;
-      const band = Math.max(rowH * 2, h * st.area);
+      if (!pausedRef.current) {
+        itemsRef.current = itemsRef.current.filter(it => {
+          if (it.mode === 'scroll') {
+            it.x -= it.baseSpeed * st.speed * dt;
+            return it.x + it.w > -20;
+          }
+          it.remaining -= dt;
+          return it.remaining > 0;
+        });
+        spawn(nowSec, lastTimeRef.current, ts);
+      }
+      lastTimeRef.current = nowSec;
       ctx.globalAlpha = st.opacity;
       ctx.font = `bold ${fontPx}px "PingFang SC","Microsoft YaHei",sans-serif`;
       ctx.textBaseline = 'top';
-      const next: LiveItem[] = [];
       for (const it of itemsRef.current) {
-        if (!pausedRef.current && it.mode === 'scroll') {
-          it.x -= it.baseSpeed * st.speed * dt;
-        }
-        const live = it.mode === 'scroll' ? it.x + it.w > -20 : ts < it.expire;
-        if (!live) continue;
-        if (it.mode === 'scroll' && it.y > band - 4) continue;
         ctx.lineWidth = Math.max(2, fontPx * 0.12);
         ctx.strokeStyle = 'rgba(0,0,0,0.65)';
         ctx.fillStyle = it.color;
         ctx.strokeText(it.text, it.x, it.y);
         ctx.fillText(it.text, it.x, it.y);
-        next.push(it);
       }
-      itemsRef.current = next;
       ctx.globalAlpha = 1;
       raf = requestAnimationFrame(loop);
     };

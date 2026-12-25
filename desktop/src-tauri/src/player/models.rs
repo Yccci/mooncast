@@ -134,7 +134,11 @@ pub struct PlaybackState {
     pub danmaku_speed: f64,
     #[serde(default = "default_opacity")]
     pub danmaku_opacity: f64,
+    #[serde(default = "default_density")]
+    pub danmaku_density: u8,
 }
+
+fn default_density() -> u8 { 1 }
 
 fn default_true() -> bool {
     true

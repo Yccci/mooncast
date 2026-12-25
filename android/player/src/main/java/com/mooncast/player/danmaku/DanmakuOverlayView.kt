@@ -8,7 +8,8 @@ import android.util.AttributeSet
 import android.view.View
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.random.Random
+import kotlin.math.abs
+import android.os.SystemClock
 
 data class DanmakuComment(
     val time: Double,
@@ -21,7 +22,8 @@ data class DanmakuStyle(
     val fontScale: Float = 1f,
     val area: Float = 0.5f,
     val speed: Float = 1f,
-    val opacity: Float = 0.9f
+    val opacity: Float = 0.9f,
+    val density: Int = 1
 )
 
 /**
@@ -54,6 +56,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var style = DanmakuStyle()
     private val live = ArrayList<Live>()
     private var lastFrameNs = 0L
+    private var resetPending = true
+    private val accepted = ArrayDeque<Long>()
+    private val recent = HashMap<String, Double>()
+    private val densityMax = intArrayOf(5, 12, 20, 40, Int.MAX_VALUE)
+    private val densityRate = intArrayOf(1, 3, 5, 10, Int.MAX_VALUE)
 
     private data class Live(
         val text: String,
@@ -63,7 +70,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         var y: Float,
         val width: Float,
         val baseSpeed: Float,
-        val expireAtMs: Long
+        var remaining: Float
     )
 
     init {
@@ -74,9 +81,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     fun setComments(items: List<DanmakuComment>) {
         comments = items.sortedBy { it.time }
-        cursor = 0
+        resetPending = true
         live.clear()
-        lastTime = playbackTime
         invalidate()
     }
 
@@ -87,18 +93,22 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun setOverlayEnabled(on: Boolean) {
+        if (overlayEnabled != on) resetPending = true
         overlayEnabled = on
         if (!on) live.clear()
         invalidate()
     }
 
-    fun setStyle(fontScale: Float, area: Float, speed: Float, opacity: Float) {
-        style = DanmakuStyle(
+    fun setStyle(fontScale: Float, area: Float, speed: Float, opacity: Float, density: Int = 1) {
+        val next = DanmakuStyle(
             fontScale = fontScale.coerceIn(0.6f, 2f),
             area = area.coerceIn(0.25f, 1f),
             speed = speed.coerceIn(0.5f, 2f),
-            opacity = opacity.coerceIn(0.2f, 1f)
+            opacity = opacity.coerceIn(0.2f, 1f),
+            density = density.coerceIn(0, 4)
         )
+        if (style.fontScale != next.fontScale || style.area != next.area || style.density != next.density) resetPending = true
+        style = next
         applyPaintStyle()
         invalidate()
     }
@@ -115,78 +125,101 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     private fun rowH(): Float = 42f * style.fontScale
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        resetPending = true
+    }
+
+    private fun resetAt(now: Double) {
+        var lo = 0
+        var hi = comments.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (comments[mid].time < now - 0.2) lo = mid + 1 else hi = mid
+        }
+        cursor = lo
+        live.clear()
+        accepted.clear()
+        recent.clear()
+        lastTime = now
+        resetPending = false
+    }
+
+    private fun scroll(mode: Int): Boolean = mode != 4 && mode != 5
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!overlayEnabled || width <= 0 || height <= 0) return
         val nowNs = System.nanoTime()
         val dt = if (lastFrameNs == 0L) 0.016f else min(0.05f, (nowNs - lastFrameNs) / 1_000_000_000f)
         lastFrameNs = nowNs
-        spawn()
-        val nowMs = System.currentTimeMillis()
+        if (resetPending || playbackTime + 0.08 < lastTime || playbackTime - lastTime > 1.5) resetAt(playbackTime)
         val rowH = rowH()
-        val band = max(rowH * 2f, height * style.area)
         if (!paused) {
             val iter = live.iterator()
             while (iter.hasNext()) {
                 val it = iter.next()
-                if (it.mode == 1 || it.mode == 2 || it.mode == 3 || it.mode == 6) {
+                if (scroll(it.mode)) {
                     it.x -= it.baseSpeed * style.speed * dt
                     if (it.x + it.width < -8f) iter.remove()
-                } else if (nowMs > it.expireAtMs) {
-                    iter.remove()
+                } else {
+                    it.remaining -= dt
+                    if (it.remaining <= 0f) iter.remove()
                 }
             }
+            spawn(SystemClock.elapsedRealtime())
         }
         applyPaintStyle()
         for (it in live) {
-            if ((it.mode == 1 || it.mode == 2 || it.mode == 3 || it.mode == 6) && it.y > band - 4f) {
-                continue
-            }
             textPaint.color = it.color or Color.BLACK
             textPaint.alpha = (style.opacity * 255f).toInt().coerceIn(50, 255)
             strokePaint.textSize = textPaint.textSize
             canvas.drawText(it.text, it.x, it.y + rowH, strokePaint)
             canvas.drawText(it.text, it.x, it.y + rowH, textPaint)
         }
-        if (!paused || live.isNotEmpty()) {
+        if (!paused) {
             postInvalidateOnAnimation()
         }
         lastTime = playbackTime
     }
 
-    private fun spawn() {
+    private fun spawn(nowMs: Long) {
         if (comments.isEmpty()) return
-        if (playbackTime + 0.08 < lastTime) {
-            cursor = 0
-            live.clear()
-        }
         val rowH = rowH()
-        val band = max(rowH * 3f, height * style.area)
-        val rows = max(3, (band / rowH).toInt())
+        val rows = max(0, ((height * style.area - 8f) / rowH).toInt())
+        val allRows = max(0, ((height - 16f) / rowH).toInt())
+        val cap = densityMax[style.density]
+        val rate = densityRate[style.density]
+        while (accepted.isNotEmpty() && accepted.first() <= nowMs - 1000L) accepted.removeFirst()
+        recent.entries.removeAll { it.value < playbackTime - 3.0 }
         while (cursor < comments.size && comments[cursor].time <= playbackTime) {
             val c = comments[cursor++]
-            if (c.time < lastTime - 0.2) continue
-            val textW = textPaint.measureText(c.text)
-            val row = Random.nextInt(rows)
-            val mode = c.mode
-            val item = Live(
-                text = c.text,
-                color = rgb(c.color),
-                mode = mode,
-                x = width.toFloat() + 8f,
-                y = 8f + row * rowH,
-                width = textW,
-                baseSpeed = 180f + min(240f, textW * 0.15f),
-                expireAtMs = System.currentTimeMillis() + 4200L
-            )
-            if (mode == 4) {
-                item.y = height - 24f - ((row % min(4, rows)) + 1) * rowH
-                item.x = (width - textW) / 2f
-            } else if (mode == 5) {
-                item.y = 8f + (row % min(4, rows)) * rowH
-                item.x = (width - textW) / 2f
+            if (c.time < lastTime - 0.2 || live.size >= cap || accepted.size >= rate) continue
+            val key = c.text.trim().replace(Regex("\\s+"), " ")
+            if (recent.containsKey(key)) continue
+            val textW = textPaint.measureText(c.text) + 8f
+            val speed = 180f + min(240f, textW * 0.15f)
+            val count = if (scroll(c.mode)) rows else min(4, allRows)
+            var y: Float? = null
+            for (row in 0 until count) {
+                val candidate = if (c.mode == 4) height - 8f - (row + 1) * rowH else 8f + row * rowH
+                val blocked = live.any { item ->
+                    if (abs(item.y - candidate) >= rowH) false
+                    else if (!scroll(c.mode) || !scroll(item.mode)) true
+                    else {
+                        val gap = width + 8f - (item.x + item.width)
+                        val remaining = max(0f, item.x + item.width + 20f)
+                        gap < 16f || (speed > item.baseSpeed && gap - (speed - item.baseSpeed) * remaining / item.baseSpeed < 16f)
+                    }
+                }
+                if (!blocked) { y = candidate; break }
             }
-            live.add(item)
+            val targetY = y ?: continue
+            live.add(Live(c.text, rgb(c.color), c.mode,
+                if (scroll(c.mode)) width + 8f else (width - textW) / 2f,
+                targetY, textW, speed, 4.2f))
+            if (rate != Int.MAX_VALUE) accepted.addLast(nowMs)
+            recent[key] = playbackTime
         }
     }
 

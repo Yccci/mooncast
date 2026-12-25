@@ -247,10 +247,14 @@
         const area = Number(lastState.danmakuArea) > 0 ? Number(lastState.danmakuArea) : 0.5;
         const speed = Number(lastState.danmakuSpeed) > 0 ? Number(lastState.danmakuSpeed) : 1;
         const opacity = Number(lastState.danmakuOpacity) > 0 ? Number(lastState.danmakuOpacity) : 0.9;
+        const density = Number.isInteger(lastState.danmakuDensity) ? Math.max(0, Math.min(4, lastState.danmakuDensity)) : 1;
+        const densityLabels = ['低（5 条）','适中（12 条）','高（20 条）','极高（40 条）','不限数量'];
         const pct = (v) => Math.round(v * 100) + '%';
         panel.innerHTML =
           '<label class="dm-toggle"><input id="dmOn" type="checkbox" ' + (on ? 'checked' : '') + ' /> 显示弹幕' +
           (lastState.danmakuCount ? ' · ' + lastState.danmakuCount + ' 条' : '') + '</label>' +
+          '<div class="dm-row"><label>弹幕密度<span id="dmDensityVal">' + densityLabels[density] + '</span></label>' +
+          '<input id="dmDensity" type="range" min="0" max="4" step="1" value="' + density + '" /></div>' +
           '<div class="dm-row"><label>字体大小<span id="dmFontVal">' + pct(font) + '</span></label>' +
           '<input id="dmFont" type="range" min="0.6" max="2" step="0.05" value="' + font + '" /></div>' +
           '<div class="dm-row"><label>显示区域<span id="dmAreaVal">' + pct(area) + '</span></label>' +
@@ -269,12 +273,14 @@
           document.getElementById('dmAreaVal').textContent = pct(areaV);
           document.getElementById('dmSpeedVal').textContent = speedV.toFixed(2) + 'x';
           document.getElementById('dmOpacityVal').textContent = pct(opacityV);
-          invoke('hud_set_danmaku_style', { fontScale, area: areaV, speed: speedV, opacity: opacityV });
+          const densityV = Number(document.getElementById('dmDensity').value);
+          document.getElementById('dmDensityVal').textContent = densityLabels[densityV];
+          invoke('hud_set_danmaku_style', { fontScale, area: areaV, speed: speedV, opacity: opacityV, density: densityV });
         };
         document.getElementById('dmOn').addEventListener('change', (e) => {
           invoke('hud_set_danmaku_on', { on: e.target.checked }).then(refresh);
         });
-        ['dmFont', 'dmArea', 'dmSpeed', 'dmOpacity'].forEach((id) => {
+        ['dmFont', 'dmArea', 'dmSpeed', 'dmOpacity', 'dmDensity'].forEach((id) => {
           document.getElementById(id).addEventListener('input', pushStyle);
         });
       } else if (currentTab === 'onlineSubs') {
