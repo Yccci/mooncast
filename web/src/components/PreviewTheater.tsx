@@ -24,6 +24,7 @@ import {
   Monitor,
   Minimize,
   PictureInPicture2,
+  Settings2,
   PanelRightClose,
   PanelRightOpen,
   FlipHorizontal2,
@@ -67,7 +68,7 @@ import {
   attachNativeStallWatchdog,
   resetVideoElement,
 } from '../utils/hlsPlayer';
-import { initialQuality, orderedQualities, nextQuality, isHlsStream, supportsMseCodec, probeVideoCodec, browserCodecSamples, enhancedAvailable, chooseFileRoute, nativeContainerSupport, type DecodeMode, type PlaybackRoute, type HlsRoute, type CodecProbe } from '../utils/playbackCapabilities';
+import { initialQuality, orderedQualities, nextQuality, isHlsStream, supportsMseCodec, probeVideoCodec, browserCodecSamples, enhancedAvailable, remuxAvailable, chooseFileRoute, nativeContainerSupport, type DecodeMode, type PlaybackRoute, type HlsRoute, type CodecProbe } from '../utils/playbackCapabilities';
 import {
   buildDefaultSubtitleSearchQuery,
   convertSubtitleToVttText,
@@ -145,7 +146,7 @@ interface SubtitleOption {
 }
 
 type FitMode = 'contain' | 'cover' | 'fill';
-type ActivePopover = null | 'quality' | 'rate' | 'episodes' | 'subtitle' | 'danmaku';
+type ActivePopover = null | 'quality' | 'rate' | 'episodes' | 'subtitle' | 'danmaku' | 'settings';
 
 const RATE_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3];
 
@@ -188,7 +189,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [selectedRes, setSelectedRes] = useState<string>(() => initialQuality(input.play));
   const [hlsRoute, setHlsRoute] = useState<HlsRoute>('auto');
   const [decodeMode, setDecodeMode] = useState<DecodeMode>(() => {
-    try { const m = localStorage.getItem('mooncast.decodeMode'); return m === 'native' || m === 'enhanced' ? m : 'auto'; }
+    try { const m = localStorage.getItem('mooncast.decodeMode'); return m === 'native' || m === 'enhanced' || m === 'remux' ? m : 'auto'; }
     catch { return 'auto'; }
   });
   const [preferHardware, setPreferHardware] = useState(() => {
@@ -200,6 +201,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [codecProbe, setCodecProbe] = useState<CodecProbe | null>(null);
   const [codecSamples, setCodecSamples] = useState('');
   const [audioCodec, setAudioCodec] = useState('');
+  const [audioTracks, setAudioTracks] = useState<import('../utils/enhancedPlayer').PlayerAudioTrack[]>([]);
+  const [audioTrackId, setAudioTrackId] = useState<number | undefined>();
+  const [activeAudioId, setActiveAudioId] = useState(-1);
+  const [buffering, setBuffering] = useState(false);
+  const refreshedSourceRef = useRef(new Set<string>());
+  const sourceRefreshGeneration = useRef(0);
   const [failedAttempts, setFailedAttempts] = useState<string[]>([]);
   const playbackNotifyRef = useRef(onNotify);
   useEffect(() => { playbackNotifyRef.current = onNotify; }, [onNotify]);
@@ -260,7 +267,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   }>({ fid: '', loaded: false, off: false, fromSavedMemory: false });
 
   // Layout, Popovers & HUD states
-  const [sidebarOpen, setSidebarOpen] = useState(() => (input.episodes?.length ?? 0) > 1);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<'episodes' | 'tools'>(
     (input.shareEpisodes?.length || 0) > 1 ||
       (input.session?.files?.filter((f) => f.is_video).length || 0) > 1 ||
@@ -1066,6 +1073,8 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   }, [playData, selectedRes]);
 
   const resetQualityAttempts = useCallback(() => {
+    sourceRefreshGeneration.current++;
+    refreshedSourceRef.current.clear();
     failedQualitiesRef.current.clear();
     failedRoutesRef.current.clear();
     setFailedAttempts([]);
@@ -1077,6 +1086,38 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     const t = videoRef.current?.currentTime;
     if (t !== undefined && Number.isFinite(t) && t > 0) pendingResumeRef.current = t;
   }, []);
+
+  useEffect(() => {
+    refreshedSourceRef.current.clear();
+    setAudioTrackId(undefined);
+    sourceRefreshGeneration.current++;
+    return () => { sourceRefreshGeneration.current++; };
+  }, [currentFid]);
+
+  // Re-resolve signed playback URLs only once per file/quality. Never proxy video bytes.
+  const refreshPlaybackSource = useCallback((reason: string, onExhausted: () => void): boolean => {
+    const key = currentFid + ':' + selectedRes;
+    if (refreshedSourceRef.current.has(key) || fallbackPendingRef.current) return false;
+    refreshedSourceRef.current.add(key);
+    fallbackPendingRef.current = true;
+    rememberPlaybackPosition();
+    const serial = ++sourceRefreshGeneration.current;
+    playbackNotifyRef.current('播放地址异常，正在重新取链');
+    void api.resolvePlay(currentFid).then(next => {
+      if (serial !== sourceRefreshGeneration.current) return;
+      // Retain selected quality only if still authorized by the refreshed response.
+      if (selectedRes === 'original' ? !next.original : !next.transcodes?.some(t => t.resolution === selectedRes)) {
+        fallbackPendingRef.current = false; onExhausted(); return;
+      }
+      setPlayData(next);
+      setReloadNonce(n => n + 1);
+    }).catch(() => {
+      if (serial !== sourceRefreshGeneration.current) return;
+      fallbackPendingRef.current = false;
+      onExhausted();
+    });
+    return true;
+  }, [currentFid, selectedRes, rememberPlaybackPosition]);
 
   const fallbackPlayback = useCallback((reason: string, allowAlternativeRoute = true): boolean => {
     if (fallbackPendingRef.current) return true;
@@ -1101,7 +1142,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       }
     }
     if (allowAlternativeRoute && decodeMode === 'auto' && video && !isHlsStream(activeStream)) {
-      const alternate = route === 'mediabunny' ? 'direct' : 'mediabunny';
+      const alternate = route === 'mediabunny' || route === 'remux' ? 'direct' : 'mediabunny';
       if ((alternate === 'direct' || enhancedAvailable()) && !failedRoutesRef.current.has(res + ':' + alternate)) {
         fallbackPendingRef.current = true;
         rememberPlaybackPosition();
@@ -1276,6 +1317,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     setCodecProbe(null);
     setDecoderPreference('');
     setAudioCodec('');
+    setAudioTracks([]);
+    setActiveAudioId(-1);
+    setBuffering(true);
     setCodecSamples(browserCodecSamples(video));
     setNextCountdown(null);
     setSkipDismissed(null);
@@ -1301,7 +1345,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       ? (hlsRoute === 'native-hls' && nativeHls ? 'native-hls'
         : hlsRoute === 'mse' && mseHls ? 'mse'
         : mseHls ? 'mse' : nativeHls ? 'native-hls' : 'direct')
-      : hlsRoute === 'direct' || (hlsRoute === 'mediabunny' && enhancedAvailable()) ? hlsRoute
+      : hlsRoute === 'direct' || (hlsRoute === 'mediabunny' && enhancedAvailable()) || (hlsRoute === 'remux' && remuxAvailable()) ? hlsRoute
       : chooseFileRoute(decodeMode, activeStream?.format || playData.container || '',
           nativeContainerSupport(video, activeStream?.format || playData.container || ''),
           enhancedAvailable(), activeStream ? undefined : playData.original?.web_playable);
@@ -1328,6 +1372,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
 
     let destroyHls: (() => void) | null = null;
     let destroyEnhanced: (() => void) | null = null;
+    let destroyRemux: (() => void) | null = null;
     let stopWatchdog: (() => void) | null = null;
 
     const handleHardReload = (resumeSec: number) => {
@@ -1367,16 +1412,20 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       const canvas = enhancedCanvasRef.current;
       const enhancedFailure = (error: Error, phase: string, status?: number) => {
         if (disposed || fallbackPendingRef.current) return;
-        const message = error.message || '增强解码失败';
+        const message = phase === 'source_network_or_cors' ? '原画网络访问失败（可能为 CDN 跨域限制或网络中断）' : error.message || '增强解码失败';
         api.reportPlayerLog({
           level: 'ERROR', stage: 'mediabunny_' + phase, file_id: currentFid,
           file_name: playData.file_name, resolution: activeStream?.resolution || 'original',
           format: activeStream?.format || playData.container, stream_url: src.split('?')[0],
-          http_status: status, error_name: status ? 'SOURCE_HTTP' : 'ENHANCED_DECODE_ERROR',
+          http_status: status, error_name: status ? 'SOURCE_HTTP' : phase === 'source_network_or_cors' ? 'SOURCE_NETWORK_OR_CORS' : 'ENHANCED_DECODE_ERROR',
           error_message: message, page_origin: window.location.origin,
           detail: JSON.stringify({ engine: 'mediabunny', hardwarePreference: preferHardware, phase }),
         });
-        if (!fallbackPlayback(message, !status || status < 400)) setPlayErr(message + '；请查看播放诊断或使用原生客户端');
+        const finish = () => { if (!disposed && !fallbackPlayback(message, !status || status < 400)) setPlayErr(message + '；请查看播放诊断或使用原生客户端'); };
+        if (status === 401 || status === 403 || status === 404 || status === 410) {
+          if (refreshPlaybackSource(message, finish)) return;
+        }
+        finish();
       };
       if (!canvas || !src) {
         enhancedFailure(new Error('增强解码缺少原画地址或渲染画布'), 'setup');
@@ -1385,6 +1434,8 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           if (disposed) return;
           destroyEnhanced = attachEnhancedPlayer(video, canvas, src, {
             preferHardware,
+            audioTrackId,
+            onAudioTracks: (tracks, id) => { if (!disposed) { setAudioTracks(tracks); setActiveAudioId(id); } },
             onFailure: enhancedFailure,
             onDiagnostics: info => {
               if (disposed) return;
@@ -1402,6 +1453,25 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           });
         }).catch(error => enhancedFailure(error instanceof Error ? error : new Error(String(error)), 'setup'));
       }
+    } else if (!isHLS && route === 'remux') {
+      const src = activeStream?.stream_302_url || playData.original?.stream_302_url || '';
+      const onRemuxFailure = (error: Error) => {
+        if (disposed || fallbackPendingRef.current) return;
+        api.reportPlayerLog({ level: 'ERROR', stage: 'remux', file_id: currentFid, file_name: playData.file_name,
+          resolution: activeStream?.resolution || 'original', error_message: error.message, stream_url: src.split('?')[0] });
+        // Experimental path: use the proven enhanced/native engine on unsupported codecs or unbuffered seek.
+        rememberPlaybackPosition();
+        if (enhancedAvailable()) { setHlsRoute('mediabunny'); setReloadNonce(n => n + 1); }
+        else if (!failedRoutesRef.current.has((activeStream?.resolution || 'original') + ':direct')) { setHlsRoute('direct'); setReloadNonce(n => n + 1); }
+        else if (!fallbackPlayback(error.message, false)) setPlayErr(error.message);
+      };
+      void import('../utils/remuxPlayer').then(({ attachRemuxPlayer }) => {
+        if (disposed) return;
+        destroyRemux = attachRemuxPlayer(video, src, { audioTrackId,
+          onTracks: (tracks, id) => { if (!disposed) { setAudioTracks(tracks); setActiveAudioId(id); } },
+          onFailure: onRemuxFailure,
+        });
+      }).catch(error => onRemuxFailure(error instanceof Error ? error : new Error(String(error))));
     } else if (!activeStream && playData.original) {
       const directSrc = appendReloadCacheBust(playData.original.stream_302_url, reloadNonce);
       video.src = directSrc;
@@ -1437,6 +1507,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
             syncHlsSubtitles(hls);
           },
           onSubtitleTracksUpdated: syncHlsSubtitles,
+          onAudioTracksUpdated: hls => { if (!disposed) { setAudioTracks(hls.audioTracks.map((t, id) => ({ id, label: t.name || t.lang || '音轨 ' + (id + 1), codec: '', supported: true }))); setActiveAudioId(hls.audioTrack); } },
           onBufferCodecs: inspectHlsCodec,
           onHardReload: handleHardReload,
           onFatalError: (data) => {
@@ -1456,8 +1527,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               page_origin: window.location.origin,
               detail: String(data.details || ''),
             });
-            if (fallbackPlayback('HLS ' + String(data.details || data.type))) return;
-            setPlayErr(msg);
+            const finish = () => { if (!disposed && !fallbackPlayback('HLS ' + String(data.details || data.type))) setPlayErr(msg); };
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && refreshPlaybackSource(msg, finish)) return;
+            finish();
           },
         });
         hlsRef.current = managed.hls;
@@ -1491,11 +1563,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       video.textTracks.removeEventListener('addtrack', syncNativeTracks);
       stopWatchdog?.();
       destroyEnhanced?.();
+      destroyRemux?.();
       destroyHls?.();
       hlsRef.current = null;
       resetVideoElement(video);
     };
-  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, flashOSD, hlsRoute, fallbackPlayback, decodeMode, preferHardware]);
+  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, flashOSD, hlsRoute, fallbackPlayback, decodeMode, preferHardware, audioTrackId, refreshPlaybackSource]);
 
   // Apply volume, muted, rate
   useEffect(() => {
@@ -2222,6 +2295,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               style={{ visibility: playbackRoute === 'mediabunny' ? 'visible' : 'hidden', objectFit: fitMode,
                 transform: mirrored ? 'scaleX(-1) translateZ(0)' : undefined,
                 filter: brightness !== 100 ? `brightness(${brightness}%)` : undefined }} />
+            {buffering && !paused && !playErr && <div className="absolute inset-0 z-10 pointer-events-none flex items-center justify-center"><div className="rounded-full bg-black/60 p-3"><Loader2 className="w-6 h-6 animate-spin text-white" /></div></div>}
             <video
               ref={videoRef}
               playsInline
@@ -2265,6 +2339,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                 setControlsVisible(true);
                 flushProgress();
               }}
+              onWaiting={() => setBuffering(true)}
+              onPlaying={() => setBuffering(false)}
+              onCanPlay={() => setBuffering(false)}
               onSeeked={() => flushProgress()}
               onLoadedMetadata={() => {
                 const v = videoRef.current;
@@ -2297,7 +2374,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               onError={(e) => {
                 const v = e.currentTarget;
                 const mediaErr = v.error;
-                if (activeRouteRef.current === 'mediabunny' || !mediaErr || mediaErr.code === 1 || fallbackPendingRef.current) return;
+                if (activeRouteRef.current === 'mediabunny' || activeRouteRef.current === 'remux' || !mediaErr || mediaErr.code === 1 || fallbackPendingRef.current) return;
                 const codeMap: Record<number, string> = {
                   1: 'MEDIA_ERR_ABORTED',
                   2: 'MEDIA_ERR_NETWORK',
@@ -2336,6 +2413,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                 });
 
                 // HTMLMediaElement's error event is terminal; transient HLS errors are handled by hls.js.
+                if (errCode === 2 && refreshPlaybackSource(errName, () => { if (!fallbackPlayback(errName)) setPlayErr(errMsg); })) return;
                 if ((errCode === 2 || errCode === 3 || errCode === 4) && fallbackPlayback(errName)) return;
                 const friendlyErr =
                   errCode === 3 || errCode === 4
@@ -2441,7 +2519,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                             <span>{activeStream?.format?.toUpperCase() || playData.container?.toUpperCase()}</span>
                           </div>
                           <div className="space-y-1 border-t border-white/10 pt-1">
-                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
+                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'remux' ? 'Remux / MSE (实验)' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
                             {playbackRoute === 'mediabunny' && <div>解码偏好：{decoderPreference || '检测中'}（非实际 GPU 命中证明）</div>}
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
                             <div className="break-all">音频编码：{audioCodec || '未知'}</div>
@@ -2553,7 +2631,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           <span>{activeStream?.format?.toUpperCase() || playData.container?.toUpperCase()}</span>
                         </div>
                           <div className="space-y-1 border-t border-white/10 pt-1">
-                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
+                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'remux' ? 'Remux / MSE (实验)' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
                             {playbackRoute === 'mediabunny' && <div>解码偏好：{decoderPreference || '检测中'}（非实际 GPU 命中证明）</div>}
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
                             <div className="break-all">音频编码：{audioCodec || '未知'}</div>
@@ -2824,27 +2902,6 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           原画
                         </button>
                       )}
-                      <div className="border-t border-white/10 pt-2 mt-2 space-y-1">
-                        <div className="px-2 text-[11px] text-white/60">解码引擎（HLS 不受影响）</div>
-                        {([['auto', '自动'], ['native', '原生 HTML5'], ['enhanced', '增强 MediaBunny']] as const).map(([mode, label]) => (
-                          <button key={mode} type="button"
-                            disabled={mode === 'enhanced' && !enhancedAvailable()}
-                            onClick={() => {
-                              rememberPlaybackPosition(); resetQualityAttempts(); setDecodeMode(mode);
-                              try { localStorage.setItem('mooncast.decodeMode', mode); } catch {}
-                              setReloadNonce(n => n + 1);
-                            }}
-                            className={`w-full text-left px-3 py-1.5 rounded-lg text-[12px] disabled:opacity-40 ${decodeMode === mode ? 'bg-[#0A84FF] text-white' : 'hover:bg-white/10 text-white/85'}`}>{label}</button>
-                        ))}
-                        <button type="button" onClick={() => {
-                          rememberPlaybackPosition(); resetQualityAttempts();
-                          const next = !preferHardware; setPreferHardware(next);
-                          try { localStorage.setItem('mooncast.preferHardware', next ? '1' : '0'); } catch {}
-                          setReloadNonce(n => n + 1);
-                        }} className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] hover:bg-white/10 text-white/85">
-                          增强解码硬件优先：{preferHardware ? '开启' : '关闭'}
-                        </button>
-                      </div>
                       {orderedQualities(playData).map((q) => {
                         const active = activeStream?.resolution === q.resolution;
                         return (
@@ -2871,6 +2928,47 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         );
                       })}
                       </div>
+                    </div>
+                  )}
+
+                  {openPopover === 'settings' && (
+                    <div className="w-60 max-w-full p-2.5 space-y-1 overflow-y-auto overscroll-contain max-h-[55dvh]">
+                      <div className="px-2 py-1 flex justify-between items-center text-[12px] font-semibold">播放设置<button type="button" onClick={() => setOpenPopover(null)} aria-label="关闭设置"><X className="w-4 h-4" /></button></div>
+                      <div className="border-t border-white/10 pt-2 mt-2 space-y-1">
+                        <div className="px-2 text-[11px] text-white/60">解码引擎（HLS 不受影响）</div>
+                        {([['auto', '自动'], ['native', '原生 HTML5'], ['remux', '无损转封装 MSE（实验）'], ['enhanced', '增强 MediaBunny']] as const).map(([mode, label]) => (
+                          <button key={mode} type="button"
+                            disabled={(mode === 'enhanced' && !enhancedAvailable()) || (mode === 'remux' && !remuxAvailable())}
+                            onClick={() => {
+                              rememberPlaybackPosition(); resetQualityAttempts(); setDecodeMode(mode);
+                              try { localStorage.setItem('mooncast.decodeMode', mode); } catch {}
+                              setReloadNonce(n => n + 1);
+                            }}
+                            className={`w-full text-left px-3 py-1.5 rounded-lg text-[12px] disabled:opacity-40 ${decodeMode === mode ? 'bg-[#0A84FF] text-white' : 'hover:bg-white/10 text-white/85'}`}>{label}</button>
+                        ))}
+                        <button type="button" onClick={() => {
+                          rememberPlaybackPosition(); resetQualityAttempts();
+                          const next = !preferHardware; setPreferHardware(next);
+                          try { localStorage.setItem('mooncast.preferHardware', next ? '1' : '0'); } catch {}
+                          setReloadNonce(n => n + 1);
+                        }} className="w-full text-left px-3 py-1.5 rounded-lg text-[12px] hover:bg-white/10 text-white/85">
+                          增强解码硬件优先：{preferHardware ? '开启' : '关闭'}
+                        </button>
+                      </div>
+
+                      <div className="border-t border-white/10 pt-2 mt-2">
+                        <div className="px-2 text-[11px] text-white/60">音轨</div>
+                        {audioTracks.length ? audioTracks.map(track => (
+                          <button key={track.id} disabled={!track.supported} type="button"
+                            onClick={() => {
+                              if (hlsRef.current) { hlsRef.current.audioTrack = track.id; setActiveAudioId(track.id); }
+                              else { rememberPlaybackPosition(); setAudioTrackId(track.id); setReloadNonce(n => n + 1); }
+                            }}
+                            className={`w-full px-3 py-1.5 text-left rounded-lg text-[12px] disabled:opacity-40 ${activeAudioId === track.id ? 'bg-[#0A84FF]' : 'hover:bg-white/10'}`}>{track.label}</button>
+                        )) : <div className="px-2 py-1 text-[11px] text-white/50">当前播放路径未提供可切换音轨</div>}
+                      </div>
+                      <button type="button" className="w-full px-3 py-2 text-left text-[12px] rounded-lg hover:bg-white/10" onClick={() => setFitMode(fitMode === 'contain' ? 'cover' : fitMode === 'cover' ? 'fill' : 'contain')}>画面比例：{fitMode === 'contain' ? '适应' : fitMode === 'cover' ? '铺满' : '拉伸'}</button>
+                      <button type="button" className="w-full px-3 py-2 text-left text-[12px] rounded-lg hover:bg-white/10" onClick={() => { setTelemetryOpen(true); setOpenPopover(null); }}>播放诊断</button>
                     </div>
                   )}
 
@@ -3400,6 +3498,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       >
                         弹幕
                       </button>
+                      <button type="button" aria-label="播放设置" title="播放设置" onClick={() => togglePopover('settings')} className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"><Settings2 className="w-4 h-4" /></button>
                       <button
                         type="button"
                         onClick={toggleNativeFullscreen}
@@ -3587,6 +3686,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         >
                           弹幕
                         </button>
+                        <button type="button" aria-label="播放设置" title="播放设置" onClick={() => togglePopover('settings')} className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"><Settings2 className="w-4 h-4" /></button>
                         <button
                           type="button"
                           onClick={() => {
@@ -3750,6 +3850,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         弹幕{danmaku.count > 0 ? `(${danmaku.count})` : ''}
                       </button>
 
+                      <button type="button" aria-label="播放设置" title="播放设置" onClick={() => togglePopover('settings')} className="w-7 h-7 rounded-full hover:bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"><Settings2 className="w-4 h-4" /></button>
                       {/* Aspect Fit */}
                       <button
                         type="button"

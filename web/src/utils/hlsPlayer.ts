@@ -85,6 +85,7 @@ export interface ManagedHlsOptions {
   isExternalSeeking?: () => boolean;
   onManifestParsed?: (hls: Hls) => void;
   onSubtitleTracksUpdated?: (hls: Hls) => void;
+  onAudioTracksUpdated?: (hls: Hls) => void;
   onBufferCodecs?: (hls: Hls, videoCodec: string, audioCodec: string) => void;
   onSoftRecover?: (reason: string) => void;
   onHardReload?: (resumeTimeSec: number, reason: string) => void;
@@ -135,6 +136,7 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
   hls.on(Hls.Events.MANIFEST_PARSED, () => {
     if (destroyed) return;
     opts.onManifestParsed?.(hls);
+    opts.onAudioTracksUpdated?.(hls);
   });
 
   // Media-only playlists may omit CODECS; inspect the tracks discovered by the demuxer.
@@ -152,6 +154,9 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
       codecs.find(codec => /^(mp4a|ac-3|ec-3|opus|flac)(\.|$)/i.test(codec)) || '';
     if (videoCodec || audioCodec) opts.onBufferCodecs(hls, videoCodec, audioCodec);
   });
+
+  hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => { if (!destroyed) opts.onAudioTracksUpdated?.(hls); });
+  hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => { if (!destroyed) opts.onAudioTracksUpdated?.(hls); });
 
   hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
     if (destroyed) return;

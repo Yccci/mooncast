@@ -17,6 +17,7 @@ let decodingCalls = 0;
 let lastConfig;
 const browser = {
   MediaSource: { isTypeSupported: mime => mime.includes('avc1') },
+  fetch: () => {},
   navigator: { mediaCapabilities: { decodingInfo: async config => {
     decodingCalls++;
     lastConfig = config;
@@ -85,4 +86,11 @@ test('MKV original remains available and engine choice uses actual capability hi
   assert.equal(chooseFileRoute('enhanced', 'mp4', 'probably', true, true), 'mediabunny');
   assert.equal(chooseFileRoute('enhanced', 'mkv', '', false, false), 'direct');
   assert.equal(nextQuality(original, 'low', new Set(play.transcodes.map(x => x.resolution))), 'original');
+});
+
+test('experimental remux is explicit and does not replace existing automatic routing', () => {
+  const { chooseFileRoute, remuxAvailable } = exportsObject;
+  assert.equal(remuxAvailable(), true);
+  assert.equal(chooseFileRoute('remux', 'mkv', '', false), 'remux');
+  assert.equal(chooseFileRoute('auto', 'mkv', '', true), 'mediabunny');
 });

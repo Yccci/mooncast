@@ -15,6 +15,7 @@ export type EnhancedDiagnostics = {
   height: number;
   duration: number;
 };
+export type PlayerAudioTrack = { id: number; label: string; codec: string; supported: boolean };
 type AudioChunk = { buffer: AudioBuffer; timestamp: number; duration: number };
 type Run = {
   video: AsyncIterator<VideoSample>;
@@ -38,6 +39,8 @@ type Run = {
 };
 type Options = {
   preferHardware: boolean;
+  audioTrackId?: number;
+  onAudioTracks?: (tracks: PlayerAudioTrack[], selected: number) => void;
   onDiagnostics: (info: EnhancedDiagnostics) => void;
   onFailure: (error: Error, phase: string, status?: number) => void;
 };
@@ -75,6 +78,9 @@ export function attachEnhancedPlayer(video: HTMLVideoElement, canvas: HTMLCanvas
   let rate = video.playbackRate || 1, volume = video.volume, muted = video.muted;
   let dropped = 0, total = 0, firstFramePending = false;
   let resumeRequested = false;
+  let frameLimit = 8;
+  let frameTargetSec = 0.35;
+  let loadPhase = 'source_fetch';
   let preference: DecoderPreference = 'no-preference';
   const emit = (name: string) => { if (!disposed) video.dispatchEvent(new Event(name)); };
   const isRun = (r: Run) => !disposed && !failed && run === r;
@@ -112,7 +118,9 @@ export function attachEnhancedPlayer(video: HTMLVideoElement, canvas: HTMLCanvas
     if (!isRun(r) || r.videoBusy || r.videoDone) return;
     r.videoBusy = true;
     try {
-      while (isRun(r) && r.frames.length < 5 && !r.videoDone) {
+      while (isRun(r) && r.frames.length < frameLimit && !r.videoDone) {
+        const first = r.frames[0], last = r.frames[r.frames.length - 1];
+        if (first && last && last.timestamp + last.duration - first.timestamp >= frameTargetSec * Math.max(1, rate)) break;
         const result = await r.video.next();
         if (result.done) { r.videoDone = true; break; }
         if (!isRun(r)) { result.value.close(); break; }
@@ -291,6 +299,7 @@ export function attachEnhancedPlayer(video: HTMLVideoElement, canvas: HTMLCanvas
     const timer = window.setTimeout(() => fail(new Error('原画取流或媒体解析超时'), 'source_timeout'), 30000);
     try {
       // Validate the signed source without downloading the whole file. Keep HTTP failures distinct from codecs.
+      loadPhase = 'source_fetch';
       const response = await fetch(src, { headers: { Range: 'bytes=0-0' }, credentials: 'same-origin', signal: abort.signal });
       const contentType = response.headers.get('content-type') || '';
       const range = response.headers.get('content-range') || '';
@@ -299,10 +308,14 @@ export function attachEnhancedPlayer(video: HTMLVideoElement, canvas: HTMLCanvas
       if (!response.ok) throw new SourceError('原画 HTTP ' + response.status, response.status);
       if (response.status !== 206 || !/^bytes\s+0-0\/\d+$/i.test(range)) throw new SourceError('原画未返回有效的 Range 206 响应', response.status);
       if (/text\/html|application\/json/i.test(contentType)) throw new SourceError('原画接口返回非视频内容', response.status);
+      loadPhase = 'demux';
       input = new Input({ formats: ALL_FORMATS, source: new UrlSource(new URL(src, window.location.href), { requestInit: { credentials: 'same-origin' }, maxCacheSize: 32 * 1024 * 1024 }) });
       const vt = await input.getPrimaryVideoTrack();
       if (!vt) throw new Error('媒体文件未包含视频轨道');
-      const at = await input.getPrimaryAudioTrack();
+      const primaryAudio = await input.getPrimaryAudioTrack();
+      const audioTracks = await input.getAudioTracks();
+      const at = options.audioTrackId === undefined ? primaryAudio : audioTracks.find(t => t.id === options.audioTrackId) || primaryAudio;
+      loadPhase = 'video_config';
       const config = await vt.getDecoderConfig();
       if (!config) throw new Error('无法识别视频解码配置');
       const codec = config.codec;
@@ -310,6 +323,18 @@ export function attachEnhancedPlayer(video: HTMLVideoElement, canvas: HTMLCanvas
         try { if ((await VideoDecoder.isConfigSupported({ ...config, hardwareAcceleration: 'prefer-hardware' })).supported) preference = 'prefer-hardware'; } catch {}
       }
       if (!(await VideoDecoder.isConfigSupported({ ...config, hardwareAcceleration: preference })).supported) throw new Error('WebCodecs 不支持视频编码 ' + codec);
+      loadPhase = 'audio_config';
+      const tracks: PlayerAudioTrack[] = [];
+      for (const track of audioTracks) {
+        const codec = await track.getCodecParameterString() || await track.getCodec() || 'unknown';
+        let supported = false;
+        try {
+          if (/^(ac-3|ec-3|ac3|eac3)$/i.test(codec)) await registerAc3();
+          supported = await track.canDecode();
+        } catch {}
+        tracks.push({ id: track.id, label: [track.languageCode, codec].filter(Boolean).join(' · ') || '音轨 ' + track.id, codec, supported });
+      }
+      options.onAudioTracks?.(tracks, at?.id ?? -1);
       const audioCodec = at ? (await at.getCodecParameterString() || await at.getCodec() || 'unknown') : 'none';
       if (at) {
         if (/^(ac-3|ec-3|ac3|eac3)$/i.test(audioCodec)) await registerAc3();
@@ -321,6 +346,9 @@ export function attachEnhancedPlayer(video: HTMLVideoElement, canvas: HTMLCanvas
       origin = Math.min(firstVideo, firstAudio);
       duration = (await input.computeDuration()) - origin;
       width = await vt.getDisplayWidth(); height = await vt.getDisplayHeight();
+      // Conservative decoded-frame memory estimate (RGBA-equivalent). Higher frame rates get more frames where memory permits.
+      frameLimit = Math.max(3, Math.min(36, Math.floor(96 * 1024 * 1024 / Math.max(1, width * height * 4))));
+      frameTargetSec = width * height >= 3840 * 2160 ? 0.25 : 0.45;
       if (disposed || failed) return;
       if (!(Number.isFinite(duration) && duration > 0 && width > 0 && height > 0)) throw new Error('媒体时长或尺寸无效');
       canvas.width = width; canvas.height = height;
@@ -348,7 +376,7 @@ export function attachEnhancedPlayer(video: HTMLVideoElement, canvas: HTMLCanvas
       // Existing controls receive native-like events from this adapter.
       if (!seeking && resumeRequested) void play();
     } catch (error) {
-      if (!disposed) fail(error, error instanceof SourceError ? 'source_http' : firstFramePending ? 'first_frame' : 'demux_decode');
+      if (!disposed) fail(error, error instanceof SourceError ? 'source_http' : firstFramePending ? 'first_frame' : loadPhase === 'source_fetch' ? 'source_network_or_cors' : loadPhase);
     } finally { window.clearTimeout(timer); }
   };
   // A Canvas renderer cannot follow the native background-video lifecycle.

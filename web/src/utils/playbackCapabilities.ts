@@ -1,8 +1,8 @@
 import type { PlayResponse, TranscodeStream } from '../types';
 
-export type PlaybackRoute = 'direct' | 'mse' | 'native-hls' | 'mediabunny';
+export type PlaybackRoute = 'direct' | 'mse' | 'native-hls' | 'mediabunny' | 'remux';
 export type HlsRoute = 'auto' | PlaybackRoute;
-export type DecodeMode = 'auto' | 'native' | 'enhanced';
+export type DecodeMode = 'auto' | 'native' | 'enhanced' | 'remux';
 
 export function enhancedAvailable(): boolean {
   return typeof window !== 'undefined' && window.isSecureContext &&
@@ -10,7 +10,13 @@ export function enhancedAvailable(): boolean {
 }
 
 /** The server's web_playable flag is a hint, not a prohibition. */
-export function chooseFileRoute(mode: DecodeMode, format: string, nativeSupport: string, enhanced: boolean, webPlayable?: boolean): 'direct' | 'mediabunny' {
+export function remuxAvailable(): boolean {
+  return typeof MediaSource !== 'undefined' && typeof fetch !== 'undefined';
+}
+
+/** Prefer a native file route when advertised; the experimental remux route is opt-in. */
+export function chooseFileRoute(mode: DecodeMode, format: string, nativeSupport: string, enhanced: boolean, webPlayable?: boolean): 'direct' | 'mediabunny' | 'remux' {
+  if (mode === 'remux') return remuxAvailable() ? 'remux' : 'direct';
   if (!enhanced || mode === 'native') return 'direct';
   if (mode === 'enhanced') return 'mediabunny';
   const container = format.toLowerCase().replace(/^\./, '');
