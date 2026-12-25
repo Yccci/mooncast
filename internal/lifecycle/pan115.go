@@ -83,56 +83,11 @@ func (s *Service) prepare115(ctx context.Context, req PrepareRequest) (*PrepareR
 	for _, it := range chosen {
 		s.pan115.RememberSharePlay(pwdID, stoken, it.FID, it.FileName, it.Size)
 	}
-	cacheHours, _ := s.cachePolicy(ctx)
-	if cacheHours > 0 {
-		minHB := time.Now().Add(-time.Duration(cacheHours) * time.Hour).Unix()
-		if cachedSess, cerr := s.db.FindReusableCachedPreview(ctx, pwdID, primaryShare.FID, minHB); cerr == nil && cachedSess != nil {
-			if hit, ok := cachedSess.ShareFIDMap[primaryShare.FID]; ok && hit.FID != "" {
-				if playResp, perr := s.play.ResolvePlayWithHint(ctx, hit.FID, req.ClientType, req.UserAgent, hit.FileName, hit.Size); perr == nil {
-					sameOwner := (req.UserID > 0 && cachedSess.UserID == req.UserID) ||
-						(req.UserID == 0 && cachedSess.UserID == 0 && cachedSess.VisitorID == req.VisitorID)
-					if sameOwner {
-						_ = s.db.ReactivatePreviewSession(ctx, cachedSess.ID)
-						cachedSess.Status = "active"
-						cachedSess.LastHeartbeat = time.Now().Unix()
-						cachedSess.PrimaryFID = hit.FID
-						return &PrepareResponse{
-							Session:   cachedSess,
-							Play:      playResp,
-							Subtitles: s.buildCloudSubtitles(ctx, cachedSess.Files),
-						}, nil
-					}
-					now := time.Now().Unix()
-					reusedSess := &database.PreviewSession{
-						ID:             uuid.NewString(),
-						UserID:         req.UserID,
-						VisitorID:      req.VisitorID,
-						ShareURL:       req.ShareURL,
-						SharePwd:       req.SharePwd,
-						SharePwdID:     pwdID,
-						QuarkTmpDirFID: cachedSess.QuarkTmpDirFID,
-						PrimaryFID:     hit.FID,
-						FileName:       cachedSess.FileName,
-						Files:          cachedSess.Files,
-						ShareFIDMap:    cachedSess.ShareFIDMap,
-						TotalBytes:     cachedSess.TotalBytes,
-						MediaType:      cachedSess.MediaType,
-						Status:         "active",
-						LastHeartbeat:  now,
-						CreatedAt:      now,
-					}
-					if cerr2 := s.db.CreatePreviewSession(ctx, reusedSess); cerr2 == nil {
-						return &PrepareResponse{
-							Session:   reusedSess,
-							Play:      playResp,
-							Subtitles: s.buildCloudSubtitles(ctx, reusedSess.Files),
-						}, nil
-					}
-				} else {
-					_ = s.db.UpdatePreviewStatus(ctx, cachedSess.ID, "destroyed")
-				}
-			}
-		}
+	unlock := s.lockShareTransfer(req.ShareURL, pwdID)
+	defer unlock()
+	if err := ctx.Err(); err != nil { return nil, err }
+	if reused, err := s.reusePreview(ctx, req, pwdID, primaryShare, chosen); err != nil || reused != nil {
+		return reused, err
 	}
 
 	tmpRootID, err := s.pan115.EnsureDirPath(ctx, s.Tmp115RootPath(ctx))
@@ -249,7 +204,11 @@ func (s *Service) prepare115(ctx context.Context, req PrepareRequest) (*PrepareR
 	}
 	playResp, err := s.play.ResolvePlayWithHint(ctx, primary.FID, req.ClientType, req.UserAgent, primary.FileName, primary.Size)
 	if err != nil {
-		_ = s.DestroyPreview(context.Background(), sessID, 0, "", true, true)
+		// Transfer succeeded. Retain the registered file for retries rather
+		// than deleting it merely because the playback URL failed.
+		if s.confirmedMissing(ctx, req.ShareURL, primary.FID) {
+			_ = s.DestroyPreview(context.Background(), sessID, 0, "", true, true)
+		}
 		return nil, err
 	}
 	return &PrepareResponse{

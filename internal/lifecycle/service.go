@@ -92,6 +92,8 @@ type Service struct {
 	dirSubMu    sync.RWMutex
 	dirSubCache map[string]cachedDirSubtitles
 
+	transferLocks [64]sync.Mutex
+
 	orphanMu          sync.Mutex
 	lastOrphanSweepAt time.Time
 	orphanFirstSeen   map[string]time.Time
@@ -369,56 +371,11 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 			break
 		}
 	}
-	cacheHours, _ := s.cachePolicy(ctx)
-	if cacheHours > 0 {
-		minHB := time.Now().Add(-time.Duration(cacheHours) * time.Hour).Unix()
-		if cachedSess, cerr := s.db.FindReusableCachedPreview(ctx, pwdID, primaryShare.FID, minHB); cerr == nil && cachedSess != nil {
-			if hit, ok := cachedSess.ShareFIDMap[primaryShare.FID]; ok && hit.FID != "" {
-				if playResp, perr := s.play.ResolvePlayWithHint(ctx, hit.FID, req.ClientType, req.UserAgent, hit.FileName, hit.Size); perr == nil {
-					sameOwner := (req.UserID > 0 && cachedSess.UserID == req.UserID) ||
-						(req.UserID == 0 && cachedSess.UserID == 0 && cachedSess.VisitorID == req.VisitorID)
-					if sameOwner {
-						_ = s.db.ReactivatePreviewSession(ctx, cachedSess.ID)
-						cachedSess.Status = "active"
-						cachedSess.LastHeartbeat = time.Now().Unix()
-						cachedSess.PrimaryFID = hit.FID
-						return &PrepareResponse{
-							Session:   cachedSess,
-							Play:      playResp,
-							Subtitles: s.buildCloudSubtitles(ctx, cachedSess.Files),
-						}, nil
-					}
-					now := time.Now().Unix()
-					reusedSess := &database.PreviewSession{
-						ID:             uuid.NewString(),
-						UserID:         req.UserID,
-						VisitorID:      req.VisitorID,
-						ShareURL:       req.ShareURL,
-						SharePwd:       req.SharePwd,
-						SharePwdID:     pwdID,
-						QuarkTmpDirFID: cachedSess.QuarkTmpDirFID,
-						PrimaryFID:     hit.FID,
-						FileName:       cachedSess.FileName,
-						Files:          cachedSess.Files,
-						ShareFIDMap:    cachedSess.ShareFIDMap,
-						TotalBytes:     cachedSess.TotalBytes,
-						MediaType:      cachedSess.MediaType,
-						Status:         "active",
-						LastHeartbeat:  now,
-						CreatedAt:      now,
-					}
-					if cerr2 := s.db.CreatePreviewSession(ctx, reusedSess); cerr2 == nil {
-						return &PrepareResponse{
-							Session:   reusedSess,
-							Play:      playResp,
-							Subtitles: s.buildCloudSubtitles(ctx, reusedSess.Files),
-						}, nil
-					}
-				} else {
-					_ = s.db.UpdatePreviewStatus(ctx, cachedSess.ID, "destroyed")
-				}
-			}
-		}
+	unlock := s.lockShareTransfer(req.ShareURL, pwdID)
+	defer unlock()
+	if err := ctx.Err(); err != nil { return nil, err }
+	if reused, err := s.reusePreview(ctx, req, pwdID, primaryShare, chosen); err != nil || reused != nil {
+		return reused, err
 	}
 
 	tmpRootID, err := s.quark.EnsureDirPath(ctx, s.TmpRootPath(ctx))
@@ -553,7 +510,11 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 
 	playResp, err := s.play.ResolvePlayWithHint(ctx, primary.FID, req.ClientType, req.UserAgent, primary.FileName, primary.Size)
 	if err != nil {
-		_ = s.DestroyPreview(context.Background(), sessID, 0, "", true, true)
+		// Transfer succeeded. Retain the registered file for retries rather
+		// than deleting it merely because the playback URL failed.
+		if s.confirmedMissing(ctx, req.ShareURL, primary.FID) {
+			_ = s.DestroyPreview(context.Background(), sessID, 0, "", true, true)
+		}
 		return nil, err
 	}
 	return &PrepareResponse{
@@ -1465,6 +1426,15 @@ func (s *Service) CollectPreview(ctx context.Context, sessionID string, userID i
 		return nil, domain.Errorf(domain.CodePermissionDenied, "无权收藏其他访客的预览会话")
 	}
 
+	if sess.QuarkTmpDirFID == "" {
+		if owned, err := s.db.FindOwnedLibraryByFID(ctx, userID, sess.PrimaryFID); err != nil {
+			return nil, err
+		} else if owned != nil && sameProvider(owned.ShareURL, sess.ShareURL) {
+			return &CollectResult{MediaItem: owned}, nil
+		}
+		return nil, domain.Errorf(domain.CodeValidation, "当前为无转存直播放模式，请从分享目录入库")
+	}
+
 	titleHint := strings.TrimSpace(req.Title)
 	if titleHint == "" {
 		titleHint = sess.FileName
@@ -1761,19 +1731,23 @@ func (s *Service) SwitchShareFile(ctx context.Context, sessionID string, actorUs
 		return nil, domain.Errorf(domain.CodePermissionDenied, "无权操作其他访客的预览会话")
 	}
 
-	for _, f := range sess.Files {
-		if f.IsVideo && strings.TrimSpace(req.FileName) != "" && f.FileName == req.FileName {
-			playResp, err := s.play.ResolvePlayWithHint(ctx, f.FID, req.ClientType, req.UserAgent, f.FileName, f.Size)
-			if err != nil {
-				return nil, err
-			}
+	unlock := s.lockShareTransfer(sess.ShareURL, sess.SharePwdID)
+	defer unlock()
+	sess, err = s.db.GetPreviewSession(ctx, sessionID)
+	if err != nil { return nil, err }
+	if sess == nil || sess.Status != "active" {
+		return nil, domain.Errorf(domain.CodeNotFound, "预览会话已结束，请重新打开")
+	}
+	if err := ctx.Err(); err != nil { return nil, err }
+	if hit, ok := sess.ShareFIDMap[req.ShareFID]; ok && hit.FID != "" && hit.IsVideo {
+		playResp, err := s.play.ResolvePlayWithHint(ctx, hit.FID, req.ClientType, req.UserAgent, hit.FileName, hit.Size)
+		if err == nil {
 			_ = s.db.TouchPreviewHeartbeat(ctx, sessionID)
-			return &PrepareResponse{
-				Session:   sess,
-				Play:      playResp,
-				Subtitles: s.buildCloudSubtitles(ctx, sess.Files),
-			}, nil
+			sess.PrimaryFID = hit.FID
+			_ = s.db.UpdatePreviewFiles(ctx, sessionID, sess.Files, hit.FID)
+			return &PrepareResponse{Session: sess, Play: playResp, Subtitles: s.buildCloudSubtitles(ctx, sess.Files)}, nil
 		}
+		if sess.QuarkTmpDirFID == "" || !s.confirmedMissing(ctx, sess.ShareURL, hit.FID) { return nil, err }
 	}
 
 	drive, _, tmpRootFn, derr := s.driveForURL(sess.ShareURL)
@@ -1795,6 +1769,36 @@ func (s *Service) SwitchShareFile(ctx context.Context, sessionID string, actorUs
 		return nil, domain.Errorf(domain.CodeNotFound, "未在分享目录中找到该剧集文件")
 	}
 
+	if sess.QuarkTmpDirFID != "" {
+		candidates, err := s.reusableCandidates(ctx, PrepareRequest{ShareURL: sess.ShareURL, UserID: sess.UserID}, pwdID)
+		if err != nil { return nil, err }
+		for _, candidate := range candidates {
+			if candidate.Status == "promoted" || candidate.QuarkTmpDirFID != sess.QuarkTmpDirFID || !sameProvider(candidate.ShareURL, sess.ShareURL) { continue }
+			hit, ok := exactPreviewHit(candidate, *target)
+			if !ok { continue }
+			play, err := s.play.ResolvePlayWithHint(ctx, hit.FID, req.ClientType, req.UserAgent, hit.FileName, hit.Size)
+			if err != nil {
+				if s.confirmedMissing(ctx, sess.ShareURL, hit.FID) { continue }
+				return nil, err
+			}
+			sess.Files, sess.ShareFIDMap, sess.TotalBytes, sess.PrimaryFID = candidate.Files, candidate.ShareFIDMap, candidate.TotalBytes, hit.FID
+			if err := s.db.UpdatePreviewFiles(ctx, sess.ID, sess.Files, hit.FID); err != nil { return nil, err }
+			if err := s.db.UpdatePreviewCacheMeta(ctx, sess.ID, sess.TotalBytes, sess.ShareFIDMap, sess.QuarkTmpDirFID); err != nil { return nil, err }
+			return &PrepareResponse{Session: sess, Play: play, Subtitles: s.buildCloudSubtitles(ctx, sess.Files)}, nil
+		}
+	} else {
+		// Never save into a borrowed library directory or the cloud root.
+		root, err := drive.EnsureDirPath(ctx, tmpRootFn(ctx))
+		if err != nil { return nil, err }
+		dir, err := drive.CreateFolder(ctx, root, sess.ID)
+		if err != nil { return nil, err }
+		sess.QuarkTmpDirFID = dir.ID
+		sess.Files = nil
+		sess.ShareFIDMap = nil
+		sess.TotalBytes = 0
+		if err := s.db.UpdatePreviewCacheMeta(ctx, sess.ID, 0, nil, dir.ID); err != nil { return nil, err }
+		if err := s.db.UpdatePreviewFiles(ctx, sess.ID, nil, ""); err != nil { return nil, err }
+	}
 	topFIDs, err := drive.SaveShareFiles(ctx, pwdID, stoken, sess.QuarkTmpDirFID, []quark.ShareFileItem{*target})
 	if err != nil {
 		msg := strings.ToLower(err.Error())

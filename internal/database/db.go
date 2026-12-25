@@ -699,6 +699,35 @@ func (d *DB) FindReusableCachedPreview(ctx context.Context, sharePwdID, shareFID
 	return nil, rows.Err()
 }
 
+// PreviewReuseCandidates orders library mappings, active sessions and cached sessions.
+func (d *DB) PreviewReuseCandidates(ctx context.Context, sharePwdID string, userID, activeAfter, cachedAfter int64, allowCached bool) ([]PreviewSession, error) {
+	if sharePwdID == "" { return nil, nil }
+	rows, err := d.sql.QueryContext(ctx,
+		`SELECT id, user_id, visitor_id, share_url, share_pwd, share_pwd_id, quark_tmp_dir_fid, primary_fid, file_name, files_json, share_fid_map, total_bytes, media_type, status, last_heartbeat_at, created_at
+		 FROM preview_sessions WHERE share_pwd_id=? AND
+		 ((status='promoted' AND user_id=? AND user_id>0) OR (status='active' AND last_heartbeat_at>=?) OR (status='cached' AND ? AND last_heartbeat_at>=?))
+		 ORDER BY CASE status WHEN 'promoted' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, last_heartbeat_at DESC`,
+		sharePwdID, userID, activeAfter, allowCached, cachedAfter)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	var out []PreviewSession
+	for rows.Next() {
+		sess, err := scanPreviewRow(rows)
+		if err != nil { return nil, err }
+		out = append(out, sess)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) FindOwnedLibraryByFID(ctx context.Context, userID int64, fid string) (*MediaItem, error) {
+	if userID <= 0 || fid == "" { return nil, nil }
+	var id int64
+	err := d.sql.QueryRowContext(ctx, `SELECT m.id FROM media_items m JOIN media_episodes e ON e.media_item_id=m.id WHERE m.user_id=? AND e.quark_fid=? ORDER BY m.id LIMIT 1`, userID, fid).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) { return nil, nil }
+	if err != nil { return nil, err }
+	return d.GetMediaItem(ctx, id)
+}
+
 func (d *DB) DemoteGuestActivePreviews(ctx context.Context, visitorID string, keepID string) {
 	if visitorID == "" {
 		return
