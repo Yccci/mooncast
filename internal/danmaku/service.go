@@ -70,6 +70,8 @@ type Service struct {
 	db     *database.DB
 	log    *slog.Logger
 	client *http.Client
+	matchCache flightCache[matchHit]
+	commentCache flightCache[[]Comment]
 }
 
 func NewService(db *database.DB, log *slog.Logger) *Service {
@@ -159,16 +161,28 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	searchName := searchAnimeName(title, fileName)
 	_, episode := episodeFromNames(fileName, title)
 
-	match, err := s.matchEpisode(ctx, prefix, query)
-	if match.EpisodeID == 0 && searchName != "" {
-		if hit, sErr := s.searchEpisodes(ctx, prefix, searchName, episode); sErr == nil && hit.EpisodeID != 0 {
-			match, err = hit, nil
-		} else if err == nil {
-			err = sErr
+	// One overall budget, shorter match/search stages, and a longer comment download.
+	ctx, cancel := context.WithTimeout(ctx, 85*time.Second)
+	defer cancel()
+	matchKey := cacheKey(prefix, query, searchName, strconv.Itoa(episode))
+	match, err := s.matchCache.get(ctx, matchKey, 24*time.Second, 1024, 1<<20, func(work context.Context) (matchHit, int, bool, error) {
+		matchCtx, stop := context.WithTimeout(work, 12*time.Second)
+		hit, err := s.matchEpisode(matchCtx, prefix, query)
+		stop()
+		if hit.EpisodeID == 0 && searchName != "" {
+			searchCtx, stop := context.WithTimeout(work, 12*time.Second)
+			fallback, searchErr := s.searchEpisodes(searchCtx, prefix, searchName, episode)
+			stop()
+			if searchErr == nil && fallback.EpisodeID != 0 {
+				hit, err = fallback, nil
+			} else if err == nil {
+				err = searchErr
+			}
 		}
-	}
+		return hit, 128 + len(hit.AnimeTitle) + len(hit.EpisodeTitle), hit.EpisodeID != 0, err
+	})
 	if err != nil {
-		s.log.Warn("弹幕匹配失败", "file", fileName, "query", query, "err", err)
+		s.logLoadError("弹幕匹配失败", err)
 		empty.Message = "弹幕匹配失败"
 		return empty
 	}
@@ -177,9 +191,17 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 		return empty
 	}
 
-	comments, err := s.fetchCommentsJSON(ctx, prefix, match.EpisodeID)
+	comments, err := s.commentCache.get(ctx, cacheKey(prefix, strconv.FormatInt(match.EpisodeID, 10)), 60*time.Second, 128, 64<<20,
+		func(work context.Context) ([]Comment, int, bool, error) {
+			items, err := s.fetchCommentsJSON(work, prefix, match.EpisodeID)
+			size := 0
+			for _, item := range items {
+				size += 48 + len(item.Text)
+			}
+			return items, size, true, err
+		})
 	if err != nil {
-		s.log.Warn("拉取弹幕 JSON 失败", "episode_id", match.EpisodeID, "err", err)
+		s.logLoadError("拉取弹幕 JSON 失败", err, "episode_id", match.EpisodeID)
 		empty.Matched = true
 		empty.AnimeTitle = match.AnimeTitle
 		empty.EpisodeTitle = match.EpisodeTitle
@@ -235,8 +257,17 @@ func (s *Service) searchEpisodes(ctx context.Context, prefix, anime string, epis
 func (s *Service) fetchCommentsJSON(ctx context.Context, prefix string, episodeID int64) ([]Comment, error) {
 	u := fmt.Sprintf("%s/api/v2/comment/%d?format=%s", prefix, episodeID, commentJSONFmt)
 	var raw map[string]any
-	if err := s.doJSON(ctx, http.MethodGet, u, nil, &raw); err != nil {
+	// Keep the normal/probe client at 30s; only comments get 60s.
+	client := *s.client
+	client.Timeout = 60*time.Second
+	if _, err := s.doJSONWithClient(ctx, &client, http.MethodGet, u, nil, &raw); err != nil {
 		return nil, err
+	}
+	if _, ok := raw["comments"].([]any); !ok {
+		return nil, errors.New("invalid comments response")
+	}
+	if success, ok := raw["success"].(bool); ok && !success {
+		return nil, errors.New("upstream comments request failed")
 	}
 	return parseComments(raw), nil
 }
@@ -316,6 +347,24 @@ func (s *Service) TestConnection(ctx context.Context, base, token string) (resul
 }
 
 func (s *Service) doJSONStatus(ctx context.Context, method, rawURL string, body []byte, dest *map[string]any) (int, error) {
+	return s.doJSONWithClient(ctx, s.client, method, rawURL, body, dest)
+}
+
+func (s *Service) logLoadError(message string, err error, attrs ...any) {
+	// URL errors can include the token path; do not log the raw URL or response.
+	if errors.Is(err, context.Canceled) {
+		s.log.Debug(message+"（请求已取消）", attrs...)
+		return
+	}
+	var ne net.Error
+	kind := "upstream_error"
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		kind = "timeout"
+	}
+	s.log.Warn(message, append(attrs, "error_kind", kind)...)
+}
+
+func (s *Service) doJSONWithClient(ctx context.Context, client *http.Client, method, rawURL string, body []byte, dest *map[string]any) (int, error) {
 	var rdr io.Reader
 	if len(body) > 0 {
 		rdr = bytes.NewReader(body)
@@ -328,7 +377,7 @@ func (s *Service) doJSONStatus(ctx context.Context, method, rawURL string, body 
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := s.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}

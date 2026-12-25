@@ -47,14 +47,16 @@ export function useDanmaku(title: string, fileName: string) {
   useEffect(() => {
     const t = title.trim();
     const f = fileName.trim();
+    setResult(null);
     if (!t && !f) {
-      setResult(null);
+      setLoading(false);
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     api
-      .loadDanmaku({ title: t, file_name: f || t })
+      .loadDanmaku({ title: t, file_name: f || t }, controller.signal)
       .then((res) => {
         if (!cancelled) setResult(res);
       })
@@ -75,6 +77,7 @@ export function useDanmaku(title: string, fileName: string) {
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [title, fileName]);
 

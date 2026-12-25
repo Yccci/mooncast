@@ -79,8 +79,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         isFocusable = false
     }
 
-    fun setComments(items: List<DanmakuComment>) {
-        comments = items.sortedBy { it.time }
+    fun setComments(items: List<DanmakuComment>, alreadySorted: Boolean = false) {
+        comments = if (alreadySorted) items else items.sortedBy { it.time }
         resetPending = true
         live.clear()
         invalidate()
@@ -89,7 +89,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     fun setPlayback(timeSec: Double, isPaused: Boolean) {
         playbackTime = timeSec
         paused = isPaused
-        invalidate()
+        if (overlayEnabled && comments.isNotEmpty()) invalidate()
     }
 
     fun setOverlayEnabled(on: Boolean) {
@@ -149,7 +149,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!overlayEnabled || width <= 0 || height <= 0) return
+        if (!overlayEnabled || comments.isEmpty() || width <= 0 || height <= 0) return
         val nowNs = System.nanoTime()
         val dt = if (lastFrameNs == 0L) 0.016f else min(0.05f, (nowNs - lastFrameNs) / 1_000_000_000f)
         lastFrameNs = nowNs

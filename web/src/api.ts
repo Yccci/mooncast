@@ -486,10 +486,11 @@ export const api = {
       body: JSON.stringify({ base, token }),
     }),
   getDanmakuStatus: () => request<DanmakuStatus>('/api/v1/danmaku/status'),
-  loadDanmaku: (payload: { title?: string; file_name?: string }) =>
+  loadDanmaku: (payload: { title?: string; file_name?: string }, signal?: AbortSignal) =>
     request<DanmakuLoadResult>('/api/v1/danmaku/load', {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
   getSettings: () => request<SettingsResponse>('/api/v1/settings'),
   updateSettings: (payload: Record<string, unknown>) =>

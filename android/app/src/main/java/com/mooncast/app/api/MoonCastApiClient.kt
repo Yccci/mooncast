@@ -4,6 +4,8 @@ import com.mooncast.app.data.PrefsStore
 import com.mooncast.app.debug.DiagnosticLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -414,7 +416,14 @@ class MoonCastApiClient(
             put("title", title)
             put("file_name", fileName)
         }
-        val obj = requestJson("POST", "/api/v1/danmaku/load", body) as? JSONObject ?: JSONObject()
+        val data = suspendCancellableCoroutine<Any?> { continuation ->
+            continuation.resumeWith(runCatching {
+                requestJsonWithCookies("POST", "/api/v1/danmaku/load", body, 90L) { call ->
+                    continuation.invokeOnCancellation { call.cancel() }
+                }.first
+            })
+        }
+        val obj = data as? JSONObject ?: JSONObject()
         val arr = obj.optJSONArray("comments") ?: JSONArray()
         val comments = buildList {
             for (i in 0 until arr.length()) {
@@ -702,7 +711,8 @@ class MoonCastApiClient(
         method: String,
         path: String,
         body: JSONObject? = null,
-        timeoutSeconds: Long? = null
+        timeoutSeconds: Long? = null,
+        onCall: ((Call) -> Unit)? = null
     ): Pair<Any?, List<String>> {
         val base = baseUrl()
         if (base.isBlank()) {
@@ -733,7 +743,9 @@ class MoonCastApiClient(
         } else {
             httpClient
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        val call = client.newCall(builder.build())
+        onCall?.invoke(call)
+        call.execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             val elapsed = System.currentTimeMillis() - started
             val setCookies = resp.headers("Set-Cookie")
