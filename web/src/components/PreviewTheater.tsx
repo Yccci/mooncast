@@ -2485,6 +2485,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           return next;
                         })
                       }
+                      aria-label="播放参数"
+                      aria-expanded={telemetryOpen}
+                      title="播放参数 / 诊断"
                       className={`px-2.5 py-1 rounded-full border border-white/15 text-[10px] font-mono text-white/90 inline-flex items-center gap-1.5 shadow-lg cursor-pointer ${
                         isNativeFullscreen ? 'bg-black/80 hover:bg-black/90' : 'bg-black/60 hover:bg-black/75 backdrop-blur-xl'
                       }`}
@@ -2564,7 +2567,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
 
             {/* TOP-RIGHT HUD: Desktop & Mobile Portrait (auto-hides when idle!) */}
             <AnimatePresence>
-              {!isCompactLandscape && !isSubtitlePanelOpen && sidebarOpen && (controlsVisible || telemetryOpen || scrubPct !== null) && (
+              {!isCompactLandscape && !isSubtitlePanelOpen && (controlsVisible || telemetryOpen || scrubPct !== null) && (
                 <motion.div
                   initial={{ opacity: 0, y: -6, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -2585,6 +2588,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         return next;
                       })
                     }
+                    aria-label="播放参数"
+                    aria-expanded={telemetryOpen}
+                    title="播放参数 / 诊断"
                     className={`rounded-full border border-white/15 font-mono text-white/90 inline-flex items-center shadow-lg cursor-pointer transition-colors ${
                       isNativeFullscreen ? 'bg-black/80 hover:bg-black/90' : 'bg-black/60 hover:bg-black/75 backdrop-blur-xl'
                     } ${
@@ -2968,7 +2974,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         )) : <div className="px-2 py-1 text-[11px] text-white/50">当前播放路径未提供可切换音轨</div>}
                       </div>
                       <button type="button" className="w-full px-3 py-2 text-left text-[12px] rounded-lg hover:bg-white/10" onClick={() => setFitMode(fitMode === 'contain' ? 'cover' : fitMode === 'cover' ? 'fill' : 'contain')}>画面比例：{fitMode === 'contain' ? '适应' : fitMode === 'cover' ? '铺满' : '拉伸'}</button>
-                      <button type="button" className="w-full px-3 py-2 text-left text-[12px] rounded-lg hover:bg-white/10" onClick={() => { setTelemetryOpen(true); setOpenPopover(null); }}>播放诊断</button>
+                      <button type="button" className="w-full px-3 py-2 text-left text-[12px] rounded-lg hover:bg-white/10" onClick={() => { setOpenPopover(null); setControlsVisible(true); setTelemetryOpen(true); }}>播放参数 / 诊断</button>
                     </div>
                   )}
 
