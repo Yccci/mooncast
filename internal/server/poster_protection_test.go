@@ -39,7 +39,7 @@ func TestPosterCacheProtectionAndMissingCheck(t *testing.T) {
 
 	doubanSvc := douban.NewService(tempDir, slog.Default())
 	scraperSvc := scraper.NewService(db, tempDir, slog.Default())
-	h := NewHandler(db, tempDir, nil, nil, nil, nil, nil, doubanSvc, scraperSvc, nil, nil, nil, nil, nil, slog.Default())
+	h := NewHandler(db, tempDir, nil, nil, nil, nil, nil, doubanSvc, scraperSvc, nil, nil, nil, nil, slog.Default())
 
 	// 1. 写入影库记录（含本地 poster + backdrop）与观看历史记录（含本地 poster 与豆瓣代理 poster）
 	mediaID, err := db.InsertMediaItem(ctx, &database.MediaItem{
