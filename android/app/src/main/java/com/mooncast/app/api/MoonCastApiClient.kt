@@ -148,12 +148,19 @@ class MoonCastApiClient(
     }
 
     suspend fun doubanCategory(id: String, page: Int = 1): List<DoubanItem> =
+        doubanCategoryPage(id, page).items
+
+    suspend fun doubanCategoryPage(id: String, page: Int = 1): DoubanCategoryPage =
         withContext(Dispatchers.IO) {
             val obj = requestJson(
                 "GET",
                 "/api/v1/douban/category?id=${encode(id)}&page=$page"
             ) as? JSONObject ?: JSONObject()
-            parseDoubanItems(obj.optJSONArray("items"))
+            DoubanCategoryPage(
+                items = parseDoubanItems(obj.optJSONArray("items")),
+                page = obj.optInt("page", page),
+                hasMore = obj.optBoolean("has_more", false)
+            )
         }
 
     suspend fun listHistory(): List<WatchHistoryItem> = withContext(Dispatchers.IO) {

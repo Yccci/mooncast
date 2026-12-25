@@ -48,6 +48,12 @@ data class DoubanItem(
     val mediaType: String
 )
 
+data class DoubanCategoryPage(
+    val items: List<DoubanItem>,
+    val page: Int,
+    val hasMore: Boolean
+)
+
 data class DoubanHome(
     val tabs: List<DoubanTab>,
     val activeTab: String,

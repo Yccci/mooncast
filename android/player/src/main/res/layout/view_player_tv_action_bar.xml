@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:focusable="false" android:scrollbars="none" android:fillViewport="true">
+      <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/btn_prev" android:layout_width="44dp" android:layout_height="40dp" android:layout_marginEnd="4dp" android:padding="9dp" android:background="@drawable/bg_tv_player_action" android:focusable="true" android:clickable="true" android:scaleType="fitCenter" android:src="@drawable/ic_control_prev" android:contentDescription="上一集" />
+        <ImageView android:id="@+id/btn_play" android:layout_width="44dp" android:layout_height="40dp" android:layout_marginEnd="4dp" android:padding="9dp" android:background="@drawable/bg_tv_player_action" android:focusable="true" android:clickable="true" android:scaleType="fitCenter" android:src="@drawable/ic_control_play" android:contentDescription="播放" />
+        <ImageView android:id="@+id/btn_next" android:layout_width="44dp" android:layout_height="40dp" android:layout_marginEnd="4dp" android:padding="9dp" android:background="@drawable/bg_tv_player_action" android:focusable="true" android:clickable="true" android:scaleType="fitCenter" android:src="@drawable/ic_control_next" android:contentDescription="下一集" />
+        <TextView android:id="@+id/btn_episode" style="@style/TvPlayerActionText" android:text="@string/player_episodes" />
+        <TextView android:id="@+id/btn_quality" style="@style/TvPlayerActionText" android:text="@string/player_quality" />
+        <TextView android:id="@+id/btn_speed" style="@style/TvPlayerActionText" android:text="@string/player_speed_default" />
+        <TextView android:id="@+id/btn_subtitle" style="@style/TvPlayerActionText" android:text="@string/player_subtitle" />
+        <TextView android:id="@+id/btn_audio" style="@style/TvPlayerActionText" android:text="@string/player_audio" />
+        <TextView android:id="@+id/btn_danmaku" style="@style/TvPlayerActionText" android:text="@string/player_danmaku" />
+        <TextView android:id="@+id/tv_player_settings" style="@style/TvPlayerActionText" android:text="设置" />
+        <TextView android:id="@+id/tv_player_info" style="@style/TvPlayerActionText" android:text="播放参数" />
+      </LinearLayout>
+    </HorizontalScrollView>
+    <HorizontalScrollView android:id="@+id/tv_settings_row" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:focusable="false" android:scrollbars="none" android:visibility="gone">
+      <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/btn_kernel" style="@style/TvPlayerActionText" android:text="@string/player_kernel_exo" />
+        <TextView android:id="@+id/btn_decode" style="@style/TvPlayerActionText" android:text="@string/player_decode_hw" />
+        <TextView android:id="@+id/btn_aspect" style="@style/TvPlayerActionText" android:text="@string/player_aspect_original" />
+        <TextView android:id="@+id/btn_refresh" style="@style/TvPlayerActionText" android:text="@string/player_refresh" />
+        <TextView android:id="@+id/btn_loop" style="@style/TvPlayerActionText" android:text="@string/player_loop" />
+        <TextView android:id="@+id/btn_video" style="@style/TvPlayerActionText" android:text="@string/player_video" />
+        <TextView android:id="@+id/tv_danmaku_settings" style="@style/TvPlayerActionText" android:text="弹幕设置" />
+      </LinearLayout>
+    </HorizontalScrollView>
+</LinearLayout>

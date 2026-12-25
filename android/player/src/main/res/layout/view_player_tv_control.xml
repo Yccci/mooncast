@@ -40,6 +40,7 @@
                 android:singleLine="true"
                 android:textColor="@color/moon_white"
                 android:textSize="22sp"
+                android:textStyle="bold"
                 tools:text="空枪" />
 
             <TextView
@@ -136,7 +137,7 @@
                 android:layout_marginStart="12dp"
                 android:layout_marginEnd="12dp"
                 android:layout_weight="1"
-                android:focusable="true"
+                android:focusable="false"
                 android:max="1000"
                 android:progressDrawable="@drawable/seekbar_progress"
                 android:splitTrack="false"
@@ -154,7 +155,7 @@
 
         <include
             android:id="@+id/action"
-            layout="@layout/view_player_mobile_action_bar"
+            layout="@layout/view_player_tv_action_bar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp" />
