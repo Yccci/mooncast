@@ -15,6 +15,7 @@ ARG VERSION
 ARG MOONCAST_VERSION
 ARG COMMIT=release
 ARG BUILD_NUMBER=0
+ARG BUILD_NOTES
 WORKDIR /app
 COPY go.mod go.sum VERSION ./
 RUN go mod download
@@ -26,7 +27,7 @@ RUN OS="${TARGETOS:-$(go env GOOS)}" && \
     VER="${VERSION:-${MOONCAST_VERSION:-}}" && \
     VER="$(printf '%s' "${VER:-$(tr -d ' \r\n' < VERSION)}")" && \
     CGO_ENABLED=0 GOOS="$OS" GOARCH="$ARCH" go build \
-    -ldflags="-s -w -X mooncast/internal/updater.Version=${VER} -X mooncast/internal/updater.Commit=${COMMIT} -X mooncast/internal/updater.BuildNumber=${BUILD_NUMBER}" \
+    -ldflags="-s -w -X mooncast/internal/updater.Version=${VER} -X mooncast/internal/updater.Commit=${COMMIT} -X mooncast/internal/updater.BuildNumber=${BUILD_NUMBER} -X mooncast/internal/updater.BuildNotes=${BUILD_NOTES}" \
     -o /out/mooncast ./cmd/mooncast && \
     machine_hex=$(dd if=/out/mooncast bs=1 skip=18 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n') && \
     case "$ARCH" in \

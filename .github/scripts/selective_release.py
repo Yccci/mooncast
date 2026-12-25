@@ -1,4 +1,5 @@
 """Select changed MoonCast platforms and merge only successfully built release assets."""
+import base64
 import datetime
 import hashlib
 import json
@@ -148,6 +149,63 @@ def release_notes(v):
     return "\n".join(out).strip() or f"月映 · MoonCast v{v}"
 
 
+def version_changes(v, commit, group):
+    """Cumulative changes within this version, limited to the platform being built."""
+    try:
+        base = run("git", "rev-parse", "--verify", f"refs/tags/v{v}^{{commit}}").strip()
+        if base == commit:
+            return []
+        run("git", "merge-base", "--is-ancestor", base, commit)
+        records = run("git", "log", "--first-parent", "--format=%H%x09%s", f"{base}..{commit}").splitlines()
+        changes = []
+        for record in records:
+            sha, sep, subject = record.partition("\t")
+            if not sep:
+                continue
+            paths = run("git", "diff-tree", "--first-parent", "--no-commit-id", "--name-only", "-r", sha).splitlines()
+            if not any(affected(path, group) for path in paths):
+                continue
+            # Commit subjects are data, not Markdown markup or executable commands.
+            subject = re.sub(r"[\x00-\x1f\x7f]", " ", subject).strip()
+            subject = subject.replace("\\", "\\\\").replace("<", "&lt;").replace(">", "&gt;")
+            changes.append(f"- {subject} (`{sha[:7]}`)")
+            if len(changes) >= 60:
+                break
+        return changes
+    except subprocess.CalledProcessError:
+        # A first release has no tag yet. Its version changelog is authoritative.
+        return []
+
+
+def build_notes(v, build, commit, group):
+    labels = {"android": "Android", "server": "Web / 服务端", "fnos": "飞牛 fnOS",
+              "windows": "Windows", "macos": "macOS"}
+    changes = version_changes(v, commit, group)
+    header = f"### {labels[group]} · v{v} (Build {build})\n\n提交：`{commit[:7]}`"
+    if changes:
+        header += "\n\n**本版本累计构建变更（最新优先）**\n\n" + "\n".join(changes)
+    return header + "\n\n### 版本说明\n\n" + release_notes(v)
+
+
+def release_body(v, manifest):
+    lines = [f"## v{v} 最新平台构建"]
+    for group in ACTIVE_GROUPS:
+        state = manifest.get("platform_builds", {}).get(group, {})
+        if state.get("build_number"):
+            labels = {"android": "Android", "server": "Web / 服务端", "fnos": "飞牛 fnOS"}
+            lines.append(f"- **{labels[group]}**：Build {state['build_number']} · `{state.get('commit', '')[:7]}`")
+    for group in ("server", "android"):
+        notes = manifest.get("notes", "") if group == "server" else manifest.get("mobile", {}).get("changelog", "")
+        if notes:
+            lines.append("\n" + notes)
+    return "\n".join(lines)
+
+
+def print_build_notes():
+    notes = build_notes(version(), int(os.environ["GITHUB_RUN_NUMBER"]), os.environ["GITHUB_SHA"], "server")
+    print(base64.b64encode(notes.encode("utf-8")).decode("ascii"))
+
+
 def merge(v, release, previous, selected, root, build, commit, repo):
     """Return merged manifest, preserving unbuilt platform metadata byte-for-byte."""
     code = 1_000_000 + build
@@ -196,6 +254,7 @@ def merge(v, release, previous, selected, root, build, commit, repo):
                                "sha256": digest, "size_bytes": a["size"],
                                "apk_url": url, "download_url": url}
     for group in selected:
+        group_notes = build_notes(v, build, commit, group)
         mapping = names(v)[group]
         if group in ("server", "fnos"):
             # Separate artifact checksums avoid collisions on merged downloads.
@@ -217,19 +276,19 @@ def merge(v, release, previous, selected, root, build, commit, repo):
             if key in CLIENTS:
                 result[key] = {"version_name": v, "version_code": code,
                                "build_number": build, "commit": commit, "force": False,
-                               "changelog": notes, "sha256": digest, "size_bytes": size,
+                               "changelog": group_notes, "sha256": digest, "size_bytes": size,
                                "apk_url": url, "download_url": url}
         result["platform_builds"][group] = {"build_number": build, "commit": commit, "published_at": now}
     # Root fields belong exclusively to the server updater, not the newest APK.
     if "server" in selected:
         result.update({"build_number": build, "version_code": code, "commit": commit,
-                       "published_at": now, "notes": notes})
+                       "published_at": now, "notes": build_notes(v, build, commit, "server")})
     else:
         result.setdefault("build_number", 0)
         result.setdefault("version_code", legacy_code)
         result.setdefault("commit", "")
         result.setdefault("published_at", release.get("published_at", ""))
-    return result, notes
+    return result, release_body(v, result)
 
 
 def selected_release_groups():
@@ -265,6 +324,7 @@ def publish():
     if release:
         run("gh", "release", "upload", tag, *files, "--clobber")
         run("gh", "release", "upload", tag, "version.json", "--clobber")
+        run("gh", "release", "edit", tag, "--notes-file", "release-notes.md")
     else:
         # New tags require all enabled platform artifacts; disabled desktop builds are excluded.
         run("gh", "release", "create", tag, *files, "version.json", "--target", os.environ["GITHUB_SHA"],
@@ -273,4 +333,4 @@ def publish():
 
 
 if __name__ == "__main__":
-    {"plan": plan, "publish": publish}[sys.argv[1]]()
+    {"plan": plan, "publish": publish, "build-notes": print_build_notes}[sys.argv[1]]()

@@ -2250,12 +2250,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-3 text-xs font-semibold pb-1">
                       {localNotes ? <>
-                        <button className={!showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(false)}>当前版本 · {displayCurrent || (checkFailed ? bundledCurrent.version : '…')}</button>
-                        <button className={showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(true)}>{updateInfo?.notes?'线上版本':'内置记录'} · {updateInfo?.notes ? updateInfo.latest_version : (checkFailed ? bundledPrevious?.version : '…')}</button>
+                        <button className={!showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(false)}>当前版本 · {displayCurrent || (checkFailed ? bundledCurrent?.version : '…')}{updateInfo?.current_build ? ` (Build ${updateInfo.current_build})` : ''}</button>
+                        <button className={showRemoteNotes?'text-blue-500':''} onClick={()=>setShowRemoteNotes(true)}>{updateInfo?.notes?'线上版本':'内置记录'} · {updateInfo?.notes ? updateInfo.latest_version : (checkFailed ? bundledPrevious?.version : '…')}{updateInfo?.latest_build ? ` (Build ${updateInfo.latest_build})` : ''}</button>
                       </> : '更新说明'}
                     </div>
                     {visibleNotes ? <React.Suspense fallback={<div>正在排版…</div>}>
-                      <ReleaseNotes key={selectedNode+showRemoteNotes+visibleNotes.length} source={visibleNotes}/>
+                      <ReleaseNotes key={`${selectedNode}:${showRemoteNotes}:${updateInfo?.current_build}:${updateInfo?.latest_build}:${visibleNotes.length}`} source={visibleNotes}/>
                     </React.Suspense> : <div className="text-xs">{updateChecking?'正在读取更新说明…':checkFailed?'读取失败，请重试':'暂无更新说明'}</div>}
                     <a
                       href={updateInfo?.release_url?.startsWith('https://github.com/Yccci/mooncast/releases/') ? updateInfo.release_url : 'https://github.com/Yccci/mooncast/releases'}

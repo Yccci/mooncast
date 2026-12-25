@@ -2,8 +2,9 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
-from selective_release import ACTIVE_GROUPS, affected, merge, names, platform_baseline, selected_release_groups
+from selective_release import ACTIVE_GROUPS, affected, merge, names, platform_baseline, selected_release_groups, build_notes
 from unittest.mock import patch
 
 
@@ -26,6 +27,40 @@ class SelectiveReleaseTests(unittest.TestCase):
         self.assertEqual(set(ACTIVE_GROUPS), {"android", "server", "fnos"})
         with patch.dict(os.environ, {g.upper(): "success" for g in ("android", "windows", "macos", "server", "fnos")}, clear=True):
             self.assertEqual(set(selected_release_groups()), set(ACTIVE_GROUPS))
+
+    def test_same_version_notes_are_platform_specific(self):
+        old = Path.cwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                def git(*args):
+                    return subprocess.check_output(["git", *args], text=True).strip()
+                git("init", "-q")
+                git("config", "user.name", "Test")
+                git("config", "user.email", "test@example.invalid")
+                Path("CHANGELOG.md").write_text("## v2.0.3\n- original\n")
+                git("add", ".")
+                git("commit", "-qm", "Initial version")
+                git("tag", "v2.0.3")
+                Path("web").mkdir()
+                Path("web/home.ts").write_text("home")
+                git("add", ".")
+                git("commit", "-qm", "feat(home): discovery filters")
+                Path("android").mkdir()
+                Path("android/player.kt").write_text("player")
+                git("add", ".")
+                git("commit", "-qm", "fix(player): resume")
+                head = git("rev-parse", "HEAD")
+                server = build_notes("2.0.3", 12, head, "server")
+                android = build_notes("2.0.3", 12, head, "android")
+                self.assertIn("Build 12", server)
+                self.assertIn("discovery filters", server)
+                self.assertNotIn("fix(player)", server)
+                self.assertIn("fix(player)", android)
+                self.assertNotIn("discovery filters", android)
+                self.assertIn("original", server)
+            finally:
+                os.chdir(old)
 
     def test_partial_build_preserves_server_and_desktop(self):
         old = Path.cwd()
@@ -62,10 +97,13 @@ class SelectiveReleaseTests(unittest.TestCase):
                 self.assertEqual(second["macos_arm64"], first["macos_arm64"])
                 self.assertEqual(second["assets"]["linux-amd64"], first["assets"]["linux-amd64"])
                 self.assertEqual(second["tv"]["version_code"], 1000011)
+                self.assertIn("Build 11", second["tv"]["changelog"])
+                self.assertEqual(second["notes"], first["notes"])
                 self.assertEqual(second["platform_builds"]["android"]["commit"], "b" * 40)
                 third, _ = merge(v, {}, second, ["server"], root, 12, "c" * 40, "Yccci/mooncast")
                 self.assertEqual(third["tv"], second["tv"])
                 self.assertEqual(third["build_number"], 12)
+                self.assertIn("Build 12", third["notes"])
                 self.assertEqual(third["platform_builds"]["windows"]["build_number"], 10)
                 # A failed FPK job must not change old FPK metadata or checksum.
                 self.assertEqual(third["platform_builds"]["fnos"], first["platform_builds"]["fnos"])

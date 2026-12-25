@@ -50,7 +50,7 @@ func releaseRoot(n NodeInfo) string {
 func discover(ctx context.Context, n NodeInfo) (PackageIndex, error) {
 	var p PackageIndex
 	// Prefer the unified release manifest, published only after all assets are uploaded.
-	manifestURL := releaseRoot(n) + "/latest/download/version.json"
+	manifestURL := releaseRoot(n) + fmt.Sprintf("/latest/download/version.json?t=%d", time.Now().Unix())
 	if b, err := get(ctx, manifestURL, 2<<20); err == nil {
 		if json.Unmarshal(b, &p) == nil && validVersion.MatchString(p.LatestVersion) && p.BuildNumber > 0 {
 			return p, nil
