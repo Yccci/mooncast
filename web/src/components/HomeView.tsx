@@ -169,11 +169,50 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const heroItem = items[0];
   const continueHistory = history.filter((h) => !isHistoryFinished(h));
+  const showContinue = user.authenticated && continueHistory.length > 0;
+  const posterGrid = showContinue
+    ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 sm:gap-4'
+    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4';
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-5 pb-12">
+      {/* Discovery categories stay above all home content. */}
+      <section aria-label="发现影视分类" className="min-w-0 space-y-3">
+        <h2 className="text-[18px] font-semibold">发现影视</h2>
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          {tabs.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => switchCategory(t.id)}
+                aria-pressed={active}
+                className={`relative px-3.5 py-1.5 rounded-full text-[13px] font-medium shrink-0 transition-colors cursor-pointer ${
+                  active
+                    ? 'text-white'
+                    : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="douban-cat-pill"
+                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    className="absolute inset-0 rounded-full bg-gradient-to-b from-[#3B82F6] to-[#2563EB] shadow-sm shadow-blue-500/25"
+                  />
+                )}
+                <span className="relative z-10 whitespace-nowrap">{t.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <div className={showContinue
+        ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_240px] xl:grid-cols-[minmax(0,1fr)_280px] gap-5 xl:gap-6 items-start'
+        : 'grid grid-cols-1 gap-5'}>
       {/* Featured title */}
-      <div className="relative overflow-hidden rounded-2xl bg-[var(--surface-subtle)] p-5 sm:p-8 flex flex-col justify-between gap-4 min-h-[210px] sm:min-h-[280px]">
+      <div className="relative min-w-0 overflow-hidden rounded-2xl bg-[var(--surface-subtle)] p-5 sm:p-8 flex flex-col justify-between gap-4 min-h-[210px] sm:min-h-[280px] lg:col-start-1 lg:row-start-1">
           {heroItem?.poster_url && !brokenImages[heroItem.poster_url] && (
             <img
               src={heroItem.poster_url}
@@ -256,8 +295,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </div>
 
       {/* Continue Watching (authenticated users with history) */}
-      {user.authenticated && continueHistory.length > 0 && (
-        <section className="space-y-3">
+      {showContinue && (
+        <aside aria-label="继续观看" className="min-w-0 space-y-3 lg:col-start-2 lg:row-start-1 lg:row-span-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-[14px] font-bold">
               <Clock className="w-4 h-4 text-[#2563EB]" /> 继续观看
@@ -272,7 +311,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
             {continueHistory.map((h, idx) => (
               <motion.button
                 key={h.id}
@@ -285,7 +324,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   idx >= 2 ? 'hidden md:flex' : 'flex'
                 }`}
               >
-                <div className="w-11 h-15 rounded-xl bg-black/10 dark:bg-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                <div className="w-11 aspect-[2/3] rounded-lg bg-black/10 dark:bg-white/10 overflow-hidden shrink-0 flex items-center justify-center">
                   {h.poster_path && !brokenImages[h.poster_path] ? (
                     <img
                       src={h.poster_path}
@@ -311,42 +350,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </motion.button>
             ))}
           </div>
-        </section>
+        </aside>
       )}
 
       {/* Recommendations */}
-      <section className="space-y-4">
-        <h2 className="text-[18px] font-semibold">发现影视</h2>
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          {tabs.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => switchCategory(t.id)}
-                className={`relative px-3.5 py-1.5 rounded-full text-[13px] font-medium shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'text-white'
-                    : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="douban-cat-pill"
-                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
-                    className="absolute inset-0 rounded-full bg-gradient-to-b from-[#3B82F6] to-[#2563EB] shadow-sm shadow-blue-500/25"
-                  />
-                )}
-                <span className="relative z-10">{t.name}</span>
-              </button>
-            );
-          })}
-        </div>
-
+      <section aria-label="影视列表" className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-2">
         {/* Poster Wall Grid */}
         {loading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+          <div className={posterGrid}>
             {Array.from({ length: 12 }).map((_, i) => (
               <div key={i} className="space-y-2 animate-pulse">
                 <div className="aspect-[2/3] rounded-2xl bg-black/5 dark:bg-white/10" />
@@ -360,7 +371,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
+            <div className={posterGrid}>
               {items.map((it, idx) => (
                 <motion.button
                   key={`${it.id}-${idx}`}
@@ -434,6 +445,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </>
         )}
       </section>
+      </div>
     </div>
   );
 };
