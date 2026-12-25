@@ -403,11 +403,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* Recommendations */}
       <section ref={discoveryRef} aria-label="发现影视" className="min-w-0 space-y-3 scroll-mt-[61px]">
-        {/* Pin only the compact media-type navigation; the multi-row filters scroll normally. */}
+        {/* Pin the browse-mode and media-type navigation; the multi-row filters scroll normally. */}
         <div className="sticky top-[61px] z-30 bg-[var(--bg-canvas)] pt-1 pb-1 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[18px] font-semibold">发现影视</h2>
-            <button type="button" onClick={onGoSearch} className="inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            {activeGroup && mode && (
+              <div role="group" aria-label="发现影视浏览模式" className="inline-flex items-center gap-1 rounded-xl bg-black/5 dark:bg-white/5 p-1">
+                {([{label: '分类筛选', filters: true}, {label: '热门榜单', filters: false}]).map(item => (
+                  <button key={item.label} type="button" aria-pressed={filtering === item.filters}
+                    onClick={() => { if (filtering !== item.filters) selectGroup(activeGroup, item.filters); }}
+                    className={`px-3.5 py-1.5 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${filtering === item.filters
+                      ? 'bg-[#2563EB] text-white shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button type="button" onClick={onGoSearch} className="ml-auto shrink-0 inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">
               <Search className="w-3.5 h-3.5" /> 搜索
             </button>
           </div>
@@ -424,19 +436,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
               );
             })}
           </div>
-          {activeGroup && mode && (
-            <div role="group" aria-label="发现影视浏览模式" className="inline-flex items-center gap-1 rounded-xl bg-black/5 dark:bg-white/5 p-1">
-              {([{label: '分类筛选', filters: true}, {label: '热门榜单', filters: false}]).map(item => (
-                <button key={item.label} type="button" aria-pressed={filtering === item.filters}
-                  onClick={() => { if (filtering !== item.filters) selectGroup(activeGroup, item.filters); }}
-                  className={`px-3.5 py-1.5 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${filtering === item.filters
-                    ? 'bg-[#2563EB] text-white shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
         {activeGroup && (
           <div aria-label={filtering ? '影视筛选' : '热门榜单'} className="min-w-0 space-y-1.5 border-b border-[var(--border-hairline)] pb-3">
