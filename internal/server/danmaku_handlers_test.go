@@ -159,3 +159,33 @@ func TestDanmakuLoadUsesLibrarySearchName(t *testing.T) {
 		t.Fatalf("movie fileName = %q, want 流浪地球", matchNames[1])
 	}
 }
+
+func TestDanmakuConnectionAdminOnlyAndUnsavedSettings(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/saved-secret/api/v2/match" {
+			http.Error(w, "wrong endpoint", http.StatusNotFound)
+			return
+		}
+		var body map[string]any
+		if json.NewDecoder(r.Body).Decode(&body) != nil || body["matchMode"] != "fileNameOnly" || body["match_mode"] != "fileNameOnly" {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success":true,"errorCode":0,"isMatched":false,"matches":[]any{}})
+	}))
+	defer upstream.Close()
+	db, _, _, router, adminTok, userTok := setupV163TestServer(t, false)
+	if err := db.SetSetting(context.Background(), "danmu_api_token", "saved-secret"); err != nil { t.Fatal(err) }
+	path := "/api/v1/settings/danmaku/test"
+	body := fmt.Sprintf("{\"base\":%q,\"token\":\"\"}", upstream.URL)
+	for _, token := range []string{"",userTok} {
+		rec := doJSONReq(router,http.MethodPost,path,token,body)
+		if rec.Code != 401 && rec.Code != 403 { t.Fatalf("unauthorized status=%d body=%s",rec.Code,rec.Body.String()) }
+	}
+	rec := doJSONReq(router,http.MethodPost,path,adminTok,body)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "\"ok\":true") || !strings.Contains(rec.Body.String(), "\"http_status\":200") || strings.Contains(rec.Body.String(),"saved-secret") {
+		t.Fatalf("test result: %d %s",rec.Code,rec.Body.String())
+	}
+	saved, _ := db.GetSetting(context.Background(), "danmu_api_base")
+	if saved != "" { t.Fatalf("test unexpectedly persisted base: %q", saved) }
+}

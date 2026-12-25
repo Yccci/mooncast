@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"mooncast/internal/database"
@@ -202,7 +205,7 @@ type matchHit struct {
 	EpisodeTitle string
 }
 
-func (s *Service) matchEpisode(ctx context.Context, prefix, fileName string) (matchHit, error) {
+func matchRequestBody(fileName string) []byte {
 	body, _ := json.Marshal(map[string]any{
 		"fileName":   fileName,
 		"fileHash":   "00000000000000000000000000000000",
@@ -210,8 +213,12 @@ func (s *Service) matchEpisode(ctx context.Context, prefix, fileName string) (ma
 		"matchMode":  "fileNameOnly",
 		"match_mode": "fileNameOnly",
 	})
+	return body
+}
+
+func (s *Service) matchEpisode(ctx context.Context, prefix, fileName string) (matchHit, error) {
 	var raw map[string]any
-	if err := s.doJSON(ctx, http.MethodPost, prefix+"/api/v2/match", body, &raw); err != nil {
+	if err := s.doJSON(ctx, http.MethodPost, prefix+"/api/v2/match", matchRequestBody(fileName), &raw); err != nil {
 		return matchHit{}, err
 	}
 	return parseMatch(raw), nil
@@ -235,13 +242,87 @@ func (s *Service) fetchCommentsJSON(ctx context.Context, prefix string, episodeI
 }
 
 func (s *Service) doJSON(ctx context.Context, method, rawURL string, body []byte, dest *map[string]any) error {
+	_, err := s.doJSONStatus(ctx, method, rawURL, body, dest)
+	return err
+}
+
+// ConnectionTestResult intentionally excludes the upstream URL, token and raw
+// error string: Go's URL errors can contain the authentication path.
+type ConnectionTestResult struct {
+	OK         bool   `json:"ok"`
+	ElapsedMS  int64  `json:"elapsed_ms"`
+	HTTPStatus int    `json:"http_status,omitempty"`
+	Message    string `json:"message"`
+}
+
+// TestConnection uses the same HTTP client, authentication and match endpoint
+// as playback. It does not persist settings or download any comments.
+func (s *Service) TestConnection(ctx context.Context, base, token string) (result ConnectionTestResult) {
+	start := time.Now()
+	defer func() { result.ElapsedMS = time.Since(start).Milliseconds() }()
+	if strings.TrimSpace(token) == "" {
+		var err error
+		token, err = s.db.GetSetting(ctx, settingToken)
+		if err != nil {
+			result.Message = "读取已保存的弹幕 Token 失败"
+			return
+		}
+	}
+	prefix, err := apiPrefix(base, token)
+	if err != nil {
+		result.Message = err.Error()
+		return
+	}
+	var raw map[string]any
+	result.HTTPStatus, err = s.doJSONStatus(ctx, http.MethodPost, prefix+"/api/v2/match", matchRequestBody("MoonCast.Connection.Test"), &raw)
+	if err != nil {
+		var dns *net.DNSError
+		var ne net.Error
+		switch {
+		case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
+			result.Message = "连接或响应超时，请检查 Docker 网络、代理及弹幕服务"
+		case errors.Is(err, context.Canceled):
+			result.Message = "测试已取消"
+		case errors.As(err, &dns):
+			result.Message = "域名解析失败，请检查容器名称和共享 Docker 网络"
+		case errors.Is(err, syscall.ECONNREFUSED):
+			result.Message = "连接被拒绝，请检查服务端口及运行状态"
+		case result.HTTPStatus == 401 || result.HTTPStatus == 403:
+			result.Message = "认证失败，请检查 Token"
+		case result.HTTPStatus == 404:
+			result.Message = "接口不存在，请检查服务地址、端口及 Token"
+		case result.HTTPStatus >= 300:
+			result.Message = fmt.Sprintf("弹幕接口返回 HTTP %d", result.HTTPStatus)
+		case result.HTTPStatus > 0:
+			result.Message = "服务已响应，但读取弹幕 JSON 失败"
+		default:
+			result.Message = "无法连接弹幕服务，请检查网络或代理"
+		}
+		return
+	}
+	if success, ok := raw["success"].(bool); (ok && !success) || jsonInt(raw["errorCode"], raw["error_code"]) != 0 {
+		result.Message = "弹幕接口返回业务错误，请检查服务配置或 Token"
+		return
+	}
+	_, hasMatchFlag := raw["isMatched"].(bool)
+	_, hasMatches := raw["matches"].([]any)
+	if !hasMatchFlag && !hasMatches && parseMatch(raw).EpisodeID == 0 {
+		result.Message = "服务已响应，但不是有效的弹幕匹配接口"
+		return
+	}
+	result.OK = true
+	result.Message = "连接成功，弹幕匹配接口正常"
+	return
+}
+
+func (s *Service) doJSONStatus(ctx context.Context, method, rawURL string, body []byte, dest *map[string]any) (int, error) {
 	var rdr io.Reader
 	if len(body) > 0 {
 		rdr = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, rdr)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	if len(body) > 0 {
@@ -249,24 +330,24 @@ func (s *Service) doJSON(ctx context.Context, method, rawURL string, body []byte
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 	limited := io.LimitReader(resp.Body, maxBodyBytes)
 	payload, err := io.ReadAll(limited)
 	if err != nil {
-		return err
+		return resp.StatusCode, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	if dest == nil {
-		return nil
+		return resp.StatusCode, nil
 	}
 	if err := json.Unmarshal(payload, dest); err != nil {
-		return fmt.Errorf("弹幕接口未返回 JSON")
+		return resp.StatusCode, fmt.Errorf("弹幕接口未返回 JSON")
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 func apiPrefix(base, token string) (string, error) {

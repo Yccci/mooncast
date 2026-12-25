@@ -292,3 +292,27 @@ func openTestDB(t *testing.T) *database.DB {
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
+
+func TestConnectionRejectsInvalidResponsesAndDoesNotLeakToken(t *testing.T) {
+	db := openTestDB(t)
+	svc := NewService(db, slog.Default())
+	for _, tc := range []struct { name string; status int; body string; ok bool }{
+		{"no match",200,`{"success":true,"isMatched":false,"matches":[]}`,true},
+		{"not an api",200,`{"hello":"world"}`,false},
+		{"html",200,"<html>hello</html>",false},
+		{"forbidden",403,"secret-token",false},
+		{"business error",200,`{"success":false,"errorCode":1,"errorMessage":"secret-token"}`,false},
+	} {
+		t.Run(tc.name,func(t *testing.T){
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w,tc.body)
+			}))
+			defer server.Close()
+			result := svc.TestConnection(context.Background(),server.URL,"secret-token")
+			if result.OK != tc.ok || result.HTTPStatus != tc.status || strings.Contains(result.Message,"secret-token") {
+				t.Fatalf("unexpected result: %+v",result)
+			}
+		})
+	}
+}

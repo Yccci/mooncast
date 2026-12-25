@@ -158,6 +158,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [danmuEnabled, setDanmuEnabled] = useState(true);
   const [danmuApiBase, setDanmuApiBase] = useState('');
   const [danmuApiToken, setDanmuApiToken] = useState('');
+  const [testingDanmu, setTestingDanmu] = useState(false);
+  const [danmuTestResult, setDanmuTestResult] = useState<{ ok: boolean; elapsed_ms?: number; http_status?: number; message: string } | null>(null);
   const [logRetentionDays, setLogRetentionDays] = useState('14');
   const [allowRegister, setAllowRegister] = useState(false);
   const [requireLogin, setRequireLogin] = useState(false);
@@ -313,6 +315,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       setDanmuEnabled(s.danmu_enabled !== false);
       setDanmuApiBase(s.danmu_api_base || '');
       setDanmuApiToken('');
+      setDanmuTestResult(null);
       setLogRetentionDays(s.log_retention_days || '14');
       setAllowRegister(s.allow_register);
       setRequireLogin(Boolean(s.require_login));
@@ -754,6 +757,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       setPollKey(current.job_id);
     }catch(err){
       setUpdating(false);setUpdateStatusText(err instanceof Error?err.message:'启动失败');
+    }
+  };
+
+  const handleTestDanmu = async () => {
+    if (testingDanmu || !danmuApiBase.trim()) return;
+    setTestingDanmu(true);
+    setDanmuTestResult(null);
+    try {
+      const result = await api.testDanmakuConnection(danmuApiBase.trim(), danmuApiToken.trim());
+      setDanmuTestResult(result);
+    } catch (err: unknown) {
+      setDanmuTestResult({ ok: false, message: err instanceof Error ? err.message : '测试连接失败' });
+    } finally {
+      setTestingDanmu(false);
     }
   };
 
@@ -1809,7 +1826,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] self-start sm:self-auto">
+                <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)] self-start sm:self-auto">
+                  <MacButton type="button" size="sm" onClick={handleTestDanmu} disabled={testingDanmu || !danmuApiBase.trim() || savingSys}>
+                    {testingDanmu ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
+                    {testingDanmu ? '测试中...' : '测试连接'}
+                  </MacButton>
                   <span>启用弹幕</span>
                   <MacSwitch checked={danmuEnabled} onChange={setDanmuEnabled} />
                 </div>
@@ -1820,7 +1841,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <input
                     type="text"
                     value={danmuApiBase}
-                    onChange={(e) => setDanmuApiBase(e.target.value)}
+                    onChange={(e) => { setDanmuApiBase(e.target.value); setDanmuTestResult(null); }}
+                    disabled={testingDanmu}
                     placeholder="http://127.0.0.1:9321"
                     className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
                   />
@@ -1832,14 +1854,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <input
                     type="password"
                     value={danmuApiToken}
-                    onChange={(e) => setDanmuApiToken(e.target.value)}
+                    onChange={(e) => { setDanmuApiToken(e.target.value); setDanmuTestResult(null); }}
+                    disabled={testingDanmu}
                     placeholder={settings.has_danmu_token ? '留空则保持原 Token' : '可选，如 87654321'}
                     className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
                     autoComplete="off"
                   />
                 </div>
-                <div className="sm:col-span-3 flex justify-end">
-                  <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
+                {danmuTestResult && (
+                  <div role="status" aria-live="polite" className={`sm:col-span-3 rounded-xl px-3 py-2 text-[12px] break-words ${danmuTestResult.ok ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-red-500/10 text-red-700 dark:text-red-300'}`}>
+                    {danmuTestResult.message}
+                    {danmuTestResult.http_status ? ` · HTTP ${danmuTestResult.http_status}` : ''}
+                    {typeof danmuTestResult.elapsed_ms === 'number' ? ` · ${danmuTestResult.elapsed_ms} ms` : ''}
+                  </div>
+                )}
+                <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-tertiary)]">由 MoonCast 服务端测试当前填写的地址，无需先保存。</span>
+                  <MacButton type="submit" variant="primary" size="sm" disabled={savingSys || testingDanmu}>
                     {savingSys ? '保存中...' : '保存系统配置'}
                   </MacButton>
                 </div>

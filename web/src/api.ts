@@ -481,6 +481,11 @@ export const api = {
   upsertSkipMarks: (payload: SkipMark) =>
     request<SkipMark>('/api/v1/skipmarks', { method: 'PUT', body: JSON.stringify(payload) }),
 
+  testDanmakuConnection: (base: string, token: string) =>
+    request<{ ok: boolean; elapsed_ms: number; http_status?: number; message: string }>('/api/v1/settings/danmaku/test', {
+      method: 'POST',
+      body: JSON.stringify({ base, token }),
+    }),
   getDanmakuStatus: () => request<DanmakuStatus>('/api/v1/danmaku/status'),
   loadDanmaku: (payload: { title?: string; file_name?: string }) =>
     request<DanmakuLoadResult>('/api/v1/danmaku/load', {

@@ -276,6 +276,23 @@ func (h *Handler) danmakuStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.danmaku.Status(r.Context()))
 }
 
+func (h *Handler) testDanmakuConnection(w http.ResponseWriter, r *http.Request) {
+	if h.danmaku == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "internal", "弹幕服务未初始化")
+		return
+	}
+	var body struct {
+		Base  string `json:"base"`
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
+		return
+	}
+	result := h.danmaku.TestConnection(r.Context(), body.Base, body.Token)
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (h *Handler) loadDanmaku(w http.ResponseWriter, r *http.Request) {
 	if h.danmaku == nil {
 		writeJSON(w, http.StatusOK, danmaku.LoadResult{Comments: []danmaku.Comment{}})
