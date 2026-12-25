@@ -1,11 +1,11 @@
 package com.mooncast.app.tv
 
-import android.app.AlertDialog
 import android.os.Bundle
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.Fragment
@@ -16,15 +16,19 @@ import com.mooncast.app.R
 import com.mooncast.app.api.DoubanItem
 import com.mooncast.app.api.DoubanTab
 import com.mooncast.app.tv.adapter.TvPosterAdapter
+import com.mooncast.app.tv.widget.HomeFocusHost
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** TV discovery: compact mode/media navigation, remote-friendly filter dialogs, vertical poster grid. */
+/** TV discovery: inline horizontal filters, remote-friendly navigation, expanding poster grid. */
 class TvHomeFragment : Fragment() {
     private val host: TvHost get() = requireActivity() as TvHost
     private lateinit var modes: LinearLayout
     private lateinit var media: LinearLayout
     private lateinit var options: LinearLayout
+    private lateinit var header: View
+    private lateinit var root: HomeFocusHost
+    private var headerCollapsed = false
     private lateinit var grid: VerticalGridView
     private lateinit var status: TextView
     private var tabs: List<DoubanTab> = emptyList()
@@ -38,8 +42,7 @@ class TvHomeFragment : Fragment() {
     private var hasMore = false
     private var loading = false
     private var request: Job? = null
-    private var dialog: AlertDialog? = null
-    private val adapter = TvPosterAdapter(ratingPrefix = "豆 ") { card ->
+    private val adapter = TvPosterAdapter(R.layout.item_tv_discovery_poster, ratingPrefix = "豆 ") { card ->
         (card.payload as? DoubanItem)?.let { host.openSearch(it.title) }
     }
 
@@ -48,18 +51,23 @@ class TvHomeFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        root = view as HomeFocusHost
+        header = view.findViewById(R.id.home_header)
+        headerCollapsed = false
+        root.onVerticalKey = { down -> handleVertical(down) }
         modes = view.findViewById(R.id.home_modes)
         media = view.findViewById(R.id.home_media)
         options = view.findViewById(R.id.home_options)
         grid = view.findViewById(R.id.home_grid)
         status = view.findViewById(R.id.home_status)
         TvFocus.setupLeanbackGridFit(grid,
-            resources.getDimensionPixelSize(R.dimen.tv_poster_width),
+            resources.getDimensionPixelSize(R.dimen.tv_home_poster_width),
             resources.getDimensionPixelSize(R.dimen.tv_grid_gap),
             resources.getInteger(R.integer.tv_library_columns), clipOverflow = true)
         grid.adapter = adapter
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy > 0 && grid.selectedPosition >= TvFocus.columnCount(grid, 1)) setHeaderCollapsed(true)
                 if (dy > 0 && !loading && hasMore && grid.selectedPosition >= adapter.itemCount - 8) loadPage(false)
             }
         })
@@ -77,8 +85,11 @@ class TvHomeFragment : Fragment() {
         val buttons = values.map { (value, label) ->
             TextView(requireContext()).apply {
                 text = label
+                tag = value
                 setTextColor(androidx.core.content.ContextCompat.getColorStateList(context, R.color.tv_chip_text))
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.tv_chip_text_size))
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.tv_discovery_filter_text_size))
+                isSingleLine = true
+                includeFontPadding = false
                 gravity = Gravity.CENTER
                 setBackgroundResource(R.drawable.bg_tv_category_chip)
                 val pad = (resources.getDimension(R.dimen.tv_chip_padding_h) * 0.62f).toInt()
@@ -87,7 +98,7 @@ class TvHomeFragment : Fragment() {
                 isClickable = true
                 isSelected = value == selected
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                    resources.getDimensionPixelSize(R.dimen.tv_chip_min_height)).apply {
+                    resources.getDimensionPixelSize(R.dimen.tv_discovery_filter_height)).apply {
                     marginEnd = resources.getDimensionPixelSize(R.dimen.tv_small_gap)
                 }
                 setOnClickListener { onSelect(value) }
@@ -97,84 +108,161 @@ class TvHomeFragment : Fragment() {
         TvFocus.bindCyclicButtons(buttons)
     }
 
-    private fun renderControls(focusRow: String? = null) {
+    private fun filterRows(): List<LinearLayout> =
+        (0 until options.childCount).mapNotNull { options.getChildAt(it).findViewWithTag<LinearLayout>("choices") }
+
+    private fun renderControls(focusRow: String? = null, focusValue: String? = null) {
         chipRow(modes, listOf("filter" to "分类筛选", "board" to "热门榜单"), if (filtering) "filter" else "board") { value ->
             if (filtering != (value == "filter")) {
                 filtering = value == "filter"
-                renderControls("mode")
+                renderControls("mode", value)
                 loadPage(true)
             }
         }
         chipRow(media, TvDiscovery.groups.toList(), group) { value ->
             if (group != value) {
                 group = value
-                renderControls("media")
+                renderControls("media", value)
                 loadPage(true)
             }
         }
+        options.removeAllViews()
+        fun addRow(key: String, label: String, values: List<Pair<String, String>>, selected: String?, onSelect: (String) -> Unit) {
+            val line = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                tag = key
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = resources.getDimensionPixelSize(R.dimen.tv_discovery_filter_gap) }
+                setPadding(resources.getDimensionPixelSize(R.dimen.tv_content_padding_start), 0,
+                    resources.getDimensionPixelSize(R.dimen.tv_content_padding_end), 0)
+            }
+            val name = TextView(requireContext()).apply {
+                text = label
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.tv_text_secondary))
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.tv_discovery_filter_text_size))
+                layoutParams = LinearLayout.LayoutParams(resources.getDimensionPixelSize(R.dimen.tv_discovery_filter_label_width), -2)
+            }
+            val scroll = HorizontalScrollView(requireContext()).apply {
+                isHorizontalScrollBarEnabled = false
+                isFocusable = false
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            }
+            val choices = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL; tag = "choices" }
+            scroll.addView(choices, ViewGroup.LayoutParams(-2, -2))
+            line.addView(name)
+            line.addView(scroll)
+            options.addView(line)
+            chipRow(choices, values, selected, onSelect)
+        }
         if (filtering) {
             val f = currentFilter()
-            val summary = listOf(f.genre, f.region, f.year, f.platform, TvDiscovery.sorts[f.sort].orEmpty()).filter { it.isNotBlank() }.joinToString(" · ")
-            chipRow(options, listOf("filter" to "筛选条件", "sort" to (TvDiscovery.sorts[f.sort] ?: "近期热度"), "reset" to "重置"), null) { key ->
-                when (key) {
-                    "filter" -> showFilters()
-                    "sort" -> choose("排序", TvDiscovery.sorts.toList(), f.sort) { updateFilter(f.copy(sort = it)) }
-                    "reset" -> updateFilter(TvDiscovery.default(group))
-                }
+            fun all(v: List<String>) = listOf("" to "全部") + v.map { it to it }
+            if (group == "animation") addRow("form", "形式", listOf("anime_tv" to "番剧", "anime_movie" to "动画电影"), f.mode) {
+                updateFilter(f.copy(mode = it, genre = "", platform = ""), "form", it)
             }
-            status.contentDescription = summary
-            (options.getChildAt(0) as? TextView)?.contentDescription = "筛选条件：$summary"
-            (options.getChildAt(0) as? TextView)?.text = if (listOf(f.genre, f.region, f.year, f.platform).any { it.isNotBlank() }) "筛选 · " + listOf(f.genre, f.region, f.year, f.platform).filter { it.isNotBlank() }.joinToString(" / ") else "筛选条件"
+            if (group == "documentary") addRow("form", "形式", listOf("doc_tv" to "纪录剧集", "doc_movie" to "纪录电影"), f.mode) {
+                updateFilter(f.copy(mode = it, genre = "", platform = ""), "form", it)
+            }
+            val genres = TvDiscovery.genres(f.mode)
+            if (genres.isNotEmpty()) addRow("genre", "类型", all(genres), f.genre) { updateFilter(f.copy(genre = it), "genre", it) }
+            addRow("region", "地区", all(TvDiscovery.regions), f.region) { updateFilter(f.copy(region = it), "region", it) }
+            addRow("year", "年代", all(TvDiscovery.years), f.year) { updateFilter(f.copy(year = it), "year", it) }
+            if (!f.movie) addRow("platform", "平台", all(TvDiscovery.platforms), f.platform) { updateFilter(f.copy(platform = it), "platform", it) }
+            addRow("sort", "排序", TvDiscovery.sorts.toList() + ("reset" to "重置"), f.sort) {
+                if (it == "reset") updateFilter(TvDiscovery.default(group), "sort", "recommend")
+                else updateFilter(f.copy(sort = it), "sort", it)
+            }
         } else {
-            chipRow(options, groupBoards().map { it.id to it.name }, currentBoard()) { value ->
+            addRow("board", "榜单", groupBoards().map { it.id to it.name }, currentBoard()) { value ->
                 if (currentBoard() != value) {
                     boards[group] = value
-                    renderControls("options")
+                    renderControls("board", value)
                     loadPage(true)
                 }
             }
         }
-        val row = when (focusRow) { "mode" -> modes; "media" -> media; "options" -> options; else -> null }
-        row?.let { r -> (0 until r.childCount).map { r.getChildAt(it) }.firstOrNull { it.isSelected }?.requestFocus()
-            ?: r.getChildAt(0)?.requestFocus() }
-    }
-
-    private fun updateFilter(value: TvDiscoveryFilter) {
-        filters[group] = value
-        renderControls("options")
-        loadPage(true)
-    }
-
-    private fun choose(title: String, values: List<Pair<String, String>>, selected: String, apply: (String) -> Unit) {
-        dialog?.dismiss()
-        dialog = AlertDialog.Builder(requireContext()).setTitle(title)
-            .setSingleChoiceItems(values.map { it.second }.toTypedArray(), values.indexOfFirst { it.first == selected }) { d, which ->
-                d.dismiss()
-                apply(values[which].first)
-            }.setNegativeButton("返回", null).show()
-    }
-
-    private fun showFilters() {
-        val f = currentFilter()
-        val labels = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-        fun add(label: String, value: String, values: List<Pair<String, String>>, apply: (String) -> Unit) {
-            labels += "$label：${values.find { it.first == value }?.second ?: "全部"}"
-            actions += { choose(label, values, value, apply) }
+        // Restore the chosen chip and scroll every row to its selected value,
+        // even after switching media types or rebuilding the controls.
+        for (row in filterRows()) {
+            val selected = (0 until row.childCount).map { row.getChildAt(it) }.firstOrNull { it.isSelected }
+            val scroll = row.parent as? HorizontalScrollView
+            if (selected != null) scroll?.post { scroll.scrollTo(selected.left, 0) }
         }
-        fun all(values: List<String>) = listOf("" to "全部") + values.map { it to it }
-        if (group == "animation") add("形式", f.mode, listOf("anime_tv" to "番剧", "anime_movie" to "动画电影")) { updateFilter(f.copy(mode = it, genre = "", platform = "")) }
-        if (group == "documentary") add("形式", f.mode, listOf("doc_tv" to "纪录剧集", "doc_movie" to "纪录电影")) { updateFilter(f.copy(mode = it, genre = "", platform = "")) }
-        val genres = TvDiscovery.genres(f.mode)
-        if (genres.isNotEmpty()) add("类型", f.genre, all(genres)) { updateFilter(f.copy(genre = it)) }
-        add("地区", f.region, all(TvDiscovery.regions)) { updateFilter(f.copy(region = it)) }
-        add("年代", f.year, all(TvDiscovery.years)) { updateFilter(f.copy(year = it)) }
-        if (!f.movie) add("平台", f.platform, all(TvDiscovery.platforms)) { updateFilter(f.copy(platform = it)) }
-        add("排序", f.sort, TvDiscovery.sorts.toList()) { updateFilter(f.copy(sort = it)) }
-        dialog?.dismiss()
-        dialog = AlertDialog.Builder(requireContext()).setTitle("分类筛选")
-            .setItems(labels.toTypedArray()) { d, which -> d.dismiss(); actions[which]() }
-            .setNegativeButton("返回", null).show()
+        val row = when (focusRow) {
+            "mode" -> modes
+            "media" -> media
+            null -> null
+            else -> options.findViewWithTag<View>(focusRow)?.findViewWithTag<LinearLayout>("choices")
+        }
+        row?.let { focusChip(it, focusValue) }
+    }
+
+    private fun focusChip(row: LinearLayout, value: String? = null): Boolean {
+        val children = (0 until row.childCount).map { row.getChildAt(it) }
+        val target = children.firstOrNull { value != null && it.tag == value }
+            ?: children.firstOrNull { it.isSelected } ?: children.firstOrNull()
+        return target?.requestFocus() == true
+    }
+
+    private fun setHeaderCollapsed(collapsed: Boolean) {
+        if (headerCollapsed == collapsed) return
+        // Only the discovery filters scroll out; the Activity navigation stays.
+        headerCollapsed = collapsed
+        header.visibility = if (collapsed) View.GONE else View.VISIBLE
+    }
+
+    fun focusTop(): Boolean {
+        if (view == null || !::grid.isInitialized) return false
+        setHeaderCollapsed(false)
+        grid.stopScroll()
+        if (adapter.itemCount > 0) grid.setSelectedPosition(0)
+        return focusChip(modes)
+    }
+
+    fun returnToTop(): Boolean {
+        if (view == null || !::grid.isInitialized) return false
+        if (!headerCollapsed && (!root.hasFocus() || modes.hasFocus())) return false
+        return focusTop()
+    }
+
+    private fun handleVertical(down: Boolean): Boolean {
+        val cols = TvFocus.columnCount(grid, 1)
+        val rows = listOf(modes, media) + filterRows().filter { it.childCount > 0 }
+        if (grid.hasFocus()) {
+            val pos = grid.focusedChild?.let { grid.getChildAdapterPosition(it) } ?: grid.selectedPosition
+            if (!down && pos < cols) {
+                setHeaderCollapsed(false)
+                focusChip(rows.last())
+                return true
+            }
+            if (down && pos + cols < adapter.itemCount) setHeaderCollapsed(true)
+            if (TvFocus.stepRow(grid, cols, if (down) 1 else -1)) return true
+            if (down && hasMore && !loading) loadPage(false)
+            return true
+        }
+        val index = rows.indexOfFirst { it.hasFocus() }
+        if (index < 0) return false
+        if (!down && index == 0) return activity?.findViewById<View>(R.id.rail_home)?.requestFocus() == true
+        val next = index + if (down) 1 else -1
+        if (next in rows.indices) return focusChip(rows[next])
+        if (down && adapter.itemCount > 0) {
+            // On low-resolution TVs the complete filter panel can leave
+            // less than a poster of viewport; expand the wall on entry.
+            if (grid.height < resources.getDimensionPixelSize(R.dimen.tv_home_poster_height)) setHeaderCollapsed(true)
+            grid.setSelectedPosition(0)
+            grid.requestFocus()
+            grid.post { grid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+            return true
+        }
+        return false
+    }
+
+    private fun updateFilter(value: TvDiscoveryFilter, row: String, choice: String) {
+        if (currentFilter() == value) return
+        filters[group] = value
+        renderControls(row, choice)
+        loadPage(true)
     }
 
     fun reload() {
@@ -204,6 +292,7 @@ class TvHomeFragment : Fragment() {
         val id = queryId() ?: run { showStatus("暂无可用榜单", false); return }
         if (!reset && (loading || !hasMore)) return
         if (reset) {
+            setHeaderCollapsed(false)
             generation++
             request?.cancel()
             page = 0
@@ -249,8 +338,7 @@ class TvHomeFragment : Fragment() {
     override fun onDestroyView() {
         generation++
         request?.cancel()
-        dialog?.dismiss()
-        dialog = null
+        root.onVerticalKey = null
         grid.adapter = null
         super.onDestroyView()
     }

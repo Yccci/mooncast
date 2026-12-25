@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="tv_discovery_filter_height">36dp</dimen>
+    <dimen name="tv_discovery_filter_gap">4dp</dimen>
+    <dimen name="tv_discovery_filter_label_width">54dp</dimen>
+    <dimen name="tv_discovery_filter_text_size">19sp</dimen>
+    <dimen name="tv_discovery_title_size">21sp</dimen>
+    <dimen name="tv_discovery_meta_size">15sp</dimen>
+    <dimen name="tv_discovery_badge_size">14sp</dimen>
+</resources>

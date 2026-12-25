@@ -128,16 +128,28 @@ class AppUpdateManager(
                 }
             }
         }
-        var rawResult = pullOnce(url)
-        if (url == "https://github.com/Yccci/mooncast/releases/latest/download/version.json" && rawResult.exceptionOrNull() is NotFoundException) {
-            rawResult = pullOnce("https://api.github.com/repos/Yccci/mooncast/releases/latest")
+        var rawResult: Result<String> = Result.failure(IllegalStateException("无法拉取更新清单"))
+        fun accept(result: Result<String>) {
+            result.onSuccess { raw ->
+                val valid = runCatching {
+                    val parsed = JSONObject(githubReleaseToManifest(raw) ?: raw)
+                    parsed.optJSONObject(flavorKey) != null
+                }.getOrDefault(false)
+                if (valid) bodies.add(raw)
+                else DiagnosticLog.w("ota", "manifest response not usable")
+            }.onFailure {
+                DiagnosticLog.w("ota", "manifest source fail: ${it.javaClass.simpleName}: ${it.message}")
+            }
         }
-        rawResult.onSuccess {
-            DiagnosticLog.i("ota", "raw ok len=${it.length}")
-            if (it.trimStart().startsWith("{")) bodies.add(it)
-            else DiagnosticLog.w("ota", "raw non-json prefix=${it.take(80)}")
-        }.onFailure {
-            DiagnosticLog.w("ota", "raw fail: ${it.javaClass.simpleName}: ${it.message}")
+        for (candidate in UpdateSources.manifestCandidates(url)) {
+            rawResult = pullOnce(candidate)
+            accept(rawResult)
+            if (bodies.isNotEmpty()) break
+        }
+        if (bodies.isEmpty() && url.contains("github.com/Yccci/mooncast/releases/latest/download/version.json")) {
+            // Last resort: GitHub official API (same fallback as Docker updater).
+            rawResult = pullOnce("https://api.github.com/repos/Yccci/mooncast/releases/latest")
+            accept(rawResult)
         }
         val apiUrl = EndpointResolver.giteeContentsApiUrl(url)
         if (bodies.isEmpty() && apiUrl != null) {
@@ -255,17 +267,20 @@ class AppUpdateManager(
         pruneOldDownloads(dir, info.versionCode)
         val finalApk = File(dir, "mooncast-${info.versionCode}.apk")
         val partFile = File(dir, "mooncast-${info.versionCode}.apk.part")
-        val urls = listOf(info.apkUrl) + info.fallbackUrls.filter { it.isNotBlank() }
+        val urls = (listOf(info.apkUrl) + info.fallbackUrls).flatMap(UpdateSources::candidates).distinct()
         var lastError: Throwable? = null
         for (url in urls) {
+            coroutineContext.ensureActive()
             runCatching {
+                DiagnosticLog.i("ota", "download source=${runCatching { java.net.URI(url).host }.getOrNull()}")
                 downloadOne(url, partFile, info.sizeBytes, onProgress)
-            }.onSuccess {
-                val shaOk = verifySha256(partFile, info.sha256)
-                if (!shaOk) {
-                    partFile.delete()
+                if (info.sizeBytes > 0 && partFile.length() != info.sizeBytes) {
+                    throw IllegalStateException("安装包大小校验失败")
+                }
+                if (!verifySha256(partFile, info.sha256)) {
                     throw IllegalStateException("安装包完整性校验失败")
                 }
+            }.onSuccess {
                 if (finalApk.exists()) finalApk.delete()
                 if (!partFile.renameTo(finalApk)) {
                     partFile.copyTo(finalApk, overwrite = true)
@@ -273,8 +288,9 @@ class AppUpdateManager(
                 }
                 return@withContext finalApk
             }.onFailure { t ->
-                lastError = t
                 partFile.delete()
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                lastError = t
             }
         }
         throw lastError ?: IllegalStateException("下载失败")

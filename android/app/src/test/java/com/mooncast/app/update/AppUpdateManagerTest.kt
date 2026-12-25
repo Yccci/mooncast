@@ -158,4 +158,23 @@ class AppUpdateManagerTest {
         assertFalse(manager.verifySha256(file, "deadbeef"))
         file.delete()
     }
+
+    @Test
+    fun github_update_prefers_docker_acceleration_nodes() {
+        val url = "https://github.com/Yccci/mooncast/releases/download/v2.0.3/tv.apk"
+        val expected = listOf("https://ghfast.top/$url", "https://gh-proxy.com/$url", url)
+        assertEquals(expected, UpdateSources.candidates(url))
+        assertEquals(expected, UpdateSources.candidates("https://gh-proxy.com/$url"))
+        assertEquals(listOf("https://example.com/update.apk"), UpdateSources.candidates("https://example.com/update.apk"))
+        assertEquals(listOf("https://github.com.evil.example/a"), UpdateSources.candidates("https://github.com.evil.example/a"))
+    }
+
+    @Test
+    fun github_manifest_cache_buster_applies_to_each_source() {
+        val url = "https://github.com/Yccci/mooncast/releases/latest/download/version.json"
+        assertEquals(
+            listOf("https://ghfast.top/$url?t=42", "https://gh-proxy.com/$url?t=42", "$url?t=42"),
+            UpdateSources.manifestCandidates(url, 42)
+        )
+    }
 }

@@ -95,6 +95,10 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                 if (activeTab != TvRail.TAB_HOME) {
                     showHome()
                     railHome.requestFocus()
+                } else if (tabsReady && home.returnToTop()) {
+                    // First Back from a poster/filter returns to discovery top.
+                } else if (tabsReady && !isInsideRail(currentFocus ?: railHome)) {
+                    railHome.requestFocus()
                 } else {
                     finish()
                 }
@@ -363,6 +367,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
 
     /** 把焦点交给内容区的第一个可聚焦项（Hero / 筛选栏 / 历史刷新）。 */
     private fun enterContent() {
+        if (activeTab == TvRail.TAB_HOME && tabsReady && home.focusTop()) return
         if (!fragmentHost.requestFocus()) {
             fragmentHost.focusSearch(View.FOCUS_FORWARD)?.requestFocus()
         }

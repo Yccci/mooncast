@@ -1,64 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/home_root"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@color/tv_cinema_deep"
-    android:orientation="vertical"
-    android:paddingTop="@dimen/tv_content_padding_top">
-
-    <LinearLayout
-        android:id="@+id/home_modes"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/tv_content_padding_start"
-        android:paddingEnd="@dimen/tv_content_padding_end" />
-
-    <LinearLayout
-        android:id="@+id/home_media"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/tv_small_gap"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/tv_content_padding_start"
-        android:paddingEnd="@dimen/tv_content_padding_end" />
-
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/tv_small_gap"
-        android:focusable="false"
-        android:scrollbars="none">
-        <LinearLayout
-            android:id="@+id/home_options"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingStart="@dimen/tv_content_padding_start"
-            android:paddingEnd="@dimen/tv_content_padding_end" />
-    </HorizontalScrollView>
-
-    <TextView
-        android:id="@+id/home_status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingStart="@dimen/tv_content_padding_start"
-        android:paddingEnd="@dimen/tv_content_padding_end"
-        android:textColor="@color/tv_text_secondary"
-        android:textSize="@dimen/tv_status_text_size"
-        android:visibility="gone" />
-
-    <androidx.leanback.widget.VerticalGridView
-        android:id="@+id/home_grid"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:layout_marginTop="@dimen/tv_medium_gap"
-        android:clipChildren="false"
-        android:clipToPadding="false"
-        android:focusable="true"
-        android:paddingStart="@dimen/tv_content_padding_start"
-        android:paddingEnd="@dimen/tv_content_padding_end"
-        android:paddingBottom="@dimen/tv_page_padding_bottom" />
-</LinearLayout>
+<com.mooncast.app.tv.widget.HomeFocusHost xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/home_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/tv_cinema_deep">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:paddingTop="@dimen/tv_content_padding_top">
+        <LinearLayout android:id="@+id/home_header" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:orientation="vertical">
+            <LinearLayout android:id="@+id/home_modes" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="horizontal"
+                android:paddingStart="@dimen/tv_content_padding_start" android:paddingEnd="@dimen/tv_content_padding_end"/>
+            <LinearLayout android:id="@+id/home_media" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="horizontal"
+                android:layout_marginTop="@dimen/tv_discovery_filter_gap"
+                android:paddingStart="@dimen/tv_content_padding_start" android:paddingEnd="@dimen/tv_content_padding_end"/>
+            <LinearLayout android:id="@+id/home_options" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical"/>
+        </LinearLayout>
+        <TextView android:id="@+id/home_status" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingStart="@dimen/tv_content_padding_start"
+            android:paddingEnd="@dimen/tv_content_padding_end" android:textColor="@color/tv_text_secondary"
+            android:textSize="@dimen/tv_status_text_size" android:visibility="gone"/>
+        <androidx.leanback.widget.VerticalGridView android:id="@+id/home_grid"
+            android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:layout_marginTop="@dimen/tv_discovery_filter_gap"
+            android:clipChildren="true" android:clipToPadding="false" android:focusable="true"
+            android:paddingStart="@dimen/tv_content_padding_start" android:paddingEnd="@dimen/tv_content_padding_end"
+            android:paddingBottom="@dimen/tv_page_padding_bottom"/>
+    </LinearLayout>
+</com.mooncast.app.tv.widget.HomeFocusHost>
