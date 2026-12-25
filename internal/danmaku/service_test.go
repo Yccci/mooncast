@@ -7,10 +7,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"mooncast/internal/database"
 )
@@ -314,5 +317,84 @@ func TestConnectionRejectsInvalidResponsesAndDoesNotLeakToken(t *testing.T) {
 				t.Fatalf("unexpected result: %+v",result)
 			}
 		})
+	}
+}
+
+func TestDanmakuIgnoresGlobalSearchProxy(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+
+	var proxyCalls atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyCalls.Add(1)
+		http.Error(w, "search proxy cannot reach Docker service", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Reproduce PanSou's global proxy configuration without modifying the
+	// original transport or its shared connection pool.
+	original := http.DefaultTransport
+	global := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	http.DefaultTransport = global
+	defer func() {
+		http.DefaultTransport = original
+		global.CloseIdleConnections()
+	}()
+
+	var matches, comments atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v2/match":
+			matches.Add(1)
+			_, _ = io.WriteString(w, `{"success":true,"isMatched":true,"matches":[{"episodeId":23,"animeTitle":"测试","episodeTitle":"第23集"}]}`)
+		case "/api/v2/comment/23":
+			comments.Add(1)
+			_, _ = io.WriteString(w, `{"comments":[{"p":"1,1,16777215","m":"直连成功"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	if err := db.SetSettingsBatch(ctx, map[string]string{
+		settingEnabled: "1",
+		settingBase: upstream.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify the poisoned default transport really returns 502.
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("global client status = %d, want 502", resp.StatusCode)
+	}
+
+	svc := NewService(db, slog.Default())
+	defer svc.client.CloseIdleConnections()
+	if svc.client.Timeout != 30*time.Second {
+		t.Fatalf("timeout = %s, want 30s", svc.client.Timeout)
+	}
+	transport, ok := svc.client.Transport.(*http.Transport)
+	if !ok || transport == global || transport.Proxy != nil {
+		t.Fatal("danmaku client must use its own direct transport")
+	}
+	probe := svc.TestConnection(ctx, upstream.URL, "")
+	if !probe.OK || probe.HTTPStatus != 200 {
+		t.Fatalf("connection test: %+v", probe)
+	}
+	load := svc.Load(ctx, LoadRequest{FileName: "测试.S01E23.mkv"})
+	if !load.Matched || load.EpisodeID != 23 || load.Count != 1 {
+		t.Fatalf("load: %+v", load)
+	}
+	if proxyCalls.Load() != 1 || matches.Load() != 2 || comments.Load() != 1 {
+		t.Fatalf("unexpected routing: proxy=%d match=%d comment=%d", proxyCalls.Load(), matches.Load(), comments.Load())
 	}
 }

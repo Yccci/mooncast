@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"mooncast/internal/database"
+	"mooncast/internal/httpx"
 )
 
 const (
@@ -25,7 +26,7 @@ const (
 	settingToken   = "danmu_api_token"
 
 	maxComments    = 8000
-	defaultTimeout = 12 * time.Second
+	defaultTimeout = 30 * time.Second
 	commentJSONFmt = "json"
 	maxBodyBytes   = 32 << 20
 )
@@ -79,9 +80,12 @@ func NewService(db *database.DB, log *slog.Logger) *Service {
 	return &Service{
 		db:  db,
 		log: log,
-		client: &http.Client{
+		// PanSou modifies http.DefaultTransport.Proxy at runtime. A separate
+		// transport with no proxy keeps danmu-api reachable on the LAN and
+		// Docker service network, regardless of the search proxy settings.
+		client: httpx.NewClient(httpx.ClientOptions{
 			Timeout: defaultTimeout,
-		},
+		}),
 	}
 }
 
@@ -280,7 +284,7 @@ func (s *Service) TestConnection(ctx context.Context, base, token string) (resul
 		var ne net.Error
 		switch {
 		case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
-			result.Message = "连接或响应超时，请检查 Docker 网络、代理及弹幕服务"
+			result.Message = "连接或响应超时，请检查 Docker 网络及弹幕服务"
 		case errors.Is(err, context.Canceled):
 			result.Message = "测试已取消"
 		case errors.As(err, &dns):
@@ -292,11 +296,11 @@ func (s *Service) TestConnection(ctx context.Context, base, token string) (resul
 		case result.HTTPStatus == 404:
 			result.Message = "接口不存在，请检查服务地址、端口及 Token"
 		case result.HTTPStatus >= 300:
-			result.Message = fmt.Sprintf("弹幕接口返回 HTTP %d", result.HTTPStatus)
+			result.Message = "弹幕接口请求失败"
 		case result.HTTPStatus > 0:
 			result.Message = "服务已响应，但读取弹幕 JSON 失败"
 		default:
-			result.Message = "无法连接弹幕服务，请检查网络或代理"
+			result.Message = "无法直连弹幕服务，请检查网络及服务状态"
 		}
 		return
 	}

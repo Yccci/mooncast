@@ -1869,7 +1869,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   </div>
                 )}
                 <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] text-[var(--text-tertiary)]">由 MoonCast 服务端测试当前填写的地址，无需先保存。</span>
+                  <span className="text-[11px] text-[var(--text-tertiary)]">由 MoonCast 服务端直连测试（不使用搜片代理），无需先保存。</span>
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys || testingDanmu}>
                     {savingSys ? '保存中...' : '保存系统配置'}
                   </MacButton>
