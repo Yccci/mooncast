@@ -162,6 +162,8 @@ class TvSearchActivity : AppCompatActivity() {
                 rightPanel.layoutParams = it
             }
             findViewById<View>(R.id.search_page_heading).visibility = View.GONE
+        } else {
+            TvRail.bind(this, TvRail.TAB_SEARCH) { keyboard.focusFirstKey() }
         }
         resultCount = findViewById(R.id.search_result_count)
         chips = findViewById(R.id.search_source_chips)
@@ -255,7 +257,7 @@ class TvSearchActivity : AppCompatActivity() {
                 pendingAutoFocusResults = true
                 searchFor(initialKeyword)
             } else {
-                if (resultsOnly) refreshButton.requestFocus() else keyboard.focusFirstKey()
+                if (resultsOnly) refreshButton.requestFocus() else findViewById<View>(R.id.rail_search).requestFocus()
             }
         }
     }
@@ -1051,10 +1053,13 @@ class TvSearchActivity : AppCompatActivity() {
         showToast(getString(R.string.tv_preparing))
         lifecycleScope.launch {
             runCatching {
+                val known = if (resultsOnly) initialKeyword.ifBlank { effectiveKeyword } else TvHistoryTitles.clean(item.title, effectiveKeyword)
+                val poster = if (resultsOnly) initialPoster.ifBlank { TvTitleIndex.posterFor(known).orEmpty() }
+                    else TvTitleIndex.posterFor(known).orEmpty()
                 if (chosen != null && dirFiles.isNotEmpty()) {
-                    playSearchFile(this@TvSearchActivity, services.api, item, chosen, dirFiles)
+                    playSearchFile(this@TvSearchActivity, services.api, item, chosen, dirFiles, known, poster)
                 } else {
-                    playSearchItem(this@TvSearchActivity, services.api, item)
+                    playSearchItem(this@TvSearchActivity, services.api, item, known, poster)
                 }
             }.onFailure { err ->
                 if (err !is CancellationException) showToast("打开片源失败：${err.message}")
@@ -1068,6 +1073,7 @@ class TvSearchActivity : AppCompatActivity() {
             hideDirectory()
             return
         }
+        if (!resultsOnly && TvRail.focusCurrent(this, R.id.rail_search)) return
         super.onBackPressed()
     }
 

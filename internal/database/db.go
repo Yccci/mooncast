@@ -1804,6 +1804,7 @@ type WatchHistoryItem struct {
 	PositionSec float64 `json:"position_sec"`
 	DurationSec float64 `json:"duration_sec"`
 	UpdatedAt   int64   `json:"updated_at"`
+	DisplayTitle string `json:"display_title,omitempty"` // response-only, never stored
 }
 
 func (d *DB) UpsertWatchHistory(ctx context.Context, h *WatchHistoryItem) error {

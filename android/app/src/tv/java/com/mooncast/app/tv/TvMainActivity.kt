@@ -48,6 +48,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     private lateinit var history: TvHistoryFragment
 
     private var tabsReady = false
+    private var externalPageOpen = false
+    private var changingContent = false
     private var activeTab = TvRail.TAB_HOME
     private var pendingInitialTab = -1
     /** 本次启动自动订阅是否失败，用于配对页是否展开局域网推送。 */
@@ -91,14 +93,11 @@ class TvMainActivity : AppCompatActivity(), TvHost {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                // 返回键弹层级：非首页先回首页，首页再退出
-                if (activeTab != TvRail.TAB_HOME) {
-                    showHome()
-                    railHome.requestFocus()
-                } else if (tabsReady && home.returnToTop()) {
-                    // First Back from a poster/filter returns to discovery top.
-                } else if (tabsReady && !isInsideRail(currentFocus ?: railHome)) {
-                    railHome.requestFocus()
+                // Stay on the current page. Only Back from its navigation
+                // button exits the main screen.
+                if (tabsReady && !isInsideRail(currentFocus ?: fragmentHost)) {
+                    if (activeTab == TvRail.TAB_HOME) home.focusTop()
+                    railItems[activeTab].requestFocus()
                 } else {
                     finish()
                 }
@@ -168,6 +167,10 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         updateDialog.onResumeRetryInstall()
         if (!tabsReady) return
         highlightRail(activeTab)
+        if (externalPageOpen) {
+            externalPageOpen = false
+            railItems[activeTab].requestFocus()
+        }
         if (activeTab == TvRail.TAB_HISTORY) {
             history.reload(force = true)
         }
@@ -301,7 +304,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                 if (f === target) tx.show(f) else tx.hide(f)
             }
         }
-        tx.commitNowAllowingStateLoss()
+        changingContent = true
+        try { tx.commitNowAllowingStateLoss() } finally { changingContent = false }
         // 页面切换淡入 180ms：直接硬切会像"闪一下"，加一层缓入更像 MarcoMovie
         target.view?.let { view ->
             view.animate().cancel()
@@ -324,16 +328,20 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                     .scaleY(if (hasFocus) 1.04f else 1f)
                     .setDuration(120L)
                     .start()
+                if (hasFocus && tabsReady && !externalPageOpen && !changingContent && index != activeTab &&
+                    index in listOf(TvRail.TAB_HOME, TvRail.TAB_LIBRARY, TvRail.TAB_HISTORY)) {
+                    selectRail(index)
+                }
             }
             item.setOnKeyListener { _, keyCode, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        railItems[TvRail.adjacentTab(index, -1)].requestFocus()
+                        moveRail(index, -1)
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        railItems[TvRail.adjacentTab(index, 1)].requestFocus()
+                        moveRail(index, 1)
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -350,7 +358,17 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         }
     }
 
+    private fun moveRail(index: Int, direction: Int) {
+        if (!tabsReady || externalPageOpen) return
+        val target = TvRail.adjacentTab(index, direction)
+        railItems[target].requestFocus()
+        if (target != activeTab) selectRail(target)
+        if (!externalPageOpen) railItems[target].requestFocus()
+    }
+
     private fun selectRail(index: Int) {
+        if (!tabsReady || externalPageOpen || changingContent) return
+        if (index == activeTab) return
         when (index) {
             TvRail.TAB_HOME -> showHome()
             TvRail.TAB_LIBRARY -> showLibrary()
@@ -412,6 +430,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         // 只处理「回到内容页」的跳转，搜索/设置有自己的 Activity
         if (tab != TvRail.TAB_HOME && tab != TvRail.TAB_LIBRARY && tab != TvRail.TAB_HISTORY) return
         if (tabsReady) {
+            externalPageOpen = false
             selectRail(tab)
             railItems.getOrNull(tab)?.requestFocus()
         } else {
@@ -420,6 +439,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     }
 
     override fun openSearch(keyword: String) {
+        if (externalPageOpen) return
+        externalPageOpen = true
         highlightRail(TvRail.TAB_SEARCH)
         TvSearchActivity.start(this, keyword)
     }
@@ -429,6 +450,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     }
 
     override fun openSettings() {
+        if (externalPageOpen) return
+        externalPageOpen = true
         highlightRail(TvRail.TAB_SETTINGS)
         TvSettingsActivity.start(this)
     }

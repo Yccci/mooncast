@@ -631,7 +631,8 @@ class MoonCastApiClient(
         positionSec = o.optDouble("position_sec", 0.0),
         durationSec = o.optDouble("duration_sec", 0.0),
         updatedAt = o.optLong("updated_at", 0),
-        shareFid = o.optString("share_fid", "")
+        shareFid = o.optString("share_fid", ""),
+        displayTitle = o.optString("display_title", "")
     )
 
     private fun parseSavedPreviewFile(o: JSONObject): SavedPreviewFile = SavedPreviewFile(

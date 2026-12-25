@@ -44,7 +44,7 @@ class TvSettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_tv_settings)
         fadeInContent()
         applyTvInsets(findViewById(R.id.settings_root))
-        TvRail.bind(this, TvRail.TAB_SETTINGS)
+        TvRail.bind(this, TvRail.TAB_SETTINGS) { if (::lanBtn.isInitialized) lanBtn.requestFocus() }
 
         lineView = findViewById(R.id.settings_line)
         accountView = findViewById(R.id.settings_account)
@@ -98,7 +98,12 @@ class TvSettingsActivity : AppCompatActivity() {
         bindThreads()
         colorToneBtn.text = "MPV 色彩映射：${services.prefs.colorToneMode.label}"
         loadAccount()
-        lanBtn.requestFocus()
+        findViewById<View>(R.id.rail_settings).requestFocus()
+    }
+
+    override fun onBackPressed() {
+        if (TvRail.focusCurrent(this, R.id.rail_settings)) return
+        super.onBackPressed()
     }
 
     override fun onResume() {

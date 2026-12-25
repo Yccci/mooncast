@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.mooncast.app.R
 import com.mooncast.app.api.WatchHistoryItem
 import com.mooncast.app.tv.formatWatchProgress
+import com.mooncast.app.tv.TvHistoryTitles
 import com.mooncast.app.tv.loadTvPoster
 import com.mooncast.app.tv.widget.TvFocusCard
 
@@ -60,7 +61,7 @@ class TvContinueAdapter(
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = getItem(position)
-        holder.title.text = item.title
+        holder.title.text = TvHistoryTitles.display(item)
         val (progress, label) = formatWatchProgress(item.positionSec, item.durationSec)
         val ep = item.episodeName.trim()
         if (holder.progressLabel != null) {

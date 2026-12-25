@@ -73,7 +73,9 @@ internal fun pickShareVideos(
 }
 
 /** 搜片结果：preview/prepare 后秒进播放器，并把整套目录（分享里的所有视频）带过去。 */
-internal suspend fun playSearchItem(context: Context, api: MoonCastApiClient, item: SearchItem) {
+internal suspend fun playSearchItem(context: Context, api: MoonCastApiClient, item: SearchItem,
+    mediaTitle: String = TvHistoryTitles.clean(item.title), posterPath: String = ""
+) {
     // 先取目录判断剧集/电影，避免把多集剧集按 movie 建会话。
     val inspected = runCatching { api.inspectShare(item.url, item.password, timeoutSeconds = 60L) }
         .getOrNull().orEmpty()
@@ -81,7 +83,7 @@ internal suspend fun playSearchItem(context: Context, api: MoonCastApiClient, it
     val prepared = api.preparePreview(
         shareUrl = item.url,
         sharePwd = item.password,
-        titleHint = item.title,
+        titleHint = mediaTitle.ifBlank { item.title },
         mediaType = if (initialVideos.size > 1) "tv" else "movie",
         timeoutSeconds = 90L
     )
@@ -114,7 +116,8 @@ internal suspend fun playSearchItem(context: Context, api: MoonCastApiClient, it
         context,
         PlayerLaunchArgs(
             fid = prepared.primaryFid,
-            title = item.title.ifBlank { prepared.fileName },
+            title = mediaTitle.ifBlank { item.title.ifBlank { prepared.fileName } },
+            posterPath = posterPath,
             mode = "preview",
             mediaKey = "preview:${prepared.sessionId}",
             sessionId = prepared.sessionId,
@@ -134,12 +137,14 @@ internal suspend fun playSearchFile(
     api: MoonCastApiClient,
     item: SearchItem,
     chosen: ShareFileItem,
-    videos: List<ShareFileItem>
+    videos: List<ShareFileItem>,
+    mediaTitle: String = TvHistoryTitles.clean(item.title),
+    posterPath: String = ""
 ) {
     val prepared = api.preparePreview(
         shareUrl = item.url,
         sharePwd = item.password,
-        titleHint = item.title,
+        titleHint = mediaTitle.ifBlank { item.title },
         mediaType = if (videos.size > 1) "tv" else "movie",
         fileIds = listOf(chosen.fid),
         timeoutSeconds = 90L
@@ -159,7 +164,8 @@ internal suspend fun playSearchFile(
         context,
         PlayerLaunchArgs(
             fid = prepared.primaryFid,
-            title = item.title.ifBlank { chosen.fileName },
+            title = mediaTitle.ifBlank { item.title.ifBlank { chosen.fileName } },
+            posterPath = posterPath,
             mode = "preview",
             mediaKey = "preview:${prepared.sessionId}",
             sessionId = prepared.sessionId,
@@ -423,7 +429,7 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                         context,
                         PlayerLaunchArgs(
                             fid = activeFid,
-                            title = effHistory.title.ifBlank { history.title },
+                            title = TvHistoryTitles.display(history).ifBlank { effHistory.title },
                             mode = launchMode,
                             mediaKey = effHistory.mediaKey.ifBlank { history.mediaKey },
                             sessionId = sessionId,
@@ -463,7 +469,7 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
             val prepared = api.preparePreview(
                 shareUrl = fallbackShareUrl,
                 sharePwd = history.sharePwd,
-                titleHint = history.title,
+                titleHint = TvHistoryTitles.display(history),
                 mediaType = if (shareFiles.size > 1) "tv" else "movie",
                 fileIds = listOfNotNull(targetShareFid.takeIf { it.isNotBlank() }),
                 timeoutSeconds = 90L
@@ -502,7 +508,7 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                 context,
                 PlayerLaunchArgs(
                     fid = activeFid,
-                    title = history.title,
+                    title = TvHistoryTitles.display(history),
                     mode = "preview",
                     mediaKey = history.mediaKey,
                     sessionId = prepared.sessionId,
@@ -524,7 +530,7 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
         context,
         PlayerLaunchArgs(
             fid = history.quarkFid,
-            title = history.title,
+            title = TvHistoryTitles.display(history),
             mode = "library",
             mediaKey = history.mediaKey,
             posterPath = history.posterPath,

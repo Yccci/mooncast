@@ -29,7 +29,7 @@ object TvRail {
     }
 
     /** 高亮当前页对应的导航项，并让点击直接跳到目标页。 */
-    fun bind(activity: Activity, activeIndex: Int) {
+    fun bind(activity: Activity, activeIndex: Int, onEnterContent: (() -> Unit)? = null) {
         val items = listOf(
             R.id.rail_home,
             R.id.rail_library,
@@ -38,28 +38,43 @@ object TvRail {
             R.id.rail_settings
         ).map { activity.findViewById<View>(it) }
 
+        var switching = false
+        fun switchTo(index: Int) {
+            if (switching || index == activeIndex || activity.isFinishing) return
+            switching = true
+            open(activity, index)
+        }
         items.forEachIndexed { index, item ->
             item.isSelected = index == activeIndex
-            item.setOnClickListener { if (index != activeIndex) open(activity, index) }
+            item.setOnClickListener { switchTo(index) }
             item.setOnKeyListener { _, keyCode, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        items[adjacentTab(index, -1)].requestFocus()
+                        switchTo(adjacentTab(index, -1))
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        items[adjacentTab(index, 1)].requestFocus()
+                        switchTo(adjacentTab(index, 1))
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (index != activeIndex) open(activity, index)
+                        if (index == activeIndex) onEnterContent?.invoke() else switchTo(index)
                         true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (onEnterContent == null) false else { onEnterContent(); true }
                     }
                     else -> false
                 }
             }
         }
+    }
+
+    fun focusCurrent(activity: Activity, id: Int): Boolean {
+        val target = activity.findViewById<View>(id) ?: return false
+        if (!target.isShown || target.hasFocus()) return false
+        return target.requestFocus()
     }
 
     /** 跳到目标页；目标就是当前页时什么都不做。 */

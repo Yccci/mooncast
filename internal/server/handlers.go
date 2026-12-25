@@ -2001,6 +2001,19 @@ func (h *Handler) applyReplaceSource(w http.ResponseWriter, r *http.Request, sub
 
 // ---- Watch History & Skip Marks (User-Isolated) ----
 
+// History title normalization is presentation-only: preserve the original
+// title and all resume identifiers in the database.
+func historyDisplayTitle(item database.WatchHistoryItem) string {
+	if strings.HasPrefix(item.MediaKey, "lib:") || strings.HasPrefix(item.MediaKey, "library:") {
+		return item.Title
+	}
+	title, _ := scraper.ExtractTitleAndYear(item.Title, []string{item.EpisodeName})
+	if strings.TrimSpace(title) != "" {
+		return title
+	}
+	return item.Title
+}
+
 func (h *Handler) listHistory(w http.ResponseWriter, r *http.Request) {
 	claims := GetClaims(r.Context())
 	if mk := strings.TrimSpace(r.URL.Query().Get("media_key")); mk != "" {
@@ -2011,6 +2024,7 @@ func (h *Handler) listHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		if item != nil {
 			h.scheduleHistoryPosterRepair(claims.UserID, []database.WatchHistoryItem{*item})
+			item.DisplayTitle = historyDisplayTitle(*item)
 		}
 		writeJSON(w, http.StatusOK, item)
 		return
@@ -2024,6 +2038,9 @@ func (h *Handler) listHistory(w http.ResponseWriter, r *http.Request) {
 		items = []database.WatchHistoryItem{}
 	}
 	h.scheduleHistoryPosterRepair(claims.UserID, items)
+	for i := range items {
+		items[i].DisplayTitle = historyDisplayTitle(items[i])
+	}
 	writeJSON(w, http.StatusOK, items)
 }
 

@@ -100,7 +100,8 @@ data class WatchHistoryItem(
     val positionSec: Double,
     val durationSec: Double,
     val updatedAt: Long,
-    val shareFid: String = ""
+    val shareFid: String = "",
+    val displayTitle: String = ""
 )
 
 data class SearchItem(
