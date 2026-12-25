@@ -193,6 +193,12 @@ func (c *Client) doJSON(ctx context.Context, method, rawURL string, query url.Va
 }
 
 func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query url.Values, form url.Values, out any, requireCookie bool) ([]byte, error) {
+	return c.doJSONAuthWithDownloadHeaders(ctx, method, rawURL, query, form, out, requireCookie, clientUA, nil)
+}
+
+// doJSONAuthWithDownloadHeaders captures per-download credentials only for
+// internal use. Never persist response cookies in the account cookie.
+func (c *Client) doJSONAuthWithDownloadHeaders(ctx context.Context, method, rawURL string, query url.Values, form url.Values, out any, requireCookie bool, ua string, downloadHeaders *http.Header) ([]byte, error) {
 	if err := c.waitLimit(ctx); err != nil {
 		return nil, err
 	}
@@ -216,7 +222,7 @@ func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query ur
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err)
 	}
-	req.Header.Set("User-Agent", clientUA)
+	req.Header.Set("User-Agent", downloadUserAgent(ua))
 	req.Header.Set("Referer", referer+"/")
 	req.Header.Set("Origin", referer)
 	req.Header.Set("Accept", "application/json, text/plain, */*")
@@ -246,7 +252,38 @@ func (c *Client) doJSONAuth(ctx context.Context, method, rawURL string, query ur
 			return raw, domain.Errorf(domain.CodeDriverError, "115 接口返回异常")
 		}
 	}
+	if downloadHeaders != nil {
+		*downloadHeaders = mergeDownloadHeaders(req, resp.Cookies())
+	}
 	return raw, nil
+}
+
+// mergeDownloadHeaders keeps the exact playback UA and the per-request
+// cookies, including Set-Cookie values returned by the download API.
+func mergeDownloadHeaders(req *http.Request, responseCookies []*http.Cookie) http.Header {
+	headers := make(http.Header)
+	for _, name := range []string{"User-Agent", "Referer", "Origin"} {
+		if value := req.Header.Get(name); value != "" {
+			headers.Set(name, value)
+		}
+	}
+	cookies := make(map[string]*http.Cookie)
+	var order []string
+	for _, cookie := range append(req.Cookies(), responseCookies...) {
+		if cookie == nil || cookie.Name == "" {
+			continue
+		}
+		if _, ok := cookies[cookie.Name]; !ok {
+			order = append(order, cookie.Name)
+		}
+		cookies[cookie.Name] = cookie
+	}
+	dlReq := &http.Request{Header: headers}
+	for _, name := range order {
+		cookie := cookies[name]
+		dlReq.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	}
+	return headers
 }
 
 type apiEnvelope struct {

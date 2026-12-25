@@ -242,7 +242,13 @@ func (c *Client) ResolveDownload(ctx context.Context, fileID, ua string) (*domai
 // used by OpenList's 115 drivers. Only non-secret playback headers are returned.
 // Account cookies stay on the server; a CDN that requires them must fail closed.
 func (c *Client) ResolveNativeDownload(ctx context.Context, fileID string) (*domain.DownloadInfo, error) {
-	dl, err := c.resolveDownload(ctx, fileID, clientUA, true)
+	return c.ResolveNativeDownloadWithUA(ctx, fileID, "")
+}
+
+// ResolveNativeDownloadWithUA signs the link with the same UA the player uses.
+// Only the allowlisted non-secret headers may leave the server.
+func (c *Client) ResolveNativeDownloadWithUA(ctx context.Context, fileID, ua string) (*domain.DownloadInfo, error) {
+	dl, err := c.resolveDownload(ctx, fileID, downloadUserAgent(ua), true)
 	if err != nil {
 		return nil, err
 	}
@@ -262,8 +268,7 @@ func (c *Client) ResolveNativeDownload(ctx context.Context, fileID string) (*dom
 			direct.Headers.Set(key, value)
 		}
 	}
-	// The existing 115 API requests use clientUA. CDN requests must match.
-	direct.Headers.Set("User-Agent", clientUA)
+	// Preserve the actual download API UA; never copy Cookie or Set-Cookie.
 	return &direct, nil
 }
 
@@ -296,7 +301,8 @@ func (c *Client) resolveDownload(ctx context.Context, fileID, ua string, preferC
 		}
 	}
 	q := url.Values{"pickcode": {pc}}
-	raw, err := c.doJSON(ctx, http.MethodGet, webAPIBase+"/files/download", q, nil, nil)
+	var headers http.Header
+	raw, err := c.doJSONAuthWithDownloadHeaders(ctx, http.MethodGet, webAPIBase+"/files/download", q, nil, nil, true, ua, &headers)
 	if err != nil {
 		return nil, err
 	}
@@ -331,7 +337,7 @@ func (c *Client) resolveDownload(ctx context.Context, fileID, ua string, preferC
 	if size == 0 && info != nil {
 		size = info.Size
 	}
-	dl := c.downloadInfo(urls[0], ua, name, size)
+	dl := c.downloadInfo(urls[0], headers, name, size)
 	dl.Source = "files/download"
 	if preferChrome && chromeErr != nil {
 		dl.FallbackReason = "chrome/downurl:resolve_error"

@@ -462,3 +462,47 @@ func testClient(t *testing.T, mux *http.ServeMux) *Client {
 	}
 	return c
 }
+
+func TestDownloadHeadersUseClientUAAndResponseCookie(t *testing.T) {
+	const ua = "MoonCast Test Browser/159"
+	const fid = "10001"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/files/get_info", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"state":true,"data":[{"file_id":"10001","file_name":"s.mp4","file_size":12,"pick_code":"pc01"}]}`)
+	})
+	mux.HandleFunc("/app/chrome/downurl", func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != ua {
+			t.Errorf("chrome UA = %q, want %q", r.UserAgent(), ua)
+		}
+		_, _ = io.WriteString(w, `{"state":false,"error":"test fallback"}`)
+	})
+	mux.HandleFunc("/files/download", func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != ua {
+			t.Errorf("download UA = %q, want %q", r.UserAgent(), ua)
+		}
+		http.SetCookie(w, &http.Cookie{Name: "download_token", Value: "token", Path: "/", HttpOnly: true})
+		_, _ = io.WriteString(w, `{"state":true,"file_url":"https://cdn.115.com/a.mp4","file_name":"s.mp4","file_size":12}`)
+	})
+	c := testClient(t, mux)
+	originalCookie := c.CurrentCookie()
+	dl, err := c.ResolveDownload(context.Background(), fid, ua)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dl.Headers.Get("User-Agent") != ua ||
+		!strings.Contains(dl.Headers.Get("Cookie"), "download_token=token") ||
+		!strings.Contains(dl.Headers.Get("Cookie"), "UID=u") ||
+		strings.Contains(dl.Headers.Get("Cookie"), "HttpOnly") {
+		t.Fatal("internal download headers did not preserve UA and request-scoped cookies")
+	}
+	if c.CurrentCookie() != originalCookie {
+		t.Fatal("per-download response cookies must not mutate the account cookie")
+	}
+	direct, err := c.ResolveNativeDownloadWithUA(context.Background(), fid, ua)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if direct.Headers.Get("User-Agent") != ua || direct.Headers.Get("Cookie") != "" || direct.Headers.Get("Set-Cookie") != "" {
+		t.Fatal("direct links must preserve UA but not expose credentials")
+	}
+}

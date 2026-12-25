@@ -122,6 +122,7 @@ func Test115WebOriginalUsesDirect302WithoutNASProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	const fid = "3590377961104082381"
+	const ua = "Mozilla/5.0 MoonCast-Test-Browser/159"
 	const cdn = "https://cdn.115.com/episode.mkv?token=short-lived"
 	var chromeCalls, webCalls int
 	c.SetHTTPClient(&http.Client{Transport: pan115DirectTestTransport(func(r *http.Request) (*http.Response, error) {
@@ -130,9 +131,15 @@ func Test115WebOriginalUsesDirect302WithoutNASProxy(t *testing.T) {
 		case "/files/get_info":
 			body = `{"state":true,"data":[{"file_id":"3590377961104082381","file_name":"episode.mkv","file_size":1024,"pick_code":"pc01"}]}`
 		case "/app/chrome/downurl":
+			if r.UserAgent() != ua {
+				t.Errorf("chrome UA = %q, want %q", r.UserAgent(), ua)
+			}
 			chromeCalls++
 			body = `{"state":false,"error":"test Chrome resolver fallback"}`
 		case "/files/download":
+			if r.UserAgent() != ua {
+				t.Errorf("fallback UA = %q, want %q", r.UserAgent(), ua)
+			}
 			webCalls++
 			body = `{"state":true,"file_url":"` + cdn + `","file_name":"episode.mkv","file_size":1024}`
 		default:
@@ -148,6 +155,7 @@ func Test115WebOriginalUsesDirect302WithoutNASProxy(t *testing.T) {
 	p := NewPlayService(nil, nil)
 	p.SetPan115(c)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/302/"+fid+"?mode=original", nil)
+	req.Header.Set("User-Agent", ua)
 	rec := httptest.NewRecorder()
 	route, err := p.Serve302WithRoute(rec, req, fid, "", "original")
 	if err != nil {
@@ -155,6 +163,9 @@ func Test115WebOriginalUsesDirect302WithoutNASProxy(t *testing.T) {
 	}
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != cdn {
 		t.Fatalf("expected direct CDN redirect, status=%d location=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec.Header().Get("Set-Cookie") != "" || rec.Header().Get("Cookie") != "" {
+		t.Fatal("redirect must not expose account or download cookies")
 	}
 	if route.LinkKind != "直连" || route.Provider != "115" || route.Stage != "redirect_115" || route.TargetHost != "cdn.115.com" {
 		t.Fatalf("incorrect direct route diagnostics: %+v", route)

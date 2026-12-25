@@ -344,7 +344,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 			// Both native and web playback receive only a file-scoped CDN URL.
 			// The browser follows a short-lived 302; video bytes never pass through NAS.
 			var dlInfo *domain.DownloadInfo
-			dlInfo, dlErr = p.pan115.ResolveNativeDownload(ctx, fid)
+			dlInfo, dlErr = p.pan115.ResolveNativeDownloadWithUA(ctx, fid, ua)
 			if dlErr == nil && dlInfo != nil {
 				if fileName == "" && dlInfo.FileName != "" {
 					fileName = dlInfo.FileName
@@ -502,7 +502,7 @@ func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, 
 				return StreamRouteInfo{Provider: provider, Stage: "resolve_115"}, err
 			}
 			var err error
-			dl, err = p.pan115.ResolveNativeDownload(ctx, fid)
+			dl, err = p.pan115.ResolveNativeDownloadWithUA(ctx, fid, r.UserAgent())
 			if err != nil {
 				return StreamRouteInfo{Provider: provider, Stage: "resolve_115"}, sanitizeErrURL(err)
 			}

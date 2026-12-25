@@ -13,16 +13,14 @@ import (
 	"mooncast/internal/pan115/m115"
 )
 
-func (c *Client) downloadInfo(dl, ua, name string, size int64) *domain.DownloadInfo {
-	headers := http.Header{}
-	headers.Set("Cookie", c.CurrentCookie())
-	headers.Set("Referer", referer+"/")
-	headers.Set("Origin", referer)
-	playUA := clientUA
-	if strings.TrimSpace(ua) != "" && is115ClientUA(ua) {
-		playUA = ua
+func downloadUserAgent(ua string) string {
+	if strings.TrimSpace(ua) != "" {
+		return ua
 	}
-	headers.Set("User-Agent", playUA)
+	return clientUA
+}
+
+func (c *Client) downloadInfo(dl string, headers http.Header, name string, size int64) *domain.DownloadInfo {
 	return &domain.DownloadInfo{
 		URL:        dl,
 		Headers:    headers,
@@ -33,35 +31,20 @@ func (c *Client) downloadInfo(dl, ua, name string, size int64) *domain.DownloadI
 	}
 }
 
-func is115ClientUA(ua string) bool {
-	for _, marker := range []string{"115Browser", "115disk", "115Desktop", "115wangpan", "UDown"} {
-		if strings.Contains(ua, marker) {
-			return true
-		}
-	}
-	return false
-}
-
-func shareDownurlUA(ua string) string {
-	if is115ClientUA(ua) {
-		return ua
-	}
-	return ua115Browser
-}
-
-func (c *Client) postEncrypted(ctx context.Context, endpoint string, payload []byte, key m115.Key) ([]byte, error) {
+func (c *Client) postEncrypted(ctx context.Context, endpoint string, payload []byte, key m115.Key, ua string) ([]byte, http.Header, error) {
 	form := url.Values{"data": {m115.Encode(payload, key)}}
 	q := url.Values{"t": {strconv.FormatInt(time.Now().Unix(), 10)}}
 	var out struct {
 		apiEnvelope
 		Data flexString `json:"data"`
 	}
-	raw, err := c.doJSON(ctx, http.MethodPost, endpoint, q, form, &out)
+	var headers http.Header
+	raw, err := c.doJSONAuthWithDownloadHeaders(ctx, http.MethodPost, endpoint, q, form, &out, true, ua, &headers)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if cerr := c.checkEnvelope(raw, "115 取链失败"); cerr != nil {
-		return nil, cerr
+		return nil, nil, cerr
 	}
 	enc := strings.TrimSpace(string(out.Data))
 	if enc == "" {
@@ -72,13 +55,13 @@ func (c *Client) postEncrypted(ctx context.Context, endpoint string, payload []b
 		enc = strings.Trim(strings.TrimSpace(string(loose.Data)), `"`)
 	}
 	if enc == "" {
-		return nil, domain.Errorf(domain.CodeDriverError, "115 未返回下载数据")
+		return nil, nil, domain.Errorf(domain.CodeDriverError, "115 未返回下载数据")
 	}
 	decoded, err := m115.Decode(enc, key)
 	if err != nil {
-		return nil, domain.Errorf(domain.CodeDriverError, "115 下载数据解密失败")
+		return nil, nil, domain.Errorf(domain.CodeDriverError, "115 下载数据解密失败")
 	}
-	return decoded, nil
+	return decoded, headers, nil
 }
 
 func (c *Client) resolveChromeDownload(ctx context.Context, pickCode, ua string, info *domain.FileItem) (*domain.DownloadInfo, error) {
@@ -87,11 +70,7 @@ func (c *Client) resolveChromeDownload(ctx context.Context, pickCode, ua string,
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err)
 	}
-	playUA := clientUA
-	if strings.TrimSpace(ua) != "" {
-		playUA = ua
-	}
-	decoded, err := c.postEncrypted(ctx, proAPIBase+"/app/chrome/downurl", params, key)
+	decoded, headers, err := c.postEncrypted(ctx, proAPIBase+"/app/chrome/downurl", params, key, ua)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +91,7 @@ func (c *Client) resolveChromeDownload(ctx context.Context, pickCode, ua string,
 	if size == 0 {
 		size = meta.size
 	}
-	dl := c.downloadInfo(urls[0], playUA, name, size)
+	dl := c.downloadInfo(urls[0], headers, name, size)
 	dl.Source = "chrome/downurl"
 	return dl, nil
 }
@@ -134,7 +113,7 @@ func (c *Client) ResolveShareDownload(ctx context.Context, shareCode, receiveCod
 	if err != nil {
 		return nil, domain.Wrap(domain.CodeInternal, err)
 	}
-	decoded, err := c.postEncrypted(ctx, proAPIBase+"/app/share/downurl", params, key)
+	decoded, headers, err := c.postEncrypted(ctx, proAPIBase+"/app/share/downurl", params, key, ua)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +122,7 @@ func (c *Client) ResolveShareDownload(ctx context.Context, shareCode, receiveCod
 		return nil, domain.Errorf(domain.CodeDriverError, "115 未返回下载链接")
 	}
 	meta := extractFileMeta(parseRawJSON(decoded))
-	dl := c.downloadInfo(urls[0], shareDownurlUA(ua), meta.name, meta.size)
+	dl := c.downloadInfo(urls[0], headers, meta.name, meta.size)
 	dl.Source = "share/downurl"
 	return dl, nil
 }
