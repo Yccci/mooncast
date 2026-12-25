@@ -5,7 +5,6 @@ import {
   Play,
   Loader2,
   ChevronLeft,
-  SlidersHorizontal,
   Search,
   Clock,
   ChevronRight,
@@ -67,21 +66,34 @@ function isMovieFilter(mode: FilterMode) {
   return mode === 'movie' || mode === 'anime_movie' || mode === 'doc_movie';
 }
 
-function FilterSelect({ label, value, options, onChange, all = '全部' }: {
+type FilterOption = string | { value: string; label: string };
+
+function FilterRow({ label, value, options, onChange, all = true }: {
   label: string;
   value: string;
-  options: (string | { value: string; label: string })[];
+  options: readonly FilterOption[];
   onChange: (value: string) => void;
-  all?: string | false;
+  all?: boolean;
 }) {
+  const choices = all ? [{ value: '', label: '全部' }, ...options] : options;
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
-      {label}
-      <select value={value} onChange={e => onChange(e.target.value)} className="min-w-0 w-full rounded-lg subtle-chip px-2.5 py-2 text-[13px] text-[var(--text-primary)] outline-none cursor-pointer">
-        {all !== false && <option value="">{all}</option>}
-        {options.map(o => typeof o === 'string' ? <option key={o} value={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-    </label>
+    <div role="group" aria-label={label} className="flex min-w-0 items-start gap-2 sm:gap-3">
+      <span className="w-10 sm:w-12 shrink-0 py-1.5 text-[12px] font-medium text-[var(--text-tertiary)]">{label}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-x-1.5 gap-y-1 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible">
+        {choices.map(option => {
+          const item = typeof option === 'string' ? { value: option, label: option } : option;
+          const active = value === item.value;
+          return (
+            <button key={item.value} type="button" aria-pressed={active} onClick={() => onChange(item.value)}
+              className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] leading-5 cursor-pointer select-none transition-colors ${active
+                ? 'bg-[#2563EB]/10 text-[#2563EB] dark:bg-blue-400/15 dark:text-blue-300 font-semibold'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]'}`}>
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -108,7 +120,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [tabs, setTabs] = useState<DoubanTab[]>([]);
   const [activeTab, setActiveTab] = useState('tv_hot');
-  const [draftFilter, setDraftFilter] = useState<DiscoveryFilter>(() => defaultFilter('tv'));
   const [items, setItems] = useState<DoubanItem[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -264,13 +275,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const activeGroup = discoveryGroups.find(group => filtering
     ? group.id === filterGroup(activeTab.split('|')[1] || '')
     : group.tabs.some(t => t.id === activeTab));
-  const openFilters = () => {
-    if (!activeGroup || !FILTER_MODES[activeGroup.id] || filtering) return;
-    const next = defaultFilter(FILTER_MODES[activeGroup.id]);
-    setDraftFilter(next);
-    void switchCategory(filterId(next));
+  // Derive the selected filters from the actual request ID. This keeps the
+  // highlighted controls in sync with the result, including rapid clicks.
+  const mode = activeGroup ? FILTER_MODES[activeGroup.id] : undefined;
+  const filterParts = filtering ? activeTab.split('|') : [];
+  const currentFilter: DiscoveryFilter | null = mode
+    ? filtering
+      ? { mode: filterParts[1] as FilterMode, genre: filterParts[2] || '', region: filterParts[3] || '', year: filterParts[4] || '', sort: filterParts[5] || 'recommend', platform: filterParts[6] || '' }
+      : defaultFilter(mode)
+    : null;
+  const applyFilter = (patch: Partial<DiscoveryFilter>) => {
+    if (!currentFilter) return;
+    void switchCategory(filterId({ ...currentFilter, ...patch }));
   };
-  const patchFilter = (patch: Partial<DiscoveryFilter>) => setDraftFilter(prev => ({ ...prev, ...patch }));
+  const resetFilters = () => {
+    if (activeGroup) void switchCategory(activeGroup.tabs[0].id);
+  };
   const continueHistory = history.filter((h) => !isHistoryFinished(h));
   const showContinue = user.authenticated && continueHistory.length > 0;
   const posterGrid = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4';
@@ -356,8 +376,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
       {/* Recommendations */}
       <section ref={discoveryRef} aria-label="发现影视" className="min-w-0 space-y-3 scroll-mt-[61px]">
-        {/* Keep filters in context with the poster wall, below the 60px top navigation and its border. */}
-        <div className="sticky top-[61px] z-30 bg-[var(--bg-canvas)] pt-1 pb-2 space-y-2.5">
+        {/* Pin only the compact media-type navigation; the multi-row filters scroll normally. */}
+        <div className="sticky top-[61px] z-30 bg-[var(--bg-canvas)] pt-1 pb-1 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-[18px] font-semibold">发现影视</h2>
             <button type="button" onClick={onGoSearch} className="inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">
@@ -377,70 +397,50 @@ export const HomeView: React.FC<HomeViewProps> = ({
               );
             })}
           </div>
-          {activeGroup && (
-          <div aria-label="榜单分类" className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          {activeGroup.tabs.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => switchCategory(t.id)}
-                aria-pressed={active}
-                className={`relative px-3.5 py-1.5 rounded-full text-[13px] font-medium shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'text-white'
-                    : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="douban-cat-pill"
-                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
-                    className="absolute inset-0 rounded-full bg-gradient-to-b from-[#3B82F6] to-[#2563EB] shadow-sm shadow-blue-500/25"
-                  />
+        </div>
+        {activeGroup && (
+          <div aria-label="影视筛选" className="min-w-0 space-y-1.5 border-b border-[var(--border-hairline)] pb-3">
+            <FilterRow label="榜单" value={filtering ? 'recommend' : activeTab} all={false}
+              options={[...(mode ? [{ value: 'recommend', label: '综合推荐' }] : []), ...activeGroup.tabs.map(t => ({ value: t.id, label: t.name }))]}
+              onChange={id => {
+                if (id === 'recommend') {
+                  if (mode && !filtering) void switchCategory(filterId(defaultFilter(mode)));
+                } else {
+                  void switchCategory(id);
+                }
+              }} />
+            {currentFilter && (
+              <>
+                {(activeGroup.id === 'animation' || activeGroup.id === 'documentary') && (
+                  <FilterRow label="形式" value={currentFilter.mode} all={false}
+                    options={activeGroup.id === 'animation' ? [{value:'anime_tv',label:'番剧'},{value:'anime_movie',label:'动画电影'}] : [{value:'doc_tv',label:'纪录剧集'},{value:'doc_movie',label:'纪录电影'}]}
+                    onChange={value => applyFilter({ mode: value as FilterMode, genre: '', platform: '' })} />
                 )}
-                <span className="relative z-10 whitespace-nowrap">{t.name}</span>
-              </button>
-            );
-          })}
-            {FILTER_MODES[activeGroup.id] && (
-              <button type="button" onClick={openFilters} aria-pressed={filtering}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium shrink-0 cursor-pointer ${filtering ? 'bg-[#2563EB] text-white' : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)]'}`}>
-                <SlidersHorizontal className="w-3.5 h-3.5" /> 分类筛选
-              </button>
+                {FILTER_GENRES[currentFilter.mode] && (
+                  <FilterRow label="类型" value={currentFilter.genre} options={FILTER_GENRES[currentFilter.mode] || []}
+                    onChange={genre => applyFilter({ genre })} />
+                )}
+                <FilterRow label="地区" value={currentFilter.region} options={FILTER_REGIONS}
+                  onChange={region => applyFilter({ region })} />
+                <FilterRow label="年代" value={currentFilter.year} options={FILTER_YEARS}
+                  onChange={year => applyFilter({ year })} />
+                {!isMovieFilter(currentFilter.mode) && (
+                  <FilterRow label="平台" value={currentFilter.platform} options={FILTER_PLATFORMS}
+                    onChange={platform => applyFilter({ platform })} />
+                )}
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <FilterRow label="排序" value={filtering ? currentFilter.sort : ''} all={false}
+                      options={[{value:'recommend',label:'综合热度'},{value:'time',label:'最新上映'},{value:'rank',label:'高分优先'}]}
+                      onChange={sort => applyFilter({ sort })} />
+                  </div>
+                  {filtering && (
+                    <button type="button" onClick={resetFilters} className="shrink-0 px-2 py-1.5 text-[12px] leading-5 text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">重置筛选</button>
+                  )}
+                </div>
+              </>
             )}
           </div>
-          )}
-        </div>
-        {filtering && activeGroup && (
-          <form onSubmit={e => { e.preventDefault(); void switchCategory(filterId(draftFilter)); }} className="bento-card rounded-xl p-3 space-y-3">
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-              {(activeGroup.id === 'animation' || activeGroup.id === 'documentary') && (
-                <FilterSelect label="形式" value={draftFilter.mode} all={false}
-                  options={activeGroup.id === 'animation' ? [{value:'anime_tv',label:'番剧'},{value:'anime_movie',label:'动画电影'}] : [{value:'doc_tv',label:'纪录剧集'},{value:'doc_movie',label:'纪录电影'}]}
-                  onChange={mode => patchFilter({ mode: mode as FilterMode, genre: '', platform: '' })} />
-              )}
-              {FILTER_GENRES[draftFilter.mode] && (
-                <FilterSelect label="类型" value={draftFilter.genre} options={FILTER_GENRES[draftFilter.mode] || []} onChange={genre => patchFilter({ genre })} />
-              )}
-              <FilterSelect label="地区" value={draftFilter.region} options={FILTER_REGIONS} onChange={region => patchFilter({ region })} />
-              <FilterSelect label="年代" value={draftFilter.year} options={FILTER_YEARS} onChange={year => patchFilter({ year })} />
-              {!isMovieFilter(draftFilter.mode) && (
-                <FilterSelect label="平台" value={draftFilter.platform} options={FILTER_PLATFORMS} onChange={platform => patchFilter({ platform })} />
-              )}
-              <FilterSelect label="排序" value={draftFilter.sort} all={false}
-                options={[{value:'recommend',label:'综合热度'},{value:'time',label:'最新上映'},{value:'rank',label:'高分优先'}]}
-                onChange={sort => patchFilter({ sort })} />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[var(--text-tertiary)]">豆瓣分类推荐 · 可组合筛选</span>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => setDraftFilter(defaultFilter(FILTER_MODES[activeGroup.id]))} className="subtle-chip subtle-chip-hover px-3 py-1.5 rounded-lg text-[12px] cursor-pointer">重置</button>
-                <button type="submit" className="bg-[#2563EB] text-white px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer">应用筛选</button>
-              </div>
-            </div>
-          </form>
         )}
         {/* Poster Wall Grid */}
         {loading ? (
