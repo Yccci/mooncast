@@ -1,6 +1,10 @@
 package com.mooncast.app.tv
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.os.Bundle
+import android.view.animation.DecelerateInterpolator
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -29,11 +33,13 @@ class TvHomeFragment : Fragment() {
     private lateinit var header: View
     private lateinit var root: HomeFocusHost
     private var headerCollapsed = false
+    private var headerFullHeight = 0
+    private var headerAnimator: ValueAnimator? = null
     private lateinit var grid: VerticalGridView
     private lateinit var status: TextView
     private var tabs: List<DoubanTab> = emptyList()
     private var group = "tv"
-    private var filtering = true
+    private var filtering = false
     private val filters = mutableMapOf<String, TvDiscoveryFilter>()
     private val boards = mutableMapOf<String, String>()
     private val results = mutableListOf<DoubanItem>()
@@ -54,6 +60,7 @@ class TvHomeFragment : Fragment() {
         root = view as HomeFocusHost
         header = view.findViewById(R.id.home_header)
         headerCollapsed = false
+        headerFullHeight = 0
         root.onVerticalKey = { down -> handleVertical(down) }
         modes = view.findViewById(R.id.home_modes)
         media = view.findViewById(R.id.home_media)
@@ -64,10 +71,11 @@ class TvHomeFragment : Fragment() {
             resources.getDimensionPixelSize(R.dimen.tv_home_poster_width),
             resources.getDimensionPixelSize(R.dimen.tv_grid_gap),
             resources.getInteger(R.integer.tv_library_columns), clipOverflow = true)
+        grid.setHasFixedSize(false)
         grid.adapter = adapter
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                if (dy > 0 && grid.selectedPosition >= TvFocus.columnCount(grid, 1)) setHeaderCollapsed(true)
+                if (dy > 0 && grid.hasFocus() && grid.selectedPosition >= TvFocus.columnCount(grid, 1)) setHeaderCollapsed(true)
                 if (dy > 0 && !loading && hasMore && grid.selectedPosition >= adapter.itemCount - 8) loadPage(false)
             }
         })
@@ -112,7 +120,7 @@ class TvHomeFragment : Fragment() {
         (0 until options.childCount).mapNotNull { options.getChildAt(it).findViewWithTag<LinearLayout>("choices") }
 
     private fun renderControls(focusRow: String? = null, focusValue: String? = null) {
-        chipRow(modes, listOf("filter" to "分类筛选", "board" to "热门榜单"), if (filtering) "filter" else "board") { value ->
+        chipRow(modes, listOf("board" to "热门榜单", "filter" to "分类筛选"), if (filtering) "filter" else "board") { value ->
             if (filtering != (value == "filter")) {
                 filtering = value == "filter"
                 renderControls("mode", value)
@@ -205,17 +213,66 @@ class TvHomeFragment : Fragment() {
         return target?.requestFocus() == true
     }
 
-    private fun setHeaderCollapsed(collapsed: Boolean) {
-        if (headerCollapsed == collapsed) return
-        // Only the discovery filters scroll out; the Activity navigation stays.
-        headerCollapsed = collapsed
+    private fun cancelHeaderAnimation() {
+        headerAnimator?.removeAllListeners()
+        headerAnimator?.removeAllUpdateListeners()
+        headerAnimator?.cancel()
+        headerAnimator = null
+    }
+
+    private fun finishHeaderLayout(collapsed: Boolean) {
+        header.layoutParams = header.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }
         header.visibility = if (collapsed) View.GONE else View.VISIBLE
+        header.alpha = 1f
+    }
+
+    private fun setHeaderCollapsed(collapsed: Boolean, animate: Boolean = true) {
+        if (headerCollapsed == collapsed && (animate || headerAnimator == null)) return
+        val from = when {
+            header.visibility != View.VISIBLE -> 0
+            header.layoutParams.height >= 0 -> header.layoutParams.height
+            else -> header.height
+        }
+        if (header.visibility == View.VISIBLE && header.layoutParams.height == ViewGroup.LayoutParams.WRAP_CONTENT && from > 0) {
+            headerFullHeight = from
+        }
+        cancelHeaderAnimation()
+        headerCollapsed = collapsed
+        if (!animate || headerFullHeight <= 0) {
+            finishHeaderLayout(collapsed)
+            return
+        }
+        val to = if (collapsed) 0 else headerFullHeight
+        if (from == to) {
+            finishHeaderLayout(collapsed)
+            return
+        }
+        // Animate only when crossing the header/grid boundary. Ordinary row
+        // navigation is handled by Leanback's selection-aware smooth scroller.
+        header.layoutParams = header.layoutParams.apply { height = from }
+        header.visibility = View.VISIBLE
+        headerAnimator = ValueAnimator.ofInt(from, to).apply {
+            duration = 180L
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener { animation ->
+                val height = animation.animatedValue as Int
+                header.layoutParams = header.layoutParams.apply { this.height = height }
+                header.alpha = (height.toFloat() / headerFullHeight).coerceIn(0f, 1f)
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    headerAnimator = null
+                    finishHeaderLayout(collapsed)
+                }
+            })
+            start()
+        }
     }
 
     fun focusTop(): Boolean {
         if (view == null || !::grid.isInitialized) return false
-        setHeaderCollapsed(false)
         grid.stopScroll()
+        setHeaderCollapsed(false, animate = false)
         if (adapter.itemCount > 0) grid.setSelectedPosition(0)
         return focusChip(modes)
     }
@@ -230,14 +287,32 @@ class TvHomeFragment : Fragment() {
         val cols = TvFocus.columnCount(grid, 1)
         val rows = listOf(modes, media) + filterRows().filter { it.childCount > 0 }
         if (grid.hasFocus()) {
-            val pos = grid.focusedChild?.let { grid.getChildAdapterPosition(it) } ?: grid.selectedPosition
+            val focused = grid.focusedChild?.let { grid.getChildAdapterPosition(it) } ?: RecyclerView.NO_POSITION
+            val pos = if (grid.scrollState != RecyclerView.SCROLL_STATE_IDLE && grid.selectedPosition in 0 until adapter.itemCount) {
+                grid.selectedPosition
+            } else if (focused >= 0) focused else grid.selectedPosition
+            if (pos < 0) return true
             if (!down && pos < cols) {
+                grid.stopScroll()
                 setHeaderCollapsed(false)
-                focusChip(rows.last())
+                if (!focusChip(rows.last())) {
+                    setHeaderCollapsed(false, animate = false)
+                    focusChip(rows.last())
+                }
                 return true
             }
-            if (down && pos + cols < adapter.itemCount) setHeaderCollapsed(true)
-            if (TvFocus.stepRow(grid, cols, if (down) 1 else -1)) return true
+            val last = adapter.itemCount - 1
+            val target = if (down) {
+                if (pos / cols < last / cols) (pos + cols).coerceAtMost(last) else pos
+            } else (pos - cols).coerceAtLeast(0)
+            if (target != pos) {
+                if (down) setHeaderCollapsed(true)
+                // Update the Leanback selection itself, instead of jumping
+                // RecyclerView and polling for the next ViewHolder.
+                grid.setSelectedPositionSmooth(target)
+                if (down && hasMore && !loading && target >= last - cols) loadPage(false)
+                return true
+            }
             if (down && hasMore && !loading) loadPage(false)
             return true
         }
@@ -249,7 +324,7 @@ class TvHomeFragment : Fragment() {
         if (down && adapter.itemCount > 0) {
             // On low-resolution TVs the complete filter panel can leave
             // less than a poster of viewport; expand the wall on entry.
-            if (grid.height < resources.getDimensionPixelSize(R.dimen.tv_home_poster_height)) setHeaderCollapsed(true)
+            if (grid.height < resources.getDimensionPixelSize(R.dimen.tv_home_poster_height)) setHeaderCollapsed(true, animate = false)
             grid.setSelectedPosition(0)
             grid.requestFocus()
             grid.post { grid.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
@@ -292,7 +367,8 @@ class TvHomeFragment : Fragment() {
         val id = queryId() ?: run { showStatus("暂无可用榜单", false); return }
         if (!reset && (loading || !hasMore)) return
         if (reset) {
-            setHeaderCollapsed(false)
+            grid.stopScroll()
+            setHeaderCollapsed(false, animate = false)
             generation++
             request?.cancel()
             page = 0
@@ -303,7 +379,9 @@ class TvHomeFragment : Fragment() {
         val gen = generation
         val targetPage = page + 1
         loading = true
-        showStatus(if (reset) "正在加载影视…" else "加载更多…", false)
+        // Do not insert a new status row during pagination: it shifts the
+        // viewport while a remote-control smooth scroll is still in progress.
+        if (reset) showStatus("正在加载影视…", false)
         request = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val response = host.services.api.doubanCategoryPage(id, targetPage)
@@ -322,7 +400,10 @@ class TvHomeFragment : Fragment() {
                 else status.visibility = View.GONE
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) {
-                if (gen == generation && view != null) showStatus(e.message ?: "加载失败", true)
+                if (gen == generation && view != null) {
+                    if (reset) showStatus(e.message ?: "加载失败", true)
+                    else requireContext().tvToast(e.message ?: "加载更多失败，请按下键重试")
+                }
             } finally { if (gen == generation) loading = false }
         }
     }
@@ -338,6 +419,8 @@ class TvHomeFragment : Fragment() {
     override fun onDestroyView() {
         generation++
         request?.cancel()
+        cancelHeaderAnimation()
+        grid.stopScroll()
         root.onVerticalKey = null
         grid.adapter = null
         super.onDestroyView()

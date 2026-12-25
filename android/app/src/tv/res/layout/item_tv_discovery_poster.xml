@@ -61,6 +61,25 @@
                 android:visibility="gone"
                 tools:text="更新至12集"
                 tools:visibility="visible" />
+            <TextView
+                android:id="@+id/poster_meta"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|bottom"
+                android:layout_margin="@dimen/tv_card_inner_gap"
+                android:background="@drawable/bg_tv_badge_year"
+                android:paddingStart="@dimen/tv_badge_padding_h"
+                android:paddingEnd="@dimen/tv_badge_padding_h"
+                android:paddingTop="@dimen/tv_badge_padding_v"
+                android:paddingBottom="@dimen/tv_badge_padding_v"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/tv_white"
+                android:textSize="@dimen/tv_discovery_badge_size"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:text="2026"
+                tools:visibility="visible" />
         </FrameLayout>
 
         <TextView
@@ -77,16 +96,5 @@
             android:textColor="@color/tv_text"
             android:textSize="@dimen/tv_discovery_title_size"
             tools:text="影片标题" />
-
-        <TextView
-            android:id="@+id/poster_meta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_card_inner_gap"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:textColor="@color/tv_text_secondary"
-            android:textSize="@dimen/tv_discovery_meta_size"
-            tools:text="2024 · 电影" />
     </LinearLayout>
 </com.mooncast.app.tv.widget.TvFocusCard>

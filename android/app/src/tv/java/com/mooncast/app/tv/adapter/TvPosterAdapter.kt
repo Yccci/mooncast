@@ -55,6 +55,9 @@ class TvPosterAdapter(
         val item = getItem(position)
         holder.title.text = item.title
         holder.meta.text = item.subtitle
+        if (layoutRes == R.layout.item_tv_discovery_poster) {
+            holder.meta.visibility = if (item.subtitle.isBlank()) View.GONE else View.VISIBLE
+        }
         holder.image.loadTvPoster(item.imageUrl)
         val rating = ratingText(item.rating)
         if (rating.isBlank()) {
@@ -73,9 +76,9 @@ class TvPosterAdapter(
         // 焦点联动：片名由灰转白、角标提亮、副标题轻轻上浮（MarcoMovie 的海报卡就是这么做的）
         (holder.itemView as? TvFocusCard)?.onFocusProgress = { p ->
             holder.title.setTextColor(TvColor.lerp(TITLE_IDLE, TITLE_FOCUSED, p))
-            holder.meta.alpha = 0.74f + 0.26f * p
+            holder.meta.alpha = if (layoutRes == R.layout.item_tv_discovery_poster) 1f else 0.74f + 0.26f * p
             holder.badge.alpha = 0.82f + 0.18f * p
-            holder.meta.translationY = -META_LIFT_DP * p * holder.meta.resources.displayMetrics.density
+            holder.meta.translationY = if (layoutRes == R.layout.item_tv_discovery_poster) 0f else -META_LIFT_DP * p * holder.meta.resources.displayMetrics.density
         }
         holder.itemView.setOnClickListener {
             val pos = holder.bindingAdapterPosition
