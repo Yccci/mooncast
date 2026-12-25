@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: '选择构建平台（新 VERSION 强制全平台）'
+        description: '选择构建平台（新 VERSION 强制所有已启用平台）'
         type: choice
         default: all
-        options: [all, android, desktop, windows, macos, server, fnos]
+        options: [all, android, server, fnos]
 
 permissions:
   contents: write
@@ -25,8 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.plan.outputs.android }}
-      windows: ${{ steps.plan.outputs.windows }}
-      macos: ${{ steps.plan.outputs.macos }}
       server: ${{ steps.plan.outputs.server }}
       fnos: ${{ steps.plan.outputs.fnos }}
       version: ${{ steps.plan.outputs.version }}
@@ -181,218 +179,6 @@ jobs:
           overwrite: true
           retention-days: 3
 
-  windows:
-    needs: changes
-    if: needs.changes.outputs.windows == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Resolve version & build metadata
-        id: resolve
-        shell: bash
-        env:
-          INPUT_VERSION: ""
-        run: |
-          set -euo pipefail
-          V="${INPUT_VERSION:-}"
-          if [ -z "$V" ]; then
-            V="$(tr -d ' \r\n' < VERSION)"
-          fi
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
-          BASE_V="${V%%-*}"
-          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE_V"
-          VERSION_CODE="$((${V_MAJ:-0} * 100000 + ${V_MIN:-0} * 1000 + ${V_PAT:-0}))"
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "tag=v$V" >> "$GITHUB_OUTPUT"
-          if [ "${{ github.run_number }}" -gt 0 ]; then
-            VERSION_CODE=$((1000000 + ${{ github.run_number }}))
-          fi
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri -> target
-          shared-key: "desktop-windows"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: desktop/package-lock.json
-
-      - name: Fetch mpv Windows Sidecar
-        shell: pwsh
-        run: ./desktop/scripts/fetch-mpv.ps1
-
-      - name: Smoke test mooncast_osc.lua with bundled mpv
-        shell: pwsh
-        run: |
-          $mpv = "desktop/binaries/mpv-x86_64-pc-windows-msvc.exe"
-          $script = "desktop/binaries/resources/scripts/mooncast_osc.lua"
-          $out = & $mpv --no-config --load-scripts=no --osc=no --vo=null --ao=null --frames=1 `
-            --msg-level=all=warn,mooncast_osc=info `
-            "--script=$script" "av://lavfi:color=c=black:s=640x360:d=0.1" 2>&1 | Out-String
-          Write-Host $out
-          if ($out -match "Lua error|render error|stack traceback") {
-            throw "mooncast_osc.lua failed mpv smoke test!"
-          }
-
-      - name: Run Rust unit tests (release profile)
-        working-directory: desktop/src-tauri
-        env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
-          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
-          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
-          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
-        run: cargo test --release
-
-      - name: Build Windows NSIS installer
-        working-directory: desktop
-        shell: pwsh
-        env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
-          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
-          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
-          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
-        run: |
-          if (Test-Path package-lock.json) { npm ci } else { npm install }
-          npx tauri build --bundles nsis --config src-tauri/tauri.bundle.json
-
-      - name: Collect Windows artifact
-        shell: pwsh
-        run: |
-          $v = "${{ steps.resolve.outputs.version }}"
-          New-Item -ItemType Directory -Force -Path windows-assets | Out-Null
-          $exe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis" -Filter "*.exe" | Select-Object -First 1
-          if (-not $exe) { throw "NSIS installer not found" }
-          Copy-Item -Force $exe.FullName "windows-assets/mooncast-windows-x64-v$v-setup.exe"
-
-      - name: Upload Windows Build Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-build-v${{ steps.resolve.outputs.version }}
-          path: windows-assets/*
-          overwrite: true
-          retention-days: 3
-
-  macos:
-    needs: changes
-    if: needs.changes.outputs.macos == 'true'
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Resolve version & build metadata
-        id: resolve
-        shell: bash
-        env:
-          INPUT_VERSION: ""
-        run: |
-          set -euo pipefail
-          V="${INPUT_VERSION:-}"
-          if [ -z "$V" ]; then
-            V="$(tr -d ' \r\n' < VERSION)"
-          fi
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid VERSION"; exit 1; }
-          BASE_V="${V%%-*}"
-          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "$BASE_V"
-          VERSION_CODE="$((${V_MAJ:-0} * 100000 + ${V_MIN:-0} * 1000 + ${V_PAT:-0}))"
-          echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "tag=v$V" >> "$GITHUB_OUTPUT"
-          if [ "${{ github.run_number }}" -gt 0 ]; then
-            VERSION_CODE=$((1000000 + ${{ github.run_number }}))
-          fi
-          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri -> target
-          shared-key: "desktop-macos"
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: desktop/package-lock.json
-
-      - name: Prepare self-contained mpv Sidecar
-        run: |
-          chmod +x desktop/scripts/fetch-mpv-macos.sh
-          ./desktop/scripts/fetch-mpv-macos.sh aarch64-apple-darwin
-
-      - name: Smoke test mooncast_osc.lua with bundled mpv
-        run: |
-          set -euo pipefail
-          MPV_BIN="desktop/binaries/mpv-aarch64-apple-darwin"
-          OUT="$("$MPV_BIN" --no-config --load-scripts=no --osc=no --vo=null --ao=null --frames=1 \
-            --msg-level=all=warn,mooncast_osc=info \
-            --script="desktop/binaries/resources/scripts/mooncast_osc.lua" \
-            "av://lavfi:color=c=black:s=640x360:d=0.1" 2>&1 || true)"
-          echo "$OUT"
-          if echo "$OUT" | grep -Eq "Lua error|render error|stack traceback"; then
-            echo "ERROR: mooncast_osc.lua failed mpv smoke test!" >&2
-            exit 1
-          fi
-
-      - name: Run Rust unit tests
-        working-directory: desktop/src-tauri
-        env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
-          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
-          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
-          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
-        run: cargo test
-
-      - name: Build macOS ARM64 DMG
-        working-directory: desktop
-        env:
-          MOONCAST_DEFAULT_SUB_URL: ${{ secrets.MOONCAST_DEFAULT_SUB_URL || 'https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json' }}
-          MOONCAST_DEFAULT_UPDATE_URL: https://github.com/Yccci/mooncast/releases/latest/download/version.json
-          MOONCAST_VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
-          MOONCAST_VERSION_NAME: ${{ steps.resolve.outputs.version }}
-        run: |
-          set -euo pipefail
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
-          npx tauri build --target aarch64-apple-darwin --bundles app --config src-tauri/tauri.bundle.macos.json
-          APP_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/MoonCast.app"
-          FW_COUNT="$(find "${APP_DIR}/Contents/Frameworks" -maxdepth 1 -name '*.dylib' | wc -l | tr -d ' ')"
-          test "${FW_COUNT}" -gt 0
-          codesign --force --deep --sign - "${APP_DIR}"
-          codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
-          V="${{ steps.resolve.outputs.version }}"
-          DMG_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
-          STAGE_DIR="src-tauri/target/aarch64-apple-darwin/release/bundle/dmg-stage"
-          rm -rf "${STAGE_DIR}" && mkdir -p "${STAGE_DIR}" "${DMG_DIR}"
-          cp -R "${APP_DIR}" "${STAGE_DIR}/MoonCast.app"
-          ln -s /Applications "${STAGE_DIR}/Applications"
-          hdiutil create -volname "MoonCast" -srcfolder "${STAGE_DIR}" -ov -format UDZO "${DMG_DIR}/MoonCast_${V}_aarch64.dmg"
-
-      - name: Collect macOS DMG
-        run: |
-          set -euo pipefail
-          V="${{ steps.resolve.outputs.version }}"
-          mkdir -p macos-assets
-          DMG_SRC="$(find desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -n1)"
-          test -n "$DMG_SRC"
-          cp -v "$DMG_SRC" "macos-assets/mooncast-macos-arm64-v${V}.dmg"
-
-      - name: Upload macOS Build Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: macos-build-v${{ steps.resolve.outputs.version }}
-          path: macos-assets/*
-          overwrite: true
-          retention-days: 3
-
   server:
     needs: changes
     if: needs.changes.outputs.server == 'true'
@@ -529,14 +315,13 @@ jobs:
             ${{ steps.image.outputs.name }}:latest
 
   publish:
-    needs: [changes, android, windows, macos, server, fnos, build_docker]
+    needs: [changes, android, server, fnos, build_docker]
     if: >-
       ${{ always() && !cancelled() && needs.changes.result == 'success' &&
-      (needs.android.result == 'success' || needs.windows.result == 'success' ||
-      needs.macos.result == 'success' || (needs.server.result == 'success' && needs.build_docker.result == 'success')) &&
+      (needs.android.result == 'success' || (needs.server.result == 'success' && needs.build_docker.result == 'success')) &&
       (needs.changes.outputs.new_release != 'true' ||
-      (needs.android.result == 'success' && needs.windows.result == 'success' &&
-      needs.macos.result == 'success' && needs.server.result == 'success' && needs.fnos.result == 'success' && needs.build_docker.result == 'success')) }}
+      (needs.android.result == 'success' && needs.server.result == 'success' &&
+      needs.fnos.result == 'success' && needs.build_docker.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -549,8 +334,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID: ${{ needs.android.result }}
-          WINDOWS: ${{ needs.windows.result }}
-          MACOS: ${{ needs.macos.result }}
           SERVER: ${{ needs.server.result }}
           FNOS: ${{ needs.fnos.result }}
           DOCKER: ${{ needs.build_docker.result }}

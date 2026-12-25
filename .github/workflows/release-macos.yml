@@ -29,6 +29,8 @@ permissions:
 
 jobs:
   build_macos:
+    # Desktop releases are intentionally paused. Keep the recipe for future re-enable.
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 40
     steps:

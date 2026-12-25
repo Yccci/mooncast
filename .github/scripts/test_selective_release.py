@@ -3,7 +3,8 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from selective_release import affected, merge, names, platform_baseline
+from selective_release import ACTIVE_GROUPS, affected, merge, names, platform_baseline, selected_release_groups
+from unittest.mock import patch
 
 
 class SelectiveReleaseTests(unittest.TestCase):
@@ -13,12 +14,18 @@ class SelectiveReleaseTests(unittest.TestCase):
         self.assertTrue(affected("android/app/build.gradle.kts", "android"))
         self.assertTrue(affected("web/src/api.ts", "server"))
         self.assertTrue(affected("internal/updater/source.go", "server"))
-        self.assertTrue(affected("desktop/package.json", "windows"))
-        self.assertTrue(affected("desktop/package.json", "macos"))
-        for group in ("android", "windows", "macos", "server", "fnos"):
+        self.assertFalse(affected("desktop/package.json", "windows"))
+        self.assertFalse(affected("desktop/package.json", "macos"))
+        for group in ACTIVE_GROUPS:
+            self.assertFalse(affected("desktop/package.json", group))
             self.assertTrue(affected("VERSION", group))
             self.assertFalse(affected("README.md", group))
             self.assertFalse(affected("docs/guide.md", group))
+
+    def test_disabled_desktop_builds_never_publish(self):
+        self.assertEqual(set(ACTIVE_GROUPS), {"android", "server", "fnos"})
+        with patch.dict(os.environ, {g.upper(): "success" for g in ("android", "windows", "macos", "server", "fnos")}, clear=True):
+            self.assertEqual(set(selected_release_groups()), set(ACTIVE_GROUPS))
 
     def test_partial_build_preserves_server_and_desktop(self):
         old = Path.cwd()
@@ -40,6 +47,13 @@ class SelectiveReleaseTests(unittest.TestCase):
                     for name in names(v)["fnos"].values()))
                 first, _ = merge(v, {}, {}, ["android", "windows", "macos", "server", "fnos"],
                                  root, 10, "a" * 40, "Yccci/mooncast")
+                # A new release needs only active platform assets.
+                for group in ("windows", "macos"):
+                    for name in names(v)[group].values():
+                        (root / name).unlink()
+                active_only, _ = merge(v, {}, {}, list(ACTIVE_GROUPS), root, 11, "b" * 40, "Yccci/mooncast")
+                self.assertNotIn("windows", active_only["assets"])
+                self.assertNotIn("macos_arm64", active_only["assets"])
                 (root / names(v)["android"]["tv"]).write_bytes(b"new TV APK")
                 second, _ = merge(v, {}, first, ["android"], root, 11, "b" * 40, "Yccci/mooncast")
                 self.assertEqual(second["build_number"], 10)

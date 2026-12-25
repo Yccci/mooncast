@@ -9,6 +9,8 @@ import subprocess
 import sys
 
 GROUPS = ("android", "windows", "macos", "server", "fnos")
+# Keep historical desktop asset metadata, but never schedule or publish desktop builds.
+ACTIVE_GROUPS = ("android", "server", "fnos")
 CLIENTS = {"mobile", "tv", "tv_legacy", "windows", "macos_arm64"}
 SHARED = {"VERSION", "LICENSE", "NOTICE"}
 STATE = Path("release-state.json")
@@ -42,12 +44,12 @@ def names(v):
 
 
 def affected(path, group):
+    if group not in ACTIVE_GROUPS:
+        return False
     if path in SHARED or path.startswith(("assets/", ".github/scripts/")) or path == ".github/workflows/auto-release.yml":
         return True
     if group == "android":
         return path.startswith("android/") or path == ".github/workflows/release-android.yml"
-    if group in ("windows", "macos"):
-        return path.startswith("desktop/") or path == f".github/workflows/release-{group}.yml"
     return (path.startswith(("web/", "internal/", "cmd/", "deploy/")) or
             path in {"go.mod", "go.sum", "CHANGELOG.md", ".github/workflows/release-server.yml"})
 
@@ -113,14 +115,13 @@ def plan():
     head, before = os.environ["GITHUB_SHA"], os.getenv("BEFORE", "")
     selected = {}
     remote_names = {asset["name"] for asset in release.get("assets", [])}
-    for group in GROUPS:
+    for group in ACTIVE_GROUPS:
         baseline = platform_baseline(previous, v, group)
         paths = changed_since(baseline or before, head)
         missing = not all(name in remote_names for name in names(v)[group].values())
         selected[group] = (
             not release or
-            (target in ("all", group) or (target == "desktop" and group in ("windows", "macos"))
-             or (target == "server" and group == "fnos")
+            (target in ("all", group) or (target == "server" and group == "fnos")
              if manual else missing or not baseline or paths is None or any(affected(p, group) for p in paths))
         )
     # FPKs always package the exact Linux binaries from this run.
@@ -231,10 +232,14 @@ def merge(v, release, previous, selected, root, build, commit, repo):
     return result, notes
 
 
+def selected_release_groups():
+    return [g for g in ACTIVE_GROUPS if os.environ.get(g.upper()) == "success"]
+
+
 def publish():
     v = version()
     release, previous = load_release(v)
-    selected = [g for g in GROUPS if os.environ.get(g.upper()) == "success"]
+    selected = selected_release_groups()
     if "server" in selected and os.getenv("DOCKER") != "success":
         selected.remove("server")
     # Do not advertise FPKs from a server build that cannot be published.
@@ -242,8 +247,8 @@ def publish():
         selected.remove("fnos")
     if not selected:
         raise RuntimeError("No successful selected platform")
-    if not release and set(selected) != set(GROUPS):
-        raise RuntimeError("A new version tag requires all platforms")
+    if not release and set(selected) != set(ACTIVE_GROUPS):
+        raise RuntimeError("A new version tag requires all enabled platforms")
     root = Path("release-assets")
     manifest, notes = merge(v, release, previous, selected, root,
                             int(os.environ["GITHUB_RUN_NUMBER"]), os.environ["GITHUB_SHA"],
@@ -261,7 +266,7 @@ def publish():
         run("gh", "release", "upload", tag, *files, "--clobber")
         run("gh", "release", "upload", tag, "version.json", "--clobber")
     else:
-        # New tags are not visible until every platform and the manifest are uploaded.
+        # New tags require all enabled platform artifacts; disabled desktop builds are excluded.
         run("gh", "release", "create", tag, *files, "version.json", "--target", os.environ["GITHUB_SHA"],
             "--title", "月映 · MoonCast " + tag, "--notes-file", "release-notes.md")
     print("Published:", selected)

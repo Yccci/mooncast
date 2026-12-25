@@ -29,6 +29,8 @@ permissions:
 
 jobs:
   build_windows:
+    # Desktop releases are intentionally paused. Keep the recipe for future re-enable.
+    if: ${{ false }}
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
