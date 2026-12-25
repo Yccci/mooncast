@@ -57,6 +57,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private val live = ArrayList<Live>()
     private var lastFrameNs = 0L
     private var resetPending = true
+    private var openingText: String? = null
+    private var openingX = Float.NaN
+    private var openingWidth = 0f
     private val accepted = ArrayDeque<Long>()
     private val recent = HashMap<String, Double>()
     private val densityMax = intArrayOf(5, 12, 20, 40, Int.MAX_VALUE)
@@ -86,16 +89,34 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Not part of the timed comment list, so seeks never replay the announcement. */
+    fun showOpeningNotice(message: String) {
+        openingText = message
+        openingX = Float.NaN
+        openingWidth = 0f
+        invalidate()
+    }
+
+    fun clearOpeningNotice() {
+        openingText = null
+        openingX = Float.NaN
+        openingWidth = 0f
+        invalidate()
+    }
+
     fun setPlayback(timeSec: Double, isPaused: Boolean) {
         playbackTime = timeSec
         paused = isPaused
-        if (overlayEnabled && comments.isNotEmpty()) invalidate()
+        if (overlayEnabled && (comments.isNotEmpty() || openingText != null)) invalidate()
     }
 
     fun setOverlayEnabled(on: Boolean) {
         if (overlayEnabled != on) resetPending = true
         overlayEnabled = on
-        if (!on) live.clear()
+        if (!on) {
+            live.clear()
+            clearOpeningNotice()
+        }
         invalidate()
     }
 
@@ -149,12 +170,21 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!overlayEnabled || comments.isEmpty() || width <= 0 || height <= 0) return
+        if (!overlayEnabled || (comments.isEmpty() && openingText == null) || width <= 0 || height <= 0) return
         val nowNs = System.nanoTime()
         val dt = if (lastFrameNs == 0L) 0.016f else min(0.05f, (nowNs - lastFrameNs) / 1_000_000_000f)
         lastFrameNs = nowNs
         if (resetPending || playbackTime + 0.08 < lastTime || playbackTime - lastTime > 1.5) resetAt(playbackTime)
         val rowH = rowH()
+        applyPaintStyle()
+        val notice = openingText
+        if (notice != null && !paused) {
+            openingWidth = textPaint.measureText(notice) + 8f
+            if (openingX.isNaN()) openingX = width.toFloat()
+            // A complete crossing takes roughly seven seconds, independent of resolution.
+            openingX -= (width + openingWidth) / 7f * dt
+            if (openingX + openingWidth < 0f) clearOpeningNotice()
+        }
         if (!paused) {
             val iter = live.iterator()
             while (iter.hasNext()) {
@@ -167,7 +197,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
                     if (it.remaining <= 0f) iter.remove()
                 }
             }
-            spawn(SystemClock.elapsedRealtime())
+            // Let the notice enter first; other lanes can then carry normal comments.
+            if (openingText == null || (!openingX.isNaN() && openingX < width - 24f)) {
+                spawn(SystemClock.elapsedRealtime())
+            } else {
+                // Drop elapsed comments rather than releasing them in a burst later.
+                while (cursor < comments.size && comments[cursor].time <= playbackTime) cursor++
+            }
         }
         applyPaintStyle()
         for (it in live) {
@@ -177,7 +213,15 @@ class DanmakuOverlayView @JvmOverloads constructor(
             canvas.drawText(it.text, it.x, it.y + rowH, strokePaint)
             canvas.drawText(it.text, it.x, it.y + rowH, textPaint)
         }
-        if (!paused) {
+        openingText?.let { message ->
+            if (!openingX.isNaN()) {
+                textPaint.color = Color.rgb(255, 221, 112)
+                textPaint.alpha = 255
+                canvas.drawText(message, openingX, 8f + rowH, strokePaint)
+                canvas.drawText(message, openingX, 8f + rowH, textPaint)
+            }
+        }
+        if (!paused && (comments.isNotEmpty() || openingText != null)) {
             postInvalidateOnAnimation()
         }
         lastTime = playbackTime
@@ -203,6 +247,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             var y: Float? = null
             for (row in 0 until count) {
                 val candidate = if (c.mode == 4) height - 8f - (row + 1) * rowH else 8f + row * rowH
+                if (openingText != null && abs(candidate - 8f) < rowH) continue
                 val blocked = live.any { item ->
                     if (abs(item.y - candidate) >= rowH) false
                     else if (!scroll(c.mode) || !scroll(item.mode)) true

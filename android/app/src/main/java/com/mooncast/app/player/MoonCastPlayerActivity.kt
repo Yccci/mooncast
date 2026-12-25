@@ -143,12 +143,23 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var danmakuResolvedFile = ""
     private var danmakuLoaded = false
     private var danmakuGeneration = 0L
+    private var danmakuStreamStarted = false
+    private var danmakuNoticeIssued = false
+    private var danmakuPendingNotice: String? = null
     private val danmakuTick = object : Runnable {
         override fun run() {
             val overlay = danmakuOverlay ?: return
             val eng = engine
             if (eng != null) {
-                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !eng.isPlaying())
+                val playing = danmakuStreamStarted && eng.isPlaying()
+                if (playing && prefs.danmakuEnabled && !danmakuNoticeIssued) {
+                    danmakuPendingNotice?.let {
+                        danmakuNoticeIssued = true
+                        danmakuPendingNotice = null
+                        overlay.showOpeningNotice(it)
+                    }
+                }
+                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing)
             }
             uiHandler.postDelayed(this, 80)
         }
@@ -798,7 +809,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 calibrateEpisodeSelection(info, index, isExplicitSwitch)
                 // Start early with a known file; use the resolved filename when the initial hint was missing.
                 danmakuResolvedFile = info.fileName.ifBlank { epFileName.ifBlank { danmakuTitle } }
-                if (danmakuFile.isBlank() || (!danmakuLoaded && danmakuJob?.isActive != true)) {
+                if (danmakuFile.isBlank() || (!danmakuLoaded && danmakuJob?.isActive != true &&
+                        danmakuFile != danmakuResolvedFile)) {
+                    danmakuPendingNotice = null
                     danmakuFile = danmakuResolvedFile
                     startDanmakuLoad()
                 }
@@ -927,7 +940,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 playHeaders = emptyMap()
                 DiagnosticLog.i("play", "local proxy $playUrl threads=$proxyThreads")
             }
-            engine?.load(
+            val targetEngine = engine
+            targetEngine?.load(
                 url = playUrl,
                 headers = playHeaders,
                 resumePositionMs = startPositionMs.coerceAtLeast(0L),
@@ -940,6 +954,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 streamMode = qualityDisplayLabel(),
                 fileSize = playInfo?.fileSize ?: 0L
             )
+            if (targetEngine != null) danmakuStreamStarted = true
         }
     }
 
@@ -1166,6 +1181,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         danmakuJob?.cancel()
         danmakuJob = null
         danmakuLoaded = false
+        danmakuStreamStarted = false
+        danmakuNoticeIssued = false
+        danmakuPendingNotice = null
+        danmakuOverlay?.clearOpeningNotice()
         danmakuTitle = title
         danmakuFile = fileName
         danmakuResolvedFile = ""
@@ -1186,7 +1205,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 throw cancel
             } catch (err: Exception) {
                 DiagnosticLog.w("play", "danmaku load failed: ${err.javaClass.simpleName}")
-                retryDanmakuWithResolvedFile(generation, file)
+                if (!retryDanmakuWithResolvedFile(generation, file) &&
+                    generation == danmakuGeneration && prefs.danmakuEnabled) {
+                    danmakuPendingNotice = "弹幕加载失败，请稍后重试"
+                }
                 return@launch
             }
             val items = withContext(Dispatchers.Default) {
@@ -1199,9 +1221,18 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 res.message != "弹幕内容拉取失败" && res.message != "弹幕匹配失败"
             if (res.enabled && res.configured && (!res.matched || !danmakuLoaded) &&
                 retryDanmakuWithResolvedFile(generation, file)) return@launch
+            if (!danmakuNoticeIssued && res.enabled && res.configured) {
+                danmakuPendingNotice = when {
+                    res.message == "弹幕内容拉取失败" || res.message == "弹幕匹配失败" -> "弹幕加载失败，请稍后重试"
+                    !res.matched -> "没有匹配到弹幕"
+                    items.isEmpty() -> "本集暂无弹幕"
+                    else -> "前方有 ${items.size} 条弹幕来袭"
+                }
+            }
             // Late arrivals join the current video clock, rather than replaying earlier comments.
             danmakuOverlay?.setPlayback(engine?.getCurrentPositionMs()?.div(1000.0) ?: 0.0,
-                engine?.isPlaying() != true)
+                !danmakuStreamStarted || engine?.isPlaying() != true ||
+                    (!danmakuNoticeIssued && danmakuPendingNotice != null))
             danmakuOverlay?.setComments(items, alreadySorted = true)
         }
     }
@@ -1210,6 +1241,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         if (generation != danmakuGeneration || !prefs.danmakuEnabled ||
             danmakuResolvedFile.isBlank() || danmakuResolvedFile == previousFile) return false
         danmakuFile = danmakuResolvedFile
+        danmakuPendingNotice = null
         danmakuLoaded = false
         danmakuJob = null
         startDanmakuLoad()
@@ -1224,6 +1256,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             danmakuGeneration++
             danmakuJob?.cancel()
             danmakuJob = null
+            danmakuPendingNotice = null
         }
         danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
         hud?.setDanmakuLabel(prefs.danmakuEnabled)

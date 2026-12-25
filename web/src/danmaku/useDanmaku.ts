@@ -24,7 +24,9 @@ export function useDanmaku(title: string, fileName: string) {
     }
   });
   const [style, setStyleState] = useState<DanmakuStylePrefs>(() => loadDanmakuStyle());
-  const [result, setResult] = useState<DanmakuLoadResult | null>(null);
+  const episodeKey = JSON.stringify([title.trim(), fileName.trim()]);
+  const [response, setResponse] = useState<{ key: string; value: DanmakuLoadResult } | null>(null);
+  const result = response?.key === episodeKey ? response.value : null;
   const [loading, setLoading] = useState(false);
 
   const setEnabled = useCallback((next: boolean) => {
@@ -47,7 +49,7 @@ export function useDanmaku(title: string, fileName: string) {
   useEffect(() => {
     const t = title.trim();
     const f = fileName.trim();
-    setResult(null);
+    setResponse(null);
     if (!t && !f) {
       setLoading(false);
       return;
@@ -58,18 +60,18 @@ export function useDanmaku(title: string, fileName: string) {
     api
       .loadDanmaku({ title: t, file_name: f || t }, controller.signal)
       .then((res) => {
-        if (!cancelled) setResult(res);
+        if (!cancelled) setResponse({ key: episodeKey, value: res });
       })
       .catch(() => {
         if (!cancelled) {
-          setResult({
+          setResponse({ key: episodeKey, value: {
             enabled: false,
             configured: false,
             matched: false,
             count: 0,
             comments: [],
             message: '弹幕加载失败',
-          });
+          } });
         }
       })
       .finally(() => {
@@ -79,7 +81,7 @@ export function useDanmaku(title: string, fileName: string) {
       cancelled = true;
       controller.abort();
     };
-  }, [title, fileName]);
+  }, [title, fileName, episodeKey]);
 
   const comments: DanmakuComment[] = useMemo(() => result?.comments ?? [], [result]);
 

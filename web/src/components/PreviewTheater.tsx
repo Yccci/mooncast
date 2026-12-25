@@ -329,6 +329,14 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [sleepAfterEp, setSleepAfterEp] = useState(false);
   const [sleepLeftMin, setSleepLeftMin] = useState(0);
   const danmaku = useDanmaku(input.title, playData.file_name || '');
+  const danmakuResult = danmaku.result;
+  const openingDanmakuNotice = !danmakuResult || danmaku.loading ? undefined
+    : danmakuResult.message === '弹幕加载失败' || danmakuResult.message === '弹幕内容拉取失败' ||
+      danmakuResult.message === '弹幕匹配失败' ? '弹幕加载失败，请稍后重试'
+    : !danmakuResult.enabled || !danmakuResult.configured ? undefined
+    : !danmakuResult.matched ? '没有匹配到弹幕'
+    : danmakuResult.comments.length === 0 ? '本集暂无弹幕'
+    : `前方有 ${danmakuResult.comments.length} 条弹幕来袭`;
 
   // Collect drawer state
   const [showCollect, setShowCollect] = useState(false);
@@ -2429,7 +2437,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               comments={danmaku.comments}
               currentTime={displayCurrentTime}
               paused={paused}
-              enabled={danmaku.enabled && danmaku.serverEnabled}
+              enabled={danmaku.enabled && (danmaku.serverEnabled || Boolean(openingDanmakuNotice))}
+              openingNotice={openingDanmakuNotice}
+              episodeKey={JSON.stringify([input.title, playData.file_name || ''])}
               style={danmaku.style}
             />
             <SubtitleOverlay

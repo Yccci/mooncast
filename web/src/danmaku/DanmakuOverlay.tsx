@@ -10,6 +10,8 @@ interface DanmakuOverlayProps {
   enabled: boolean;
   style?: DanmakuStylePrefs;
   opacity?: number;
+  openingNotice?: string;
+  episodeKey?: string;
 }
 
 interface LiveItem {
@@ -36,6 +38,8 @@ export function DanmakuOverlay({
   enabled,
   style,
   opacity,
+  openingNotice,
+  episodeKey,
 }: DanmakuOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const itemsRef = useRef<LiveItem[]>([]);
@@ -43,6 +47,8 @@ export function DanmakuOverlay({
   const cursorRef = useRef(0);
   const sortedRef = useRef<DanmakuComment[]>([]);
   const resetRef = useRef(true);
+  const noticeRef = useRef<{ text: string; x: number | null; w: number } | null>(null);
+  const noticeIssuedRef = useRef(false);
   const timeRef = useRef(currentTime);
   const pausedRef = useRef(paused);
   const enabledRef = useRef(enabled);
@@ -60,6 +66,19 @@ export function DanmakuOverlay({
     ...(style || {}),
     opacity: opacity ?? style?.opacity ?? DEFAULT_DANMAKU_STYLE.opacity,
   };
+
+  useEffect(() => {
+    noticeRef.current = null;
+    noticeIssuedRef.current = false;
+  }, [episodeKey]);
+
+  useEffect(() => {
+    if (openingNotice && !noticeIssuedRef.current) {
+      noticeRef.current = { text: openingNotice, x: null, w: 0 };
+    } else if (!openingNotice && !noticeIssuedRef.current) {
+      noticeRef.current = null;
+    }
+  }, [openingNotice, episodeKey]);
 
   useEffect(() => {
     sortedRef.current = [...comments].sort((a, b) => a.time - b.time);
@@ -135,6 +154,7 @@ export function DanmakuOverlay({
         let y: number | undefined;
         for (let row = 0; row < rowCount; row++) {
           const candidate = mode === 'bottom' ? h - 8 - (row + 1) * rowH : 8 + row * rowH;
+          if (noticeRef.current && Math.abs(candidate - 8) < rowH) continue;
           const blocked = itemsRef.current.some(it => {
             if (Math.abs(it.y - candidate) >= rowH) return false;
             if (mode !== 'scroll' || it.mode !== 'scroll') return true;
@@ -168,6 +188,7 @@ export function DanmakuOverlay({
         wasEnabled = enabledRef.current;
       }
       if (!enabledRef.current) {
+        if (noticeIssuedRef.current) noticeRef.current = null;
         lastTimeRef.current = nowSec;
         raf = requestAnimationFrame(loop);
         return;
@@ -182,7 +203,22 @@ export function DanmakuOverlay({
           it.remaining -= dt;
           return it.remaining > 0;
         });
-        spawn(nowSec, lastTimeRef.current, ts);
+        const notice = noticeRef.current;
+        if (notice) {
+          ctx.font = `bold ${fontPx}px "PingFang SC","Microsoft YaHei",sans-serif`;
+          notice.w = Math.ceil(ctx.measureText(notice.text).width) + 8;
+          if (notice.x === null) notice.x = w;
+          noticeIssuedRef.current = true;
+          notice.x -= (w + notice.w) / 7 * dt;
+          if (notice.x + notice.w < 0) noticeRef.current = null;
+        }
+        const activeNotice = noticeRef.current;
+        if (!activeNotice || (activeNotice.x !== null && activeNotice.x < w - 12)) {
+          spawn(nowSec, lastTimeRef.current, ts);
+        } else {
+          const list = sortedRef.current;
+          while (cursorRef.current < list.length && list[cursorRef.current].time <= nowSec) cursorRef.current++;
+        }
       }
       lastTimeRef.current = nowSec;
       ctx.globalAlpha = st.opacity;
@@ -194,6 +230,15 @@ export function DanmakuOverlay({
         ctx.fillStyle = it.color;
         ctx.strokeText(it.text, it.x, it.y);
         ctx.fillText(it.text, it.x, it.y);
+      }
+      const notice = noticeRef.current;
+      if (notice && notice.x !== null) {
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = Math.max(2, fontPx * 0.12);
+        ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+        ctx.fillStyle = '#ffdd70';
+        ctx.strokeText(notice.text, notice.x, 8);
+        ctx.fillText(notice.text, notice.x, 8);
       }
       ctx.globalAlpha = 1;
       raf = requestAnimationFrame(loop);
