@@ -37,6 +37,20 @@ function formatPoolGB(bytes: number): string {
   return `${gb.toFixed(gb >= 10 ? 1 : 2)} GB`;
 }
 
+// Quota is already inclusive of MoonCast's stored files. Compare the
+// library with the actual remaining capacity, not total or used capacity.
+function remainingDriveBytes(profile: QuarkProfile | null): number | null {
+  if (!profile || !Number.isFinite(profile.total_bytes) || profile.total_bytes <= 0 ||
+      !Number.isFinite(profile.used_bytes) || profile.used_bytes < 0) return null;
+  return Math.max(0, profile.total_bytes - profile.used_bytes);
+}
+
+function formatStoragePct(bytes: number, capacity: number): string {
+  if (capacity <= 0 || bytes <= 0) return '0.0%';
+  const ratio = bytes / capacity * 100;
+  return ratio < 0.1 ? '<0.1%' : ratio.toFixed(1) + '%';
+}
+
 function CredentialQrPanel({
   img,
   alt,
@@ -1576,24 +1590,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
               })()}
 
               {lib && (() => {
-                const totalBytes = driveProfile?.total_bytes ?? 0;
+                const remainingBytes = remainingDriveBytes(driveProfile);
                 const usedBytes = driveProfile?.used_bytes ?? 0;
-                const pct = totalBytes > 0 ? Math.min(100, Math.max(0, (lib.total_bytes / totalBytes) * 100)) : 0;
-                const formatPct = (num: number, den: number) => {
-                  if (den <= 0 || num <= 0) return '0.0';
-                  const ratio = (num / den) * 100;
-                  return ratio < 0.1 ? '<0.1' : ratio.toFixed(1);
-                };
-                const pctLabel = formatPct(lib.total_bytes, totalBytes);
-                const usedPctLabel = formatPct(lib.total_bytes, usedBytes);
+                const pct = remainingBytes !== null && remainingBytes > 0
+                  ? Math.min(100, Math.max(0, lib.total_bytes / remainingBytes * 100))
+                  : remainingBytes === 0 && lib.total_bytes > 0 ? 100 : 0;
+                const usedPctLabel = formatStoragePct(lib.total_bytes, usedBytes);
                 return (
                   <div className="subtle-chip rounded-2xl p-3.5 sm:p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                      <span className="font-semibold text-[var(--text-primary)]">{providerLabel}收藏库占总网盘容量</span>
+                      <span className="font-semibold text-[var(--text-primary)]">{providerLabel}收藏库占剩余空间</span>
                       <span className="font-medium tabular-nums text-[var(--text-secondary)]">
-                        {totalBytes > 0
-                          ? `${formatPoolGB(lib.total_bytes)} / ${formatPoolGB(totalBytes)}（${pctLabel}%）`
-                          : `${formatPoolGB(lib.total_bytes)}（暂未获取网盘总容量）`}
+                        {remainingBytes === null
+                          ? `${formatPoolGB(lib.total_bytes)}（暂未获取剩余空间）`
+                          : remainingBytes === 0
+                            ? `${formatPoolGB(lib.total_bytes)} / 0 GB（剩余空间不足，无法计算占比）`
+                            : `${formatPoolGB(lib.total_bytes)} / ${formatPoolGB(remainingBytes)}（${formatStoragePct(lib.total_bytes, remainingBytes)}）`}
                       </span>
                     </div>
                     <div className="h-2 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
@@ -1623,7 +1635,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       </button>
                       {usedBytes > 0 && (
                         <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">
-                          {`占${providerLabel}已用 ${usedPctLabel}%`}
+                          {`占${providerLabel}已用 ${usedPctLabel}`}
                         </span>
                       )}
                     </div>
@@ -2382,7 +2394,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             ? filteredLib.reduce((sum, it) => sum + (it.total_bytes || 0), 0)
             : previewDetails.reduce((sum, it) => sum + (it.total_bytes || 0), 0);
           const itemCount = isLibrary ? filteredLib.length : previewDetails.length;
-          const totalQuarkBytes = (detailProvider === '115' ? profile115 : profile)?.total_bytes ?? 0;
+          const remainingBytes = remainingDriveBytes(detailProvider === '115' ? profile115 : profile);
 
           return (
             <motion.div
@@ -2487,13 +2499,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   ) : isLibrary ? (
                     filteredLib.map((it) => {
                       const shared = Boolean(it.quark_dir_fid && (dirCounts.get(it.quark_dir_fid) || 0) > 1);
-                      const pctStr =
-                        totalQuarkBytes > 0 && it.total_bytes > 0
-                          ? (() => {
-                              const r = (it.total_bytes / totalQuarkBytes) * 100;
-                              return r < 0.1 ? '<0.1%' : `${r.toFixed(1)}%`;
-                            })()
-                          : '';
+                      const pctStr = remainingBytes !== null && remainingBytes > 0 && it.total_bytes > 0
+                        ? formatStoragePct(it.total_bytes, remainingBytes)
+                        : '';
                       return (
                         <div
                           key={it.id}
@@ -2535,7 +2543,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                               {formatCacheBytes(it.total_bytes)}
                             </span>
                             {pctStr && (
-                              <span className="text-[11px] text-[var(--text-tertiary)]">{`占总盘 ${pctStr}`}</span>
+                              <span className="text-[11px] text-[var(--text-tertiary)]">{`占剩余空间 ${pctStr}`}</span>
                             )}
                           </div>
                         </div>
