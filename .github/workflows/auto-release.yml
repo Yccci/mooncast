@@ -79,6 +79,14 @@ jobs:
           gradle-version: '8.11.1'
           cache-read-only: false
 
+      - name: Cache Robolectric runtime SDKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('android/app/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
+
       - name: Initialize Gradle Wrapper
         working-directory: android
         run: |
