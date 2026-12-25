@@ -26,17 +26,13 @@ export interface NativePlayerEpisode {
 }
 
 export interface NativePlayerPayload {
-  mode: 'library' | 'preview' | 'room';
+  mode: 'library' | 'preview';
   title: string;
   fid: string;
   mediaKey: string;
   mediaId?: number;
   sessionId?: string;
-  roomId?: string;
   episodeId?: number;
-  isHost?: boolean;
-  allowMemberControl?: boolean;
-  currentUserId?: number;
   posterPath?: string;
   resumeSec?: number;
   currentIndex: number;

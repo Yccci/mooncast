@@ -25,7 +25,6 @@ import type {
   PrepareResponse,
   QuarkProfile,
   QuarkTVStatus,
-  RoomSnapshot,
   SearchOutput,
   SettingsResponse,
   SkipMark,
@@ -567,22 +566,6 @@ export const api = {
   testTMDB: () => request<{ ok: boolean; elapsed_ms: number; message?: string }>('/api/v1/settings/tmdb/test', { method: 'POST' }),
   testProxy: (proxy_url: string) => request<{ ok: boolean; elapsed_ms: number; message?: string }>('/api/v1/settings/proxy/test', { method: 'POST', body: JSON.stringify({ proxy_url }) }),
   cleanupTmp: () => request<{ cleaned: number }>('/api/v1/settings/tmp/cleanup', { method: 'POST' }),
-
-  createRoom: (media_item_id: number, episode_id?: number) =>
-    request<RoomSnapshot>('/api/v1/rooms', {
-      method: 'POST',
-      body: JSON.stringify({ media_item_id, episode_id: episode_id || 0 }),
-    }),
-  getMyRoom: () => request<{ room: RoomSnapshot | null }>('/api/v1/rooms/mine'),
-  getRoom: (id: string) => request<RoomSnapshot>(`/api/v1/rooms/${encodeURIComponent(id)}`),
-  resolveRoomPlay: (id: string, episode_id?: number) =>
-    request<PlayResponse>(
-      `/api/v1/rooms/${encodeURIComponent(id)}/play${episode_id ? `?episode_id=${episode_id}` : ''}`
-    ),
-  getRoomSubtitles: (id: string) =>
-    request<CloudSubtitle[]>(`/api/v1/rooms/${encodeURIComponent(id)}/subtitles`),
-  dissolveRoom: (id: string) =>
-    request<{ dissolved: boolean }>(`/api/v1/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   adminListUsers: () => request<AdminUser[]>('/api/v1/admin/users'),
   adminCreateUser: (payload: { username: string; display_name?: string; password: string; role: 'admin' | 'user' }) =>

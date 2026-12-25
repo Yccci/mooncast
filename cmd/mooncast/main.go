@@ -19,7 +19,6 @@ import (
 	"mooncast/internal/migrate"
 	"mooncast/internal/pansou"
 	"mooncast/internal/quark"
-	"mooncast/internal/room"
 	"mooncast/internal/scraper"
 	"mooncast/internal/server"
 	"mooncast/internal/subtitle"
@@ -132,9 +131,8 @@ func main() {
 	trSvc.Start(ctx)
 
 	auth := server.NewAuth(db)
-	roomHub := room.NewHub(logOut)
 	subSvc := subtitle.NewService(db, dataDir, logOut)
-	handler := server.NewHandler(db, dataDir, auth, qClient, tvSvc, playSvc, psFacade, doubanSvc, scraperSvc, lcSvc, trSvc, subSvc, roomHub, logMgr, logOut)
+	handler := server.NewHandler(db, dataDir, auth, qClient, tvSvc, playSvc, psFacade, doubanSvc, scraperSvc, lcSvc, trSvc, subSvc, logMgr, logOut)
 	if p115 := handler.Pan115(); p115 != nil {
 		p115.StartCookieKeepalive(ctx)
 	}
@@ -156,7 +154,6 @@ func main() {
 
 	<-ctx.Done()
 	logOut.Info("正在优雅关闭月光映服务...")
-	roomHub.CloseAll()
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)

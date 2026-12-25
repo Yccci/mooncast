@@ -351,7 +351,7 @@ func TestSecurityAndRateLimitLogsIncludeIPAndAggregate(t *testing.T) {
 	t.Cleanup(logMgr.Close)
 
 	auth := NewAuth(db)
-	h := NewHandler(db, t.TempDir(), auth, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, logMgr, sl)
+	h := NewHandler(db, t.TempDir(), auth, nil, nil, nil, nil, nil, nil, nil, nil, nil, logMgr, sl)
 	now := time.Now()
 	h.ipLimiter.nowFn = func() time.Time { return now }
 	router := NewRouter(h)

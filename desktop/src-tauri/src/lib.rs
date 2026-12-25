@@ -3,7 +3,6 @@ pub mod config;
 pub mod debug;
 pub mod network;
 pub mod player;
-pub mod room;
 pub mod state;
 pub mod ui;
 pub mod update;

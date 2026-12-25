@@ -21,7 +21,6 @@ import {
   Subtitles,
   Trash2,
   Tv,
-  Users,
   X,
 } from 'lucide-react';
 import { api, isShareInvalidError } from '../api';
@@ -137,7 +136,6 @@ function findHistoryEpisodeIndex(
 interface LibraryViewProps {
   refreshTrigger: number;
   onPlayLibrary: (input: TheaterInput) => void;
-  onOpenRoom: (roomId: string) => void;
   onOpenSubscriptions?: () => void;
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
 }
@@ -145,7 +143,6 @@ interface LibraryViewProps {
 export const LibraryView: React.FC<LibraryViewProps> = ({
   refreshTrigger,
   onPlayLibrary,
-  onOpenRoom,
   onOpenSubscriptions,
   onNotify,
 }) => {
@@ -169,7 +166,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const overviewRef = useRef<HTMLParagraphElement | null>(null);
   const [playingId, setPlayingId] = useState<number | null>(null);
   const [playingEpId, setPlayingEpId] = useState<number | null>(null);
-  const [creatingRoomEpId, setCreatingRoomEpId] = useState<number | null>(null);
   const [togglingTrack, setTogglingTrack] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [replaceSourceItem, setReplaceSourceItem] = useState<MediaItem | null>(null);
@@ -556,20 +552,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       onNotify(err instanceof Error ? err.message : '播放解析失败', 'error');
     } finally {
       setPlayingEpId(null);
-    }
-  };
-
-  const handleCreateRoom = async (item: MediaItem, ep?: MediaEpisode) => {
-    setCreatingRoomEpId(ep?.id ?? -1);
-    try {
-      const snap = await api.createRoom(item.id, ep?.id);
-      setDetail(null);
-      onNotify(`已创建一起看房间（${snap.room_id}），可点击右上角复制分享链接`);
-      onOpenRoom(snap.room_id);
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '创建房间失败', 'error');
-    } finally {
-      setCreatingRoomEpId(null);
     }
   };
 
@@ -1135,19 +1117,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <MacButton
-                            size="sm"
-                            title="一起看"
-                            onClick={() => detail && handleCreateRoom(detail, ep)}
-                            disabled={creatingRoomEpId === ep.id}
-                          >
-                            {creatingRoomEpId === ep.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Users className="w-3.5 h-3.5 text-[#2563EB]" />
-                            )}
-                            <span className="hidden sm:inline">一起看</span>
-                          </MacButton>
-                          <MacButton
                             variant="primary"
                             size="sm"
                             onClick={() => playEpisode(ep)}
@@ -1216,18 +1185,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                   {mobileFooterMenuOpen && (
                     <div className="absolute bottom-full right-0 mb-2 w-52 max-h-[55vh] overflow-y-auto rounded-2xl glass-sheet border border-[var(--border-hairline)] shadow-2xl p-1.5 space-y-1 z-30">
-                      <button
-                        type="button"
-                        disabled={creatingRoomEpId !== null || !(detail.episodes && detail.episodes.length > 0)}
-                        onClick={() => {
-                          setMobileFooterMenuOpen(false);
-                          handleCreateRoom(detail);
-                        }}
-                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-[12px] font-medium text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-45 cursor-pointer text-left"
-                      >
-                        <Users className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                        <span>创建一起看房间</span>
-                      </button>
 
                       {detail.share_url && (
                         <button type="button" disabled={togglingTrack} onClick={() => { setMobileFooterMenuOpen(false); handleToggleTrack(); }} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-[12px] font-medium hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer text-left disabled:opacity-45">

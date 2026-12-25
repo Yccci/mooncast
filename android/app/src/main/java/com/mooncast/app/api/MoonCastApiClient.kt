@@ -379,17 +379,6 @@ class MoonCastApiClient(
         }
     }
 
-    suspend fun resolveRoomPlay(roomId: String, episodeId: Long): PlayInfo = withContext(Dispatchers.IO) {
-        val q = buildString {
-            append("?client=apk")
-            if (episodeId > 0) append("&episode_id=$episodeId")
-        }
-        val obj = requestJson(
-            "GET",
-            "/api/v1/rooms/${encode(roomId)}/play$q"
-        ) as? JSONObject ?: JSONObject()
-        parsePlayInfo(obj)
-    }
 
     suspend fun resolvePlay(fid: String): PlayInfo = withContext(Dispatchers.IO) {
         val obj = requestJson("GET", "/api/v1/play/${encode(fid)}?client=apk") as? JSONObject

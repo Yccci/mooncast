@@ -77,7 +77,7 @@ func setupAdminLogsTestServer(t *testing.T, withLogMgr bool) (http.Handler, stri
 		t.Cleanup(logMgr.Close)
 	}
 
-	h := NewHandler(db, tmpDir, auth, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, logMgr, slog.Default())
+	h := NewHandler(db, tmpDir, auth, nil, nil, nil, nil, nil, nil, nil, nil, nil, logMgr, slog.Default())
 	return NewRouter(h), adminTok, logsDir
 }
 

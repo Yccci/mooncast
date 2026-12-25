@@ -55,7 +55,6 @@ import com.mooncast.player.engine.DolbyVisionPolicy
 import com.mooncast.player.engine.ExoEngine
 import com.mooncast.player.engine.LocalMultiThreadProxy
 import com.mooncast.player.engine.createMpvEngine
-import com.mooncast.app.room.RoomSyncManager
 import com.mooncast.player.engine.PlayerHttp
 import com.mooncast.player.engine.ResolvedStream
 import com.mooncast.player.engine.StreamRedirectResolver
@@ -131,15 +130,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var episodeLoadGen: Long = 0L
     private var streamLoadGen: Long = 0L
     private var switchToast: Toast? = null
-    private var roomSync: RoomSyncManager? = null
-    private var roomMonitorJob: Job? = null
-    private var roomBuffering: Boolean = false
-    private var roomCatchingUp: Boolean = false
-    private var roomLastPlaying: Boolean? = null
-    private var roomRemoteSwitching: Boolean = false
     private var historySavedOnExit: Boolean = false
-    private var roomHudView: TextView? = null
-    private var roomMemberLabel: String = "1/5"
     private var dvAutoSwitched = false
     private val episodeList = mutableListOf<PlayerEpisodeArg>()
     private var activeSessionId: String = ""
@@ -198,14 +189,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         applyDanmakuOverlayPrefs()
 
         inflateHud()
-        attachRoomHudIfNeeded()
         val hintName = episodeList.getOrNull(currentIndex)?.fileName
             ?: playInfo?.fileName.orEmpty()
         val kernel = selectPlaybackKernel(hintName, launchArgs.title)
         initEngine(kernel)
-        if (launchArgs.mode == "room" && launchArgs.roomId.isNotBlank()) {
-            startRoomSync()
-        }
         LocalMultiThreadProxy.onSpeed = { bps ->
             runOnUiThread { engine?.listener?.onNetworkSpeed(bps) }
         }
@@ -384,24 +371,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         created.listener = object : PlayerEngineListener {
             override fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
                 hudListener?.onPlaybackStateChanged(isPlaying, isBuffering)
-                roomBuffering = isBuffering
-                if (!isBuffering && launchArgs.mode == "room") {
-                    if (roomLastPlaying != isPlaying) {
-                        roomLastPlaying = isPlaying
-                        val rs = roomSync
-                        if (rs != null && !rs.isApplyingRemote() && rs.canControl()) {
-                            val epId = currentRoomEpisodeId()
-                            val posSec = (created.getCurrentPositionMs().coerceAtLeast(0L)) / 1000.0
-                            rs.publishLocalState(
-                                playing = isPlaying,
-                                positionSec = posSec,
-                                playbackRate = prefs.playbackSpeed.toDouble(),
-                                episodeId = epId,
-                                action = if (isPlaying) "play" else "pause"
-                            )
-                        }
-                    }
-                }
             }
 
             override fun onTracksChanged(tracks: List<TrackItem>) {
@@ -720,10 +689,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         episodeLoadJob = lifecycleScope.launch {
             val result = runCatching {
                 var info: PlayInfo? = null
-                if (launchArgs.mode == "room" && launchArgs.roomId.isNotBlank()) {
-                    val epId = ep?.episodeId ?: 0L
-                    info = api.resolveRoomPlay(launchArgs.roomId, epId)
-                } else if (!plan.forceShareSwitch && plan.rawFid.isNotBlank()) {
+                if (!plan.forceShareSwitch && plan.rawFid.isNotBlank()) {
                     info = runCatching { api.resolvePlay(plan.rawFid) }
                         .onFailure { if (it is CancellationException) throw it }
                         .getOrNull()
@@ -1052,18 +1018,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private fun switchToEpisode(index: Int) {
         if (index !in episodeList.indices) return
         snapshotHistoryIndependent()
-        if (launchArgs.mode == "room" && !roomRemoteSwitching) {
-            val targetEpId = episodeList[index].episodeId.takeIf { it > 0L } ?: 0L
-            if (targetEpId > 0L) {
-                roomSync?.publishLocalState(
-                    playing = true,
-                    positionSec = 0.0,
-                    playbackRate = prefs.playbackSpeed.toDouble(),
-                    episodeId = targetEpId,
-                    action = "episode"
-                )
-            }
-        }
         loadEpisodeAt(index, 0L, isExplicitSwitch = true)
     }
 
@@ -1620,153 +1574,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
     }
 
-    private fun attachRoomHudIfNeeded() {
-        // 房间常驻左上角浮层已移除，避免全屏播放时遮挡画面；roomSync 同步逻辑保持不变。
-    }
-
-    private fun currentRoomEpisodeId(): Long {
-        return episodeList.getOrNull(currentIndex)?.episodeId?.takeIf { it > 0L }
-            ?: launchArgs.episodeId
-    }
-
-    private fun updateRoomHud(count: Int, max: Int) {
-        roomMemberLabel = "$count/$max"
-    }
-
-    private fun startRoomSync() {
-        roomSync = RoomSyncManager(
-            prefs = prefs,
-            roomId = launchArgs.roomId,
-            client = api.httpClient,
-            scope = lifecycleScope,
-            initialIsHost = launchArgs.isHost,
-            initialAllowMemberControl = launchArgs.allowMemberControl,
-            currentUserId = launchArgs.currentUserId,
-            callbacks = object : RoomSyncManager.Callbacks {
-                override fun onMemberCount(count: Int, max: Int) = updateRoomHud(count, max)
-
-                override fun onPermissionChanged(allowMemberControl: Boolean, isHost: Boolean) {
-                    val parts = roomMemberLabel.split("/")
-                    val c = parts.getOrNull(0)?.toIntOrNull() ?: 1
-                    val m = parts.getOrNull(1)?.toIntOrNull() ?: 5
-                    updateRoomHud(c, m)
-                    if (!isHost) {
-                        val tip = if (allowMemberControl) "房主已开启成员控制" else "房主已关闭成员控制"
-                        Toast.makeText(this@MoonCastPlayerActivity, tip, Toast.LENGTH_SHORT).show()
-                    }
-                }
-
-                override fun onApplyRemoteState(
-                    playing: Boolean,
-                    positionSec: Double,
-                    playbackRate: Double,
-                    episodeId: Long,
-                    isHeartbeat: Boolean
-                ) {
-                    if (episodeId > 0L) {
-                        val idx = episodeList.indexOfFirst { it.episodeId == episodeId }
-                        if (idx >= 0 && idx != currentIndex) {
-                            roomRemoteSwitching = true
-                            switchToEpisode(idx)
-                            uiHandler.postDelayed({ roomRemoteSwitching = false }, 1200L)
-                            return
-                        }
-                    }
-                    if (isHeartbeat && roomBuffering) return
-
-                    val eng = engine ?: return
-                    val localSec = eng.getCurrentPositionMs() / 1000.0
-                    val diff = positionSec - localSec
-                    val absDiff = kotlin.math.abs(diff)
-
-                    roomLastPlaying = playing
-                    if (playing && !eng.isPlaying()) {
-                        eng.play()
-                    } else if (!playing && eng.isPlaying()) {
-                        eng.pause()
-                    }
-
-                    if (isHeartbeat) {
-                        if (absDiff >= 3.0) {
-                            eng.seekTo((positionSec * 1000).toLong().coerceAtLeast(0L))
-                        } else if (absDiff >= 0.8 && playing && !roomCatchingUp) {
-                            roomCatchingUp = true
-                            val nudge = if (diff > 0) 1.03f else 0.97f
-                            eng.setSpeed((playbackRate.toFloat() * nudge).coerceIn(0.5f, 2.5f))
-                            uiHandler.postDelayed({
-                                engine?.setSpeed(playbackRate.toFloat())
-                                roomCatchingUp = false
-                            }, 3500L)
-                        }
-                    } else {
-                        if (!roomCatchingUp) {
-                            eng.setSpeed(playbackRate.toFloat())
-                        }
-                        if (absDiff >= 0.35) {
-                            eng.seekTo((positionSec * 1000).toLong().coerceAtLeast(0L))
-                        }
-                    }
-                }
-
-                override fun onDissolved(reason: String) {
-                    Toast.makeText(this@MoonCastPlayerActivity, "房间已解散", Toast.LENGTH_SHORT).show()
-                    finishWithResult()
-                }
-
-                override fun onError(message: String) {
-                    Toast.makeText(this@MoonCastPlayerActivity, message, Toast.LENGTH_SHORT).show()
-                }
-            }
-        ).also { it.start() }
-
-        roomMonitorJob?.cancel()
-        roomMonitorJob = lifecycleScope.launch {
-            var lastPosSec: Double? = null
-            var lastWallMs = System.currentTimeMillis()
-            var lastSeekReportMs = 0L
-            var lastHeartbeatMs = 0L
-            var lastSpeed = prefs.playbackSpeed
-            while (isActive) {
-                delay(500L)
-                val rs = roomSync ?: continue
-                val eng = engine ?: continue
-                val now = System.currentTimeMillis()
-                val curPosSec = eng.getCurrentPositionMs() / 1000.0
-                val isPlayingNow = eng.isPlaying()
-                val curSpeed = prefs.playbackSpeed
-                val epId = currentRoomEpisodeId()
-
-                if (!rs.isApplyingRemote() && !roomBuffering && rs.canControl() && epId > 0L) {
-                    val prev = lastPosSec
-                    if (prev != null) {
-                        val dt = ((now - lastWallMs).coerceAtLeast(0L)) / 1000.0
-                        val expectedStep = if (isPlayingNow) dt * curSpeed else 0.0
-                        val jump = kotlin.math.abs(curPosSec - prev - expectedStep)
-                        if (jump > 2.2 && now - lastSeekReportMs > 700L) {
-                            lastSeekReportMs = now
-                            rs.publishLocalState(isPlayingNow, curPosSec, curSpeed.toDouble(), epId, "seek")
-                        }
-                    }
-                    if (!roomCatchingUp && kotlin.math.abs(curSpeed - lastSpeed) > 0.04f) {
-                        lastSpeed = curSpeed
-                        rs.publishLocalState(isPlayingNow, curPosSec, curSpeed.toDouble(), epId, "rate")
-                    }
-                    if (rs.isHost && isPlayingNow && now - lastHeartbeatMs >= 8000L) {
-                        lastHeartbeatMs = now
-                        rs.publishLocalState(true, curPosSec, curSpeed.toDouble(), epId, "heartbeat")
-                    }
-                }
-                lastPosSec = curPosSec
-                lastWallMs = now
-            }
-        }
-    }
-
     override fun onDestroy() {
-        roomMonitorJob?.cancel()
-        roomMonitorJob = null
-        roomSync?.stop()
-        roomSync = null
         persistPlayerPrefs()
         if (!historySavedOnExit) {
             snapshotHistoryIndependent()

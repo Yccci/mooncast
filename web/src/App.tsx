@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import { CheckCircle2, AlertCircle, Sparkles, Play, Loader2, X, Users, Copy, Trash2, Tv, ShieldCheck, KeyRound, Search } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Sparkles, Play, Loader2, X, Tv, ShieldCheck, KeyRound, Search } from 'lucide-react';
 import { api, formatBytes, setUnauthorizedHandler } from './api';
 import { fmtClock } from './utils/playerMetrics';
-import type { NavTab, RoomSnapshot, SearchItem, UserMe, WatchHistoryItem } from './types';
+import type { NavTab, SearchItem, UserMe, WatchHistoryItem } from './types';
 import {
   isNativePlayerAvailable,
   openNativePlayer,
@@ -28,28 +28,12 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { MobilePullToRefresh } from './components/MobilePullToRefresh';
 import { SettingsView } from './components/SettingsView';
 import { PreviewTheater, type TheaterInput } from './components/PreviewTheater';
-import { RoomView } from './components/RoomView';
 import { useBackHandler } from './utils/backHandler';
 
 interface ToastState {
   id: number;
   msg: string;
   tone: 'info' | 'error';
-}
-
-function parseRoomIdFromHash(): string | null {
-  const m = window.location.hash.match(/^#\/room\/([a-zA-Z0-9_-]+)$/);
-  return m ? m[1] : null;
-}
-
-function extractRoomIdFromInput(raw: string): string {
-  const s = raw.trim();
-  if (!s) return '';
-  const m = s.match(/#\/room\/([a-zA-Z0-9_-]+)/);
-  if (m) return m[1];
-  const m2 = s.match(/\/room\/([a-zA-Z0-9_-]+)/);
-  if (m2) return m2[1];
-  return s.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
 function parseTvPairCodeFromUrl(): string | null {
@@ -184,10 +168,7 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const pendingActionRef = useRef<(() => void) | null>(null);
-  const [activeRoomId, setActiveRoomId] = useState<string | null>(() => parseRoomIdFromHash());
   const [authHint, setAuthHint] = useState<string>('');
-  const pendingRoomIdRef = useRef<string | null>(null);
-  const [myActiveRoom, setMyActiveRoom] = useState<RoomSnapshot | null>(null);
 
   const [tab, setTab] = useState<NavTab>('home');
   const tabRef = useRef<NavTab>('home');
@@ -210,9 +191,6 @@ export function App() {
   };
   const [dark, setDark] = useState(() => localStorage.getItem('mooncast.theme') === 'dark');
   const [changePwdOpen, setChangePwdOpen] = useState(false);
-  const [joinRoomOpen, setJoinRoomOpen] = useState(false);
-  const [joinRoomInput, setJoinRoomInput] = useState('');
-  const [joiningRoom, setJoiningRoom] = useState(false);
   const [switchTarget, setSwitchTarget] = useState<WatchHistoryItem | null>(null);
   const [switchRecs, setSwitchRecs] = useState<SearchItem[]>([]);
   const [loadingRecs, setLoadingRecs] = useState(false);
@@ -327,7 +305,6 @@ export function App() {
     setUnauthorizedHandler(() => {
       syncNativeAuthToken('');
       setTheater(null);
-      setActiveRoomId(null);
       setUser((prev) => ({
         authenticated: false,
         role: 'guest',
@@ -377,7 +354,6 @@ export function App() {
   const handleSessionsInvalidated = () => {
     syncNativeAuthToken('');
     setTheater(null);
-    setActiveRoomId(null);
     setShowAuthModal(false);
     setUser((prev) => ({
       authenticated: false,
@@ -428,8 +404,6 @@ export function App() {
 
   useEffect(() => {
     const onHash = () => {
-      const rid = parseRoomIdFromHash();
-      setActiveRoomId(rid);
       const pairCode = parseTvPairCodeFromUrl();
       if (pairCode) {
         setTvPairCode(pairCode);
@@ -440,43 +414,9 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  useEffect(() => {
-    if (!authReady) return;
-    if (activeRoomId && !user.authenticated) {
-      pendingRoomIdRef.current = activeRoomId;
-      openAuthModal(undefined, '请登录后自动加入一起看房间');
-    }
-  }, [authReady, activeRoomId, user.authenticated]);
-
-  const refreshMyRoom = () => {
-    api
-      .getMyRoom()
-      .then((res) => setMyActiveRoom(res.room || null))
-      .catch(() => setMyActiveRoom(null));
-  };
-
-  useEffect(() => {
-    if (!authReady || !user.authenticated || activeRoomId) {
-      if (!user.authenticated) setMyActiveRoom(null);
-      return;
-    }
-    refreshMyRoom();
-  }, [authReady, user.authenticated, activeRoomId, tab]);
-
-  const enterRoom = (rid: string) => {
-    window.location.hash = `#/room/${rid}`;
-    setActiveRoomId(rid);
-  };
-
   const triggerSearchFromNavOrHome = (kw: string, posterUrl?: string) => {
     switchTab('explore');
     setExternalSearch({ kw, posterUrl, nonce: Date.now() });
-  };
-
-  const exitActiveRoom = () => {
-    pendingRoomIdRef.current = null;
-    setActiveRoomId(null);
-    window.location.hash = '#/';
   };
 
   const dismissTvPair = () => {
@@ -487,11 +427,6 @@ export function App() {
 
   const closeAuthModal = () => {
     pendingActionRef.current = null;
-    if (!user.authenticated && activeRoomId) {
-      pendingRoomIdRef.current = null;
-      setActiveRoomId(null);
-      window.location.hash = '#/';
-    }
     setAuthHint('');
     setShowAuthModal(false);
   };
@@ -512,9 +447,8 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [switchTarget, switchingUrl]);
 
-  // 按 LIFO 优先级从底到顶注册返回拦截：Tab 回首页 -> 退出房间 -> 换源/放映室/TV配对 -> 登录弹窗
+  // 按 LIFO 优先级从底到顶注册返回拦截：Tab 回首页 -> 换源/放映室/TV配对 -> 登录弹窗
   useBackHandler(tab !== 'home', () => switchTab('home'));
-  useBackHandler(Boolean(activeRoomId), exitActiveRoom);
   useBackHandler(Boolean(switchTarget), closeSwitchModal);
   useBackHandler(Boolean(theater), () => setTheater(null));
   useBackHandler(Boolean(tvPairCode && authReady), dismissTvPair);
@@ -569,50 +503,12 @@ export function App() {
               setShowAuthModal(false);
               notify(`欢迎回来，${loggedInUser.display_name || loggedInUser.username}`);
               refreshAccessPolicy();
-              const pendingRoom = pendingRoomIdRef.current;
-              pendingRoomIdRef.current = null;
-              if (pendingRoom) {
-                enterRoom(pendingRoom);
-                return;
-              }
               const cb = pendingActionRef.current;
               pendingActionRef.current = null;
               if (cb) cb();
             }}
           />
         </div>
-      </MotionConfig>
-    );
-  }
-
-  if (activeRoomId && user.authenticated) {
-    return (
-      <MotionConfig reducedMotion="user">
-        <AnimatePresence>
-          {toast && (
-            <motion.div
-              key={toast.id}
-              initial={{ opacity: 0, y: -24, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -18, scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-              className="fixed top-4 left-1/2 -translate-x-1/2 z-[80] glass-sheet px-4 py-2 rounded-full flex items-center gap-2 text-[13px] font-medium shadow-2xl"
-            >
-              {toast.tone === 'error' ? (
-                <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-              )}
-              <span>{toast.msg}</span>
-            </motion.div>
-          )}
-        </AnimatePresence>
-        <RoomView
-          roomId={activeRoomId}
-          user={user}
-          onNotify={notify}
-          onExit={exitActiveRoom}
-        />
       </MotionConfig>
     );
   }
@@ -708,10 +604,6 @@ export function App() {
           onQuickSearch={triggerSearchFromNavOrHome}
           onOpenAuth={() => openAuthModal()}
           onOpenChangePassword={() => setChangePwdOpen(true)}
-          onOpenJoinRoom={() => {
-            setJoinRoomInput('');
-            setJoinRoomOpen(true);
-          }}
           onLogout={handleLogout}
           nativeShell={nativeShell}
           onNativeSettings={() => openNativeServerSettings()}
@@ -727,86 +619,6 @@ export function App() {
           transition={{ type: 'spring', stiffness: 360, damping: 34 }}
           className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 pb-24 md:pb-5"
         >
-          {myActiveRoom && user.authenticated && (
-            <div className="max-w-7xl mx-auto mb-4 bento-card rounded-[22px] px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-[#2563EB]/25 bg-[#2563EB]/5">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-2xl bg-[#2563EB]/15 text-[#2563EB] flex items-center justify-center shrink-0">
-                  <Users className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13px] font-bold truncate">进行中的一起看房间：{myActiveRoom.media.title}</span>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
-                      {myActiveRoom.member_count} / {myActiveRoom.max_members} 人在线
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] truncate">
-                    房间号 {myActiveRoom.room_id} · {myActiveRoom.state.episode_name} · 身份：{myActiveRoom.role === 'host' ? '房主' : '成员'}
-                  </div>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => enterRoom(myActiveRoom.room_id)}
-                  className="px-3 py-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" /> 回到房间
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const url = `${window.location.origin}/#/room/${myActiveRoom.room_id}`;
-                    let ok = false;
-                    if (navigator.clipboard && window.isSecureContext) {
-                      try {
-                        await navigator.clipboard.writeText(url);
-                        ok = true;
-                      } catch {}
-                    }
-                    if (!ok) {
-                      try {
-                        const ta = document.createElement('textarea');
-                        ta.value = url;
-                        ta.setAttribute('readonly', '');
-                        ta.style.position = 'fixed';
-                        ta.style.top = '-9999px';
-                        ta.style.opacity = '0';
-                        document.body.appendChild(ta);
-                        ta.focus();
-                        ta.select();
-                        ta.setSelectionRange(0, url.length);
-                        ok = document.execCommand('copy');
-                        document.body.removeChild(ta);
-                      } catch {}
-                    }
-                    if (ok) notify('已复制房间分享链接');
-                    else window.prompt('请手动复制房间链接：', url);
-                  }}
-                  className="px-3 py-1.5 rounded-xl subtle-chip subtle-chip-hover text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" /> 复制链接
-                </button>
-                {myActiveRoom.role === 'host' && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await api.dissolveRoom(myActiveRoom.room_id);
-                        setMyActiveRoom(null);
-                        notify('房间已解散');
-                      } catch (err: unknown) {
-                        notify(err instanceof Error ? err.message : '解散失败', 'error');
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-300 hover:bg-rose-500/25 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> 解散
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
           <MobilePullToRefresh disabled={sheetOpen || Boolean(switchTarget)} onRefresh={handlePullRefresh}>
           <AnimatePresence mode={isMobileViewport ? 'sync' : 'wait'}>
             <motion.div
@@ -882,7 +694,6 @@ export function App() {
                   refreshTrigger={libRefresh}
                   onNotify={notify}
                   onPlayLibrary={(input) => launchTheater(input)}
-                  onOpenRoom={(rid) => enterRoom(rid)}
                   onOpenSubscriptions={() => switchTab('subscriptions')}
                 />
               )}
@@ -1263,12 +1074,6 @@ export function App() {
                 setShowAuthModal(false);
                 notify(`欢迎回来，${loggedInUser.display_name || loggedInUser.username}`);
                 refreshAccessPolicy();
-                const pendingRoom = pendingRoomIdRef.current;
-                pendingRoomIdRef.current = null;
-                if (pendingRoom) {
-                  enterRoom(pendingRoom);
-                  return;
-                }
                 const cb = pendingActionRef.current;
                 pendingActionRef.current = null;
                 if (cb) cb();
@@ -1284,94 +1089,6 @@ export function App() {
           onNotify={notify}
         />
 
-        <AnimatePresence>
-          {joinRoomOpen && user.authenticated && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
-              onClick={() => !joiningRoom && setJoinRoomOpen(false)}
-            >
-              <motion.form
-                initial={{ opacity: 0, scale: 0.96, y: 8 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96, y: 8 }}
-                onClick={(e) => e.stopPropagation()}
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const rid = extractRoomIdFromInput(joinRoomInput);
-                  if (!rid) {
-                    notify('请输入有效的房间号或分享链接', 'error');
-                    return;
-                  }
-                  setJoiningRoom(true);
-                  try {
-                    const snap = await api.getRoom(rid);
-                    if (snap.is_full) {
-                      notify('该房间人数已满（最多 5 人）', 'error');
-                      return;
-                    }
-                    setJoinRoomOpen(false);
-                    setJoinRoomInput('');
-                    enterRoom(rid);
-                  } catch (err: unknown) {
-                    notify(err instanceof Error ? err.message : '未找到该一起看房间或已解散', 'error');
-                  } finally {
-                    setJoiningRoom(false);
-                  }
-                }}
-                className="w-full max-w-md rounded-3xl glass-sheet border border-[var(--border-hairline)] shadow-2xl p-5 space-y-4"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-9 h-9 rounded-2xl bg-[#2563EB]/15 text-[#2563EB] flex items-center justify-center">
-                      <Users className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <h3 className="text-[15px] font-bold">加入一起看房间</h3>
-                      <p className="text-[11px] text-[var(--text-tertiary)]">支持输入房间号，或粘贴好友发来的房间链接</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => !joiningRoom && setJoinRoomOpen(false)}
-                    className="w-8 h-8 rounded-full subtle-chip flex items-center justify-center cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <input
-                  type="text"
-                  autoFocus
-                  value={joinRoomInput}
-                  onChange={(e) => setJoinRoomInput(e.target.value)}
-                  placeholder="输入房间号或粘贴 #/room/xxx 链接..."
-                  className="w-full px-3.5 py-2.5 rounded-2xl subtle-chip text-[13px] outline-none focus:ring-2 focus:ring-[#2563EB]/40"
-                />
-
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => !joiningRoom && setJoinRoomOpen(false)}
-                    className="px-4 py-2 rounded-full subtle-chip subtle-chip-hover text-[13px] font-medium cursor-pointer"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={joiningRoom}
-                    className="px-4 py-2 rounded-full bg-gradient-to-b from-[#3B82F6] to-[#2563EB] text-white text-[13px] font-medium shadow-sm shadow-blue-500/25 hover:brightness-105 disabled:opacity-60 flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {joiningRoom && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    立即加入
-                  </button>
-                </div>
-              </motion.form>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
     </MotionConfig>
   );

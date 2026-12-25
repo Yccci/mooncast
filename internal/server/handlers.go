@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/bcrypt"
 
 	"mooncast/internal/danmaku"
@@ -31,7 +30,6 @@ import (
 	"mooncast/internal/pan115"
 	"mooncast/internal/pansou"
 	"mooncast/internal/quark"
-	"mooncast/internal/room"
 	"mooncast/internal/scraper"
 	"mooncast/internal/scraper/fnos"
 	"mooncast/internal/subtitle"
@@ -61,7 +59,6 @@ type Handler struct {
 	tracker                  *tracker.Scheduler
 	subtitle                 *subtitle.Service
 	danmaku                  *danmaku.Service
-	roomHub                  *room.Hub
 	logMgr                   *logger.Manager
 	log                      *slog.Logger
 	loginLimiter             *loginRateLimiter
@@ -90,7 +87,6 @@ func NewHandler(
 	lc *lifecycle.Service,
 	tr *tracker.Scheduler,
 	sub *subtitle.Service,
-	roomHub *room.Hub,
 	logMgr *logger.Manager,
 	log *slog.Logger,
 ) *Handler {
@@ -134,7 +130,6 @@ func NewHandler(
 		tracker:      tr,
 		subtitle:     sub,
 		danmaku:      danmaku.NewService(db, log),
-		roomHub:      roomHub,
 		logMgr:       logMgr,
 		log:          log,
 		loginLimiter: newLoginRateLimiter(),
@@ -4086,239 +4081,5 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 		"cleared": true,
 		"scope":   scope,
 		"stats":   h.buildCacheStatsPayload(),
-	})
-}
-
-// ---- Shared Watch Together Rooms ----
-
-var roomWSUpgrader = websocket.Upgrader{
-	ReadBufferSize:  1024,
-	WriteBufferSize: 4096,
-	CheckOrigin: func(r *http.Request) bool {
-		origin := strings.TrimSpace(r.Header.Get("Origin"))
-		if origin == "" {
-			return true
-		}
-		u, err := url.Parse(origin)
-		if err != nil {
-			return false
-		}
-		return strings.EqualFold(u.Host, r.Host)
-	},
-}
-
-func (h *Handler) createRoom(w http.ResponseWriter, r *http.Request) {
-	if h.roomHub == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "room_unavailable", "共享房间服务未就绪")
-		return
-	}
-	claims := GetClaims(r.Context())
-	var body struct {
-		MediaItemID int64 `json:"media_item_id"`
-		EpisodeID   int64 `json:"episode_id"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.MediaItemID <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "validation", "请从影库选择有效的收藏作品")
-		return
-	}
-	item, err := h.db.GetMediaItem(r.Context(), body.MediaItemID)
-	if err != nil || item == nil {
-		writeJSONError(w, http.StatusNotFound, "not_found", "收藏作品不存在")
-		return
-	}
-	if item.UserID != claims.UserID {
-		writeJSONError(w, http.StatusForbidden, "forbidden", "只能使用自己影库收藏的作品创建房间")
-		return
-	}
-	eps, err := h.db.ListMediaEpisodes(r.Context(), item.ID)
-	if err != nil || len(eps) == 0 {
-		writeJSONError(w, http.StatusBadRequest, "no_episodes", "该作品暂无可播放剧集")
-		return
-	}
-	initEpID := body.EpisodeID
-	var initPos float64
-	if hist, herr := h.db.GetWatchHistory(r.Context(), claims.UserID, fmt.Sprintf("lib:%d", item.ID)); herr == nil && hist != nil {
-		if initEpID <= 0 {
-			for _, ep := range eps {
-				if (hist.QuarkFID != "" && ep.QuarkFID == hist.QuarkFID) ||
-					(hist.EpisodeName != "" && (ep.FileName == hist.EpisodeName || ep.Title == hist.EpisodeName)) {
-					initEpID = ep.ID
-					initPos = hist.PositionSec
-					break
-				}
-			}
-		} else {
-			for _, ep := range eps {
-				if ep.ID == initEpID &&
-					((hist.QuarkFID != "" && ep.QuarkFID == hist.QuarkFID) ||
-						(hist.EpisodeName != "" && (ep.FileName == hist.EpisodeName || ep.Title == hist.EpisodeName))) {
-					initPos = hist.PositionSec
-					break
-				}
-			}
-		}
-	}
-	rm, err := h.roomHub.CreateRoom(room.RoomMember{
-		UserID:      claims.UserID,
-		Username:    claims.Username,
-		DisplayName: claims.DisplayName,
-		Role:        "host",
-	}, *item, eps, initEpID, initPos)
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "room_create_failed", err.Error())
-		return
-	}
-	if h.logMgr != nil {
-		h.logMgr.LogAction("共享房间", claims.Username, "创建一起看房间", "ip="+clientIPOf(r)+" room="+rm.ID()+" title="+item.Title)
-	}
-	writeJSON(w, http.StatusOK, rm.Snapshot(claims.UserID))
-}
-
-func (h *Handler) getMyRoom(w http.ResponseWriter, r *http.Request) {
-	if h.roomHub == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"room": nil})
-		return
-	}
-	claims := GetClaims(r.Context())
-	rm, ok := h.roomHub.GetUserRoom(claims.UserID)
-	if !ok {
-		writeJSON(w, http.StatusOK, map[string]any{"room": nil})
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"room": rm.Snapshot(claims.UserID)})
-}
-
-func (h *Handler) getRoom(w http.ResponseWriter, r *http.Request) {
-	if h.roomHub == nil {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	claims := GetClaims(r.Context())
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	rm, ok := h.roomHub.GetRoom(id)
-	if !ok {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	writeJSON(w, http.StatusOK, rm.Snapshot(claims.UserID))
-}
-
-func (h *Handler) resolveRoomPlay(w http.ResponseWriter, r *http.Request) {
-	if h.roomHub == nil {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	claims := GetClaims(r.Context())
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	rm, ok := h.roomHub.GetRoom(id)
-	if !ok {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	if allowed, err := rm.CanAccess(claims.UserID); !allowed {
-		if errors.Is(err, room.ErrRoomFull) {
-			writeJSONError(w, http.StatusConflict, "room_full", err.Error())
-			return
-		}
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	epID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("episode_id")), 10, 64)
-	ep, ok := rm.EpisodeByID(epID)
-	if !ok {
-		writeJSONError(w, http.StatusNotFound, "episode_not_found", "剧集不存在")
-		return
-	}
-	clientType := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("client")))
-	switch clientType {
-	case "apk", "desktop", "web":
-	default:
-		clientType = "web"
-	}
-	res, err := h.play.ResolvePlayWithHint(r.Context(), ep.QuarkFID, clientType, r.UserAgent(), ep.FileName, ep.FileSize)
-	if err != nil {
-		writeAppErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (h *Handler) getRoomSubtitles(w http.ResponseWriter, r *http.Request) {
-	if h.roomHub == nil {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	claims := GetClaims(r.Context())
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	rm, ok := h.roomHub.GetRoom(id)
-	if !ok {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	if allowed, err := rm.CanAccess(claims.UserID); !allowed {
-		if errors.Is(err, room.ErrRoomFull) {
-			writeJSONError(w, http.StatusConflict, "room_full", err.Error())
-			return
-		}
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	subs := h.lifecycle.ListDirSubtitles(r.Context(), rm.Media().QuarkDirFID)
-	if subs == nil {
-		subs = []lifecycle.CloudSubtitle{}
-	}
-	writeJSON(w, http.StatusOK, subs)
-}
-
-func (h *Handler) dissolveRoom(w http.ResponseWriter, r *http.Request) {
-	if h.roomHub == nil {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	claims := GetClaims(r.Context())
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	err := h.roomHub.DissolveRoom(id, claims.UserID)
-	if err != nil {
-		if errors.Is(err, room.ErrForbidden) {
-			writeJSONError(w, http.StatusForbidden, "forbidden", "仅房主可解散房间")
-			return
-		}
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	if h.logMgr != nil {
-		h.logMgr.LogAction("共享房间", claims.Username, "房主解散房间", "ip="+clientIPOf(r)+" room="+id)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"dissolved": true})
-}
-
-func (h *Handler) roomWS(w http.ResponseWriter, r *http.Request) {
-	if h.roomHub == nil {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	claims := GetClaims(r.Context())
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	rm, ok := h.roomHub.GetRoom(id)
-	if !ok {
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	if allowed, err := rm.CanAccess(claims.UserID); !allowed {
-		if errors.Is(err, room.ErrRoomFull) {
-			writeJSONError(w, http.StatusConflict, "room_full", err.Error())
-			return
-		}
-		writeJSONError(w, http.StatusNotFound, "room_not_found", "房间不存在或已解散")
-		return
-	}
-	conn, err := roomWSUpgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	_ = rm.JoinWS(conn, room.RoomMember{
-		UserID:      claims.UserID,
-		Username:    claims.Username,
-		DisplayName: claims.DisplayName,
 	})
 }

@@ -207,15 +207,11 @@ data class ShareFileItem(
 data class PlayerLaunchArgs(
     val fid: String,
     val title: String,
-    val mode: String = "library", // library | preview | room
+    val mode: String = "library", // library | preview
     val mediaKey: String = "",
     val mediaItemId: Long = 0L,
     val sessionId: String = "",
-    val roomId: String = "",
     val episodeId: Long = 0L,
-    val isHost: Boolean = false,
-    val allowMemberControl: Boolean = true,
-    val currentUserId: Long = 0L,
     val posterPath: String = "",
     val resumeSec: Double = 0.0,
     val currentIndex: Int = 0,

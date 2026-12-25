@@ -69,7 +69,7 @@ func setupV163TestServer(t *testing.T, withScraper bool) (*database.DB, *Auth, *
 	}
 	lc := lifecycle.NewService(db, qCli, nil, sc, slog.Default())
 
-	h := NewHandler(db, tmpDir, auth, qCli, tvSvc, nil, ps, nil, sc, lc, nil, nil, nil, nil, slog.Default())
+	h := NewHandler(db, tmpDir, auth, qCli, tvSvc, nil, ps, nil, sc, lc, nil, nil, nil, slog.Default())
 	return db, auth, h, NewRouter(h), adminTok, userTok
 }
 

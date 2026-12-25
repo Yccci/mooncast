@@ -39,7 +39,7 @@ pub struct CloudSubtitle {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerLaunchArgs {
-    pub mode: String, // "library" | "preview" | "room"
+    pub mode: String, // "library" | "preview"
     pub title: String,
     pub fid: String,
     pub media_key: String,
@@ -48,15 +48,7 @@ pub struct PlayerLaunchArgs {
     #[serde(default)]
     pub session_id: Option<String>,
     #[serde(default)]
-    pub room_id: Option<String>,
-    #[serde(default)]
     pub episode_id: Option<i64>,
-    #[serde(default)]
-    pub is_host: Option<bool>,
-    #[serde(default)]
-    pub allow_member_control: Option<bool>,
-    #[serde(default)]
-    pub current_user_id: Option<i64>,
     #[serde(default)]
     pub poster_path: Option<String>,
     #[serde(default)]

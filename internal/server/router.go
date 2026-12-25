@@ -176,14 +176,6 @@ func NewRouter(h *Handler) http.Handler {
 			usr.Get("/subtitle-binding", h.getSubtitleBinding)
 			usr.Put("/subtitle-binding", h.upsertSubtitleBinding)
 
-			// 共享观影房间（一起看）
-			usr.Post("/rooms", h.createRoom)
-			usr.Get("/rooms/mine", h.getMyRoom)
-			usr.Get("/rooms/{id}", h.getRoom)
-			usr.Get("/rooms/{id}/play", h.resolveRoomPlay)
-			usr.Get("/rooms/{id}/subtitles", h.getRoomSubtitles)
-			usr.Delete("/rooms/{id}", h.dissolveRoom)
-			usr.Get("/rooms/{id}/ws", h.roomWS)
 		})
 
 		// 3. 管理员专属路由（RequireAdmin：普通用户返回 403，游客返回 401）

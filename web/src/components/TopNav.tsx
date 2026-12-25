@@ -15,7 +15,6 @@ import {
   Settings,
   KeyRound,
   ChevronDown,
-  Users,
   RefreshCw,
 } from 'lucide-react';
 import type { NavTab, UserMe } from '../types';
@@ -31,7 +30,6 @@ interface TopNavProps {
   onOpenAuth: () => void;
   onLogout: () => void;
   onOpenChangePassword?: () => void;
-  onOpenJoinRoom?: () => void;
   onNativeSettings?: () => void;
   onNativeCheckUpdate?: () => void;
 }
@@ -61,7 +59,6 @@ export const TopNav: React.FC<TopNavProps> = ({
   onOpenAuth,
   onLogout,
   onOpenChangePassword,
-  onOpenJoinRoom,
   onNativeSettings,
   onNativeCheckUpdate,
 }) => {
@@ -298,20 +295,6 @@ export const TopNav: React.FC<TopNavProps> = ({
                   {nativeShell && (
                     <button type="button" onClick={() => { setAccountMenuOpen(false); onNativeSettings?.(); }} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left">
                       <Settings className="w-4 h-4 text-[#2563EB]" /> 客户端设置
-                    </button>
-                  )}
-
-                  {onOpenJoinRoom && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountMenuOpen(false);
-                        onOpenJoinRoom();
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer text-left"
-                    >
-                      <Users className="w-4 h-4 text-[#2563EB]" />
-                      加入一起看房间
                     </button>
                   )}
 

@@ -240,8 +240,6 @@ impl MoonCastApiClient {
     pub async fn get_play_info(
         &self,
         fid: &str,
-        room_id: Option<&str>,
-        episode_id: Option<i64>,
         override_origin: Option<&str>,
         override_token: Option<&str>,
     ) -> Result<PlayInfoResponse, String> {
@@ -249,16 +247,7 @@ impl MoonCastApiClient {
         if base.is_empty() {
             return Err("未配置月映服务器地址".to_string());
         }
-        let path = match room_id.filter(|r| !r.trim().is_empty()) {
-            Some(rid) => {
-                let mut q = format!("/api/v1/rooms/{}/play?client=desktop", encode_uri_component(rid));
-                if let Some(ep_id) = episode_id.filter(|&id| id > 0) {
-                    q.push_str(&format!("&episode_id={ep_id}"));
-                }
-                q
-            }
-            None => format!("/api/v1/play/{}?client=desktop", encode_uri_component(fid)),
-        };
+        let path = format!("/api/v1/play/{}?client=desktop", encode_uri_component(fid));
         let data = self
             .request_json("GET", &base, &path, None, override_token)
             .await?;
