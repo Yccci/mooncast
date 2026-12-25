@@ -42,6 +42,13 @@ class TvSearchPosterAdapter(
 
     fun submit(list: List<SearchCard>) = submitList(list)
 
+    private var cardWidth = 0
+    fun resizeCards(width: Int) {
+        if (width <= 0 || cardWidth == width) return
+        cardWidth = width
+        notifyDataSetChanged()
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_tv_search_poster, parent, false)
@@ -52,10 +59,14 @@ class TvSearchPosterAdapter(
             it.contentInsetDp = 3f
             it.rimRadiusDp = 10f
         }
+        if (cardWidth > 0) view.layoutParams.width = cardWidth
         return Holder(view)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        if (cardWidth > 0 && holder.itemView.layoutParams.width != cardWidth) {
+            holder.itemView.layoutParams = holder.itemView.layoutParams.apply { width = cardWidth }
+        }
         val card = getItem(position)
         holder.title.text = card.title
         holder.meta.text = card.meta

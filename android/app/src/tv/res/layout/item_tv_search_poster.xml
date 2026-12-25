@@ -1,80 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 搜索结果海报卡：2:3 封面 + 片名 + 来源信息 -->
 <com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:focusable="true"
-    android:focusableInTouchMode="false">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content">
-
-            <com.mooncast.app.tv.widget.TvRatioImageView
-                android:id="@+id/poster_cover"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_tv_search_poster_ph"
-                android:clipToOutline="true"
-                android:scaleType="centerCrop" />
-
-            <TextView
-                android:id="@+id/poster_letter"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:textColor="#66FFFFFF"
-                android:textSize="@dimen/tv_search_poster_letter_size"
-                android:visibility="gone"
-                tools:text="多喜" />
-
-            <TextView
-                android:id="@+id/poster_source"
-                android:layout_width="wrap_content"
-                android:layout_height="@dimen/tv_search_poster_badge_height"
-                android:layout_margin="@dimen/tv_search_poster_badge_margin"
-                android:background="@drawable/bg_tv_search_source_badge"
-                android:gravity="center"
-                android:includeFontPadding="false"
-                android:minWidth="@dimen/tv_search_poster_badge_height"
-                android:paddingStart="@dimen/tv_search_poster_badge_padding"
-                android:paddingEnd="@dimen/tv_search_poster_badge_padding"
-                android:textColor="#0E1118"
-                android:textSize="@dimen/tv_search_poster_badge_size"
-                android:textStyle="bold"
-                tools:text="夸克" />
+    android:layout_width="@dimen/tv_result_min_card_width" android:layout_height="wrap_content" android:focusable="true">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/bg_tv_card"
+        android:padding="@dimen/tv_discovery_filter_gap">
+        <FrameLayout android:layout_width="@dimen/tv_result_cover_width" android:layout_height="wrap_content">
+            <com.mooncast.app.tv.widget.TvRatioImageView android:id="@+id/poster_cover"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:background="@drawable/bg_tv_search_poster_ph" android:clipToOutline="true" android:scaleType="centerCrop"/>
+            <TextView android:id="@+id/poster_letter" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:gravity="center" android:textColor="#88FFFFFF" android:textSize="@dimen/tv_discovery_title_size"/>
         </FrameLayout>
-
-        <TextView
-            android:id="@+id/poster_title"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_search_poster_title_gap"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:textColor="@color/tv_search_white"
-            android:textSize="@dimen/tv_search_poster_title_size"
-            android:textStyle="bold"
-            tools:text="多喜一家人（臻彩）" />
-
-        <TextView
-            android:id="@+id/poster_meta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_search_poster_meta_gap"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:textColor="@color/tv_search_muted"
-            android:textSize="@dimen/tv_search_poster_meta_size"
-            tools:text="更新至第34集完结 · 夸克" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:layout_marginStart="@dimen/tv_small_gap">
+            <TextView android:id="@+id/poster_source" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:paddingStart="6dp" android:paddingEnd="6dp" android:paddingTop="2dp" android:paddingBottom="2dp"
+                android:background="@drawable/bg_tv_search_source_badge" android:textColor="#0E1118"
+                android:textSize="@dimen/tv_discovery_badge_size" android:textStyle="bold"/>
+            <TextView android:id="@+id/poster_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" android:maxLines="3" android:minLines="3" android:ellipsize="end"
+                android:textColor="@color/tv_search_white" android:textSize="@dimen/tv_discovery_title_size" android:textStyle="bold"/>
+            <TextView android:id="@+id/poster_meta" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:maxLines="2" android:minLines="2" android:ellipsize="end" android:textColor="@color/tv_search_muted"
+                android:textSize="@dimen/tv_discovery_meta_size"/>
+        </LinearLayout>
     </LinearLayout>
 </com.mooncast.app.tv.widget.TvFocusCard>

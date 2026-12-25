@@ -43,7 +43,7 @@ class TvHomeFragment : Fragment() {
     private var loading = false
     private var request: Job? = null
     private val adapter = TvPosterAdapter(R.layout.item_tv_discovery_poster, ratingPrefix = "豆 ") { card ->
-        (card.payload as? DoubanItem)?.let { host.openSearch(it.title) }
+        (card.payload as? DoubanItem)?.let { TvSearchActivity.start(requireContext(), it.title, it.posterUrl) }
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =

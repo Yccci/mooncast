@@ -21,7 +21,8 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/tv_text"
-            android:textSize="@dimen/tv_detail_episode_title_size"
+            android:textStyle="bold"
+            android:textSize="@dimen/tv_discovery_filter_text_size"
             tools:text="第 01 集" />
 
         <TextView
@@ -32,7 +33,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="@dimen/tv_detail_episode_file_size"
+            android:textSize="@dimen/tv_discovery_meta_size"
             tools:text="filename.mkv" />
     </LinearLayout>
 </com.mooncast.app.tv.widget.TvFocusCard>

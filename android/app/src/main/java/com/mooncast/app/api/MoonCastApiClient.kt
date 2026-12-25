@@ -249,11 +249,11 @@ class MoonCastApiClient(
         parseCloudSubtitles(arr)
     }
 
-    suspend fun search(kw: String, cursor: Int = 0, limit: Int = 20): List<SearchItem> =
+    suspend fun search(kw: String, cursor: Int = 0, limit: Int = 20, refresh: Boolean = false): List<SearchItem> =
         withContext(Dispatchers.IO) {
             val obj = requestJson(
                 "GET",
-                "/api/v1/search?kw=${encode(kw)}&refresh=0&cursor=$cursor&limit=$limit"
+                "/api/v1/search?kw=${encode(kw)}&refresh=${if (refresh) 1 else 0}&cursor=$cursor&limit=$limit"
             ) as? JSONObject ?: JSONObject()
             val arr = obj.optJSONArray("items") ?: JSONArray()
             buildList {

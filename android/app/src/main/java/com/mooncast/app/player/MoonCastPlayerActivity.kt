@@ -1402,6 +1402,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val span = when {
+            BuildConfig.IS_TV -> if (multiVersion || items.any { it.title.length > 24 }) 3 else 6
             multiVersion -> 1
             landscape -> 5
             else -> 4
@@ -1410,6 +1411,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             activity = this,
             episodes = items,
             spanCount = span,
+            tv = BuildConfig.IS_TV,
             onPicked = { item ->
                 val idx = item.id.toIntOrNull() ?: -1
                 if (idx in episodeList.indices) switchToEpisode(idx)

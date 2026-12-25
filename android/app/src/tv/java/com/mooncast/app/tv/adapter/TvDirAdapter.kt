@@ -36,6 +36,13 @@ class TvDirAdapter(
 
     fun itemAt(position: Int): ShareFileItem? = currentList.getOrNull(position)
 
+    private var cardWidth = 0
+    fun resizeCards(width: Int) {
+        if (width <= 0 || cardWidth == width) return
+        cardWidth = width
+        notifyDataSetChanged()
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_dir_file, parent, false)
         (view as? com.mooncast.app.tv.widget.TvFocusCard)?.apply {
@@ -43,10 +50,14 @@ class TvDirAdapter(
             focusScaleX = 1f
             focusScaleY = 1.03f
         }
+        if (cardWidth > 0) view.layoutParams.width = cardWidth
         return Holder(view)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
+        if (cardWidth > 0 && holder.itemView.layoutParams.width != cardWidth) {
+            holder.itemView.layoutParams = holder.itemView.layoutParams.apply { width = cardWidth }
+        }
         val item = getItem(position)
         holder.name.text = item.fileName
         holder.size.text = formatSize(item.size)

@@ -24,6 +24,7 @@
 
         <!-- 标题 + 遥控器按键提示 -->
         <FrameLayout
+            android:id="@+id/search_page_heading"
             android:layout_width="match_parent"
             android:layout_height="wrap_content">
 
@@ -329,7 +330,7 @@
                         android:includeFontPadding="false"
                         android:maxLines="1"
                         android:textColor="@color/tv_search_white"
-                        android:textSize="@dimen/tv_search_result_title_size"
+                        android:textSize="@dimen/tv_discovery_title_size"
                         android:textStyle="bold"
                         tools:text="“多喜一家人”的结果" />
 
@@ -346,12 +347,21 @@
                         android:textColor="@color/tv_search_muted"
                         android:textSize="@dimen/tv_search_count_text_size"
                         tools:text="全源搜索 · 35 项 · 搜索中" />
+
+                    <Button
+                        android:id="@+id/search_refresh"
+                        style="@style/Tv.SecondaryButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="@dimen/tv_search_gap"
+                        android:text="刷新结果"
+                        android:textSize="@dimen/tv_discovery_filter_text_size" />
                 </LinearLayout>
 
                 <androidx.leanback.widget.HorizontalGridView
                     android:id="@+id/search_source_chips"
                     android:layout_width="match_parent"
-                    android:layout_height="@dimen/tv_search_chip_row_height"
+                    android:layout_height="@dimen/tv_discovery_filter_height"
                     android:layout_marginTop="@dimen/tv_search_chip_row_gap"
                     android:clipChildren="false"
                     android:clipToPadding="false"
@@ -368,7 +378,7 @@
                     android:includeFontPadding="false"
                     android:maxLines="1"
                     android:textColor="@color/tv_search_muted"
-                    android:textSize="@dimen/tv_search_muted_size"
+                    android:textSize="@dimen/tv_discovery_meta_size"
                     tools:text="搜索 · 搜索中 18/31 来源 · 9 个命中 · 4 失败" />
 
                 <LinearLayout
