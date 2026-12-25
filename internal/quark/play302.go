@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -84,28 +83,6 @@ func VerifyStreamToken(secret, fid, token string) bool {
 	return hmac.Equal([]byte(expected), []byte(parts[1]))
 }
 
-func SignSegmentToken(secret, rawURL string, ttl time.Duration) string {
-	return SignStreamToken(secret, "ts:"+rawURL, ttl)
-}
-
-func VerifySegmentToken(secret, rawURL, token string) bool {
-	return VerifyStreamToken(secret, "ts:"+rawURL, token)
-}
-
-func isAllowedQuarkMediaURL(rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return false
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "quark.cn" || strings.HasSuffix(host, ".quark.cn")
-}
-
-const m3u8RefreshDebounce = 15 * time.Second
-
 var sensitiveQueryParamRe = regexp.MustCompile(`(?i)(\b(?:access_token|auth_key|token)=)([^&\s"'#<>]+)`)
 
 func sanitizeErrURL(err error) error {
@@ -127,11 +104,6 @@ func sanitizeErrURL(err error) error {
 	return errors.New(sanitized)
 }
 
-type cachedM3U8Segments struct {
-	segments  []string
-	updatedAt time.Time
-}
-
 type PlayService struct {
 	client *Client
 	tv     *TVService
@@ -140,18 +112,12 @@ type PlayService struct {
 	streamOnce   sync.Once
 	streamClient *http.Client
 
-	m3u8Mu      sync.Mutex
-	m3u8Cache   map[string]cachedM3U8Segments
-	m3u8KeyLock map[string]*sync.Mutex
-	m3u8Fetcher func(ctx context.Context, fid, res string, wantHTTPS bool) ([]string, error)
 }
 
 func NewPlayService(client *Client, tv *TVService) *PlayService {
 	return &PlayService{
-		client:      client,
-		tv:          tv,
-		m3u8Cache:   make(map[string]cachedM3U8Segments),
-		m3u8KeyLock: make(map[string]*sync.Mutex),
+		client: client,
+		tv:     tv,
 	}
 }
 
@@ -600,57 +566,6 @@ func (p *PlayService) Serve302WithRoute(w http.ResponseWriter, r *http.Request, 
 	}, nil
 }
 
-func m3u8CacheKey(fid, wantRes string, wantHTTPS bool) string {
-	return fid + "|" + wantRes + "|" + strconv.FormatBool(wantHTTPS)
-}
-
-func (p *PlayService) m3u8LockFor(key string) *sync.Mutex {
-	p.m3u8Mu.Lock()
-	defer p.m3u8Mu.Unlock()
-	if p.m3u8KeyLock == nil {
-		p.m3u8KeyLock = make(map[string]*sync.Mutex)
-	}
-	lk, ok := p.m3u8KeyLock[key]
-	if !ok {
-		lk = &sync.Mutex{}
-		p.m3u8KeyLock[key] = lk
-	}
-	return lk
-}
-
-func (p *PlayService) getM3U8Cache(key string) (cachedM3U8Segments, bool) {
-	p.m3u8Mu.Lock()
-	defer p.m3u8Mu.Unlock()
-	if p.m3u8Cache == nil {
-		return cachedM3U8Segments{}, false
-	}
-	entry, ok := p.m3u8Cache[key]
-	return entry, ok
-}
-
-func (p *PlayService) setM3U8Cache(key string, segments []string) {
-	copied := make([]string, len(segments))
-	copy(copied, segments)
-
-	p.m3u8Mu.Lock()
-	defer p.m3u8Mu.Unlock()
-	if p.m3u8Cache == nil {
-		p.m3u8Cache = make(map[string]cachedM3U8Segments)
-	}
-	if len(p.m3u8Cache) > 1024 {
-		cutoff := time.Now().Add(-8 * time.Hour)
-		for k, v := range p.m3u8Cache {
-			if v.updatedAt.Before(cutoff) {
-				delete(p.m3u8Cache, k)
-			}
-		}
-	}
-	p.m3u8Cache[key] = cachedM3U8Segments{
-		segments:  copied,
-		updatedAt: time.Now(),
-	}
-}
-
 func (p *PlayService) resolveM3U8TargetURL(ctx context.Context, fid, wantRes string) (string, error) {
 	if p.tv == nil {
 		return "", domain.Errorf(domain.CodeInternal, "TV 服务未初始化")
@@ -718,48 +633,10 @@ func resolveM3U8LineURL(trimmed string, baseParsed *url.URL, wantHTTPS bool) str
 	return normalizeRedirectScheme(abs, wantHTTPS)
 }
 
-func parseM3U8Segments(raw []byte, baseParsed *url.URL, wantHTTPS bool) []string {
-	var segments []string
-	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
-	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		trimmed := strings.TrimSpace(scanner.Text())
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		segments = append(segments, resolveM3U8LineURL(trimmed, baseParsed, wantHTTPS))
-	}
-	return segments
-}
-
-func segmentTokenPayload(rawURL, fid, res string, idx int) string {
-	return rawURL + "|" + fid + "|" + res + "|" + strconv.Itoa(idx)
-}
-
-func rewriteM3U8Manifest(raw []byte, baseParsed *url.URL, fid, wantRes, secret string, wantHTTPS, directTS bool) (string, []string) {
-	formatProxyURL := func(norm string, segIdx int) string {
-		if directTS {
-			return norm
-		}
-		enc := base64.RawURLEncoding.EncodeToString([]byte(norm))
-		tokenSubject := norm
-		if segIdx >= 0 {
-			tokenSubject = segmentTokenPayload(norm, fid, wantRes, segIdx)
-		}
-		sig := SignSegmentToken(secret, tokenSubject, 8*time.Hour)
-		u := "/api/v1/stream/seg.ts?u=" + enc + "&sig=" + url.QueryEscape(sig)
-		if segIdx >= 0 {
-			u += "&fid=" + url.QueryEscape(fid) + "&res=" + url.QueryEscape(wantRes) + "&idx=" + strconv.Itoa(segIdx)
-		}
-		return u
-	}
-	formatKeyURL := func(absURL string) string {
-		return formatProxyURL(normalizeRedirectScheme(absURL, wantHTTPS), -1)
-	}
-
+// rewriteM3U8Manifest resolves relative resources to direct CDN URLs.
+func rewriteM3U8Manifest(raw []byte, baseParsed *url.URL, wantHTTPS bool) (string, []string) {
 	var out strings.Builder
 	var segments []string
-	segIdx := 0
 	scanner := bufio.NewScanner(strings.NewReader(string(raw)))
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
@@ -767,7 +644,7 @@ func rewriteM3U8Manifest(raw []byte, baseParsed *url.URL, fid, wantRes, secret s
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			if strings.Contains(trimmed, "URI=\"") && baseParsed != nil {
-				line = rewriteKeyURI(trimmed, baseParsed, wantHTTPS, formatKeyURL)
+				line = rewriteKeyURI(trimmed, baseParsed, wantHTTPS, nil)
 			}
 			out.WriteString(line)
 			out.WriteByte('\n')
@@ -775,56 +652,13 @@ func rewriteM3U8Manifest(raw []byte, baseParsed *url.URL, fid, wantRes, secret s
 		}
 		norm := resolveM3U8LineURL(trimmed, baseParsed, wantHTTPS)
 		segments = append(segments, norm)
-		out.WriteString(formatProxyURL(norm, segIdx))
+		out.WriteString(norm)
 		out.WriteByte('\n')
-		segIdx++
 	}
 	return out.String(), segments
 }
 
-func (p *PlayService) fetchM3U8Segments(ctx context.Context, fid, wantRes string, wantHTTPS bool) ([]string, error) {
-	if p.m3u8Fetcher != nil {
-		return p.m3u8Fetcher(ctx, fid, wantRes, wantHTTPS)
-	}
-	raw, baseParsed, err := p.fetchM3U8Raw(ctx, fid, wantRes)
-	if err != nil {
-		return nil, err
-	}
-	return parseM3U8Segments(raw, baseParsed, wantHTTPS), nil
-}
-
-func (p *PlayService) refreshSegmentURL(ctx context.Context, fid, wantRes string, wantHTTPS bool, idx int, failedURL string) (string, error) {
-	if fid == "" || idx < 0 {
-		return "", nil
-	}
-	key := m3u8CacheKey(fid, wantRes, wantHTTPS)
-	kl := p.m3u8LockFor(key)
-	kl.Lock()
-	defer kl.Unlock()
-
-	if entry, ok := p.getM3U8Cache(key); ok && time.Since(entry.updatedAt) < m3u8RefreshDebounce {
-		if idx < len(entry.segments) {
-			if cand := entry.segments[idx]; cand != "" && cand != failedURL {
-				return cand, nil
-			}
-		}
-	}
-
-	segments, err := p.fetchM3U8Segments(ctx, fid, wantRes, wantHTTPS)
-	if err != nil {
-		return "", err
-	}
-	for i := range segments {
-		segments[i] = normalizeRedirectScheme(segments[i], wantHTTPS)
-	}
-	p.setM3U8Cache(key, segments)
-	if idx >= len(segments) {
-		return "", nil
-	}
-	return segments[idx], nil
-}
-
-// ServeM3U8Manifest 改写 M3U8 清单：Safari 原生 HLS 可加 direct_ts=1 直连分片；hls.js 浏览器默认改写为同源 CORS /api/v1/stream/ts 解决夸克 CDN 无 ACAO 跨域限制。
+// ServeM3U8Manifest 仅改写播放清单，所有媒体分片与密钥均由客户端直连 CDN。
 func (p *PlayService) ServeM3U8Manifest(w http.ResponseWriter, r *http.Request, fid, resolution string) error {
 	_, err := p.ServeM3U8ManifestWithRoute(w, r, fid, resolution)
 	return err
@@ -838,11 +672,7 @@ func (p *PlayService) ServeM3U8ManifestWithRoute(w http.ResponseWriter, r *http.
 		return StreamRouteInfo{}, err
 	}
 
-	wantHTTPS := isHTTPSRequest(r)
-	directTS := r.URL.Query().Get("direct_ts") == "1"
-	secret := p.streamSecret(ctx)
-	manifest, segments := rewriteM3U8Manifest(raw, baseParsed, fid, wantRes, secret, wantHTTPS, directTS)
-	p.setM3U8Cache(m3u8CacheKey(fid, wantRes, wantHTTPS), segments)
+	manifest, segments := rewriteM3U8Manifest(raw, baseParsed, isHTTPSRequest(r))
 
 	writeDynamicRedirectHeaders(w.Header())
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
@@ -859,131 +689,13 @@ func (p *PlayService) ServeM3U8ManifestWithRoute(w http.ResponseWriter, r *http.
 		}
 	}
 	route := StreamRouteInfo{
-		LinkKind:   "HLS同源代理",
-		DetailKind: "M3U8分片转发",
+		LinkKind:   "直连",
+		DetailKind: "HLS CDN直连",
 		Resolution: wantRes,
 		Format:     "m3u8",
 		TargetHost: host,
 	}
-	if directTS {
-		route.LinkKind = "直连"
-		route.DetailKind = "Safari HLS直连"
-	}
 	return route, nil
-}
-
-func (p *PlayService) doSegmentRequest(ctx context.Context, r *http.Request, targetURL string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return nil, domain.Wrap(domain.CodeInternal, sanitizeErrURL(err))
-	}
-	req.Header.Set("User-Agent", userAgent)
-	if rng := strings.TrimSpace(r.Header.Get("Range")); rng != "" {
-		req.Header.Set("Range", rng)
-	}
-	resp, err := p.getStreamClient().Do(req)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return nil, context.Canceled
-		}
-		return nil, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(err))
-	}
-	return resp, nil
-}
-
-func (p *PlayService) ServeTSSegment(w http.ResponseWriter, r *http.Request) error {
-	if r.Method == http.MethodOptions {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Range")
-		w.WriteHeader(http.StatusNoContent)
-		return nil
-	}
-	q := r.URL.Query()
-	uParam := strings.TrimSpace(q.Get("u"))
-	sig := strings.TrimSpace(q.Get("sig"))
-	if uParam == "" || sig == "" {
-		return domain.Errorf(domain.CodeValidation, "分片参数缺失")
-	}
-	rawBytes, err := base64.RawURLEncoding.DecodeString(uParam)
-	if err != nil {
-		return domain.Errorf(domain.CodeValidation, "分片地址编码无效")
-	}
-	rawURL := string(rawBytes)
-	if !isAllowedQuarkMediaURL(rawURL) {
-		return domain.Errorf(domain.CodeValidation, "非法的媒体分片域名")
-	}
-
-	fid := strings.TrimSpace(q.Get("fid"))
-	wantRes := strings.ToLower(strings.TrimSpace(q.Get("res")))
-	idxStr := strings.TrimSpace(q.Get("idx"))
-	segIdx := -1
-	if idxStr != "" {
-		if parsedIdx, convErr := strconv.Atoi(idxStr); convErr == nil && parsedIdx >= 0 {
-			segIdx = parsedIdx
-		}
-	}
-
-	tokenPayload := rawURL
-	if fid != "" || segIdx >= 0 || idxStr != "" {
-		tokenPayload = segmentTokenPayload(rawURL, fid, wantRes, segIdx)
-	}
-	if !VerifySegmentToken(p.streamSecret(r.Context()), tokenPayload, sig) {
-		return domain.Errorf(domain.CodeAuthExpired, "分片播放凭证无效或已过期")
-	}
-
-	resp, err := p.doSegmentRequest(r.Context(), r, rawURL)
-	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			return nil
-		}
-		return err
-	}
-
-	if (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusGone) &&
-		fid != "" && segIdx >= 0 {
-		newURL, refreshErr := p.refreshSegmentURL(r.Context(), fid, wantRes, isHTTPSRequest(r), segIdx, rawURL)
-		if refreshErr == nil && newURL != "" && newURL != rawURL && isAllowedQuarkMediaURL(newURL) {
-			_ = resp.Body.Close()
-			retryResp, retryErr := p.doSegmentRequest(r.Context(), r, newURL)
-			if retryErr != nil {
-				if errors.Is(retryErr, context.Canceled) {
-					return nil
-				}
-				return retryErr
-			}
-			resp = retryResp
-		}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		return domain.Errorf(domain.CodeDriverError, "夸克分片拉取失败 HTTP %d", resp.StatusCode)
-	}
-
-	ct := resp.Header.Get("Content-Type")
-	if ct == "" {
-		ct = "video/MP2T"
-	}
-	w.Header().Set("Content-Type", ct)
-	if cl := resp.Header.Get("Content-Length"); cl != "" {
-		w.Header().Set("Content-Length", cl)
-	}
-	if cr := resp.Header.Get("Content-Range"); cr != "" {
-		w.Header().Set("Content-Range", cr)
-	}
-	if ar := resp.Header.Get("Accept-Ranges"); ar != "" {
-		w.Header().Set("Accept-Ranges", ar)
-	}
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.WriteHeader(resp.StatusCode)
-
-	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, resp.Body)
-	}
-	return nil
 }
 
 func rewriteKeyURI(line string, base *url.URL, wantHTTPS bool, formatter func(string) string) string {

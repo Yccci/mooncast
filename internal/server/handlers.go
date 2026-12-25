@@ -1051,25 +1051,6 @@ func (h *Handler) streamM3U8(w http.ResponseWriter, r *http.Request) {
 	h.recordPlaybackLog(r, fid, "", "", route)
 }
 
-func (h *Handler) streamTS(w http.ResponseWriter, r *http.Request) {
-	if err := h.play.ServeTSSegment(w, r); err != nil {
-		if r.Context().Err() != nil {
-			return
-		}
-		if h.logMgr != nil {
-			h.logMgr.LogPlayerEvent(logger.PlayerLogEntry{
-				Level:        "ERROR",
-				Stage:        "server_ts",
-				IP:           r.RemoteAddr,
-				Format:       "ts",
-				ErrorMessage: err.Error(),
-				UserAgent:    r.UserAgent(),
-			})
-		}
-		writeAppErr(w, err)
-	}
-}
-
 func (h *Handler) streamSubtitle(w http.ResponseWriter, r *http.Request) {
 	fid := chi.URLParam(r, "fid")
 	token := r.URL.Query().Get("token")

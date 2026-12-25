@@ -1442,7 +1442,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           onFatalError: (data) => {
             if (disposed) return;
             const res = activeStream.resolution;
-            const msg = `云端 HLS 流加载失败 (${data.type}: ${data.details})`;
+            const msg = `云端 HLS 直连失败 (${data.type}: ${data.details})；若 CDN 不允许浏览器跨域访问，请使用原生客户端。`;
             api.reportPlayerLog({
               level: 'ERROR',
               stage: 'hls',
@@ -1463,9 +1463,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         hlsRef.current = managed.hls;
         destroyHls = managed.destroy;
       } else if (route === 'native-hls') {
-        const baseSafariSrc = activeStream.m3u8_url
-          ? `${activeStream.m3u8_url}${activeStream.m3u8_url.includes('?') ? '&' : '?'}direct_ts=1`
-          : activeStream.stream_302_url;
+        const baseSafariSrc = activeStream.m3u8_url || activeStream.stream_302_url;
         const safariSrc = appendReloadCacheBust(baseSafariSrc, reloadNonce);
         video.src = safariSrc;
         video.play().catch(() => {});

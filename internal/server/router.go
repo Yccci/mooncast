@@ -85,12 +85,6 @@ func NewRouter(h *Handler) http.Handler {
 		api.Head("/stream/302/{fid}", h.stream302)
 		api.Get("/stream/m3u8/{fid}", h.streamM3U8)
 		api.Head("/stream/m3u8/{fid}", h.streamM3U8)
-		api.Get("/stream/ts", h.streamTS)
-		api.Head("/stream/ts", h.streamTS)
-		api.Options("/stream/ts", h.streamTS)
-		api.Get("/stream/seg.ts", h.streamTS)
-		api.Head("/stream/seg.ts", h.streamTS)
-		api.Options("/stream/seg.ts", h.streamTS)
 		api.Get("/stream/subtitle/{fid}", h.streamSubtitle)
 
 		// 海报静态资源缓存（浏览器 <img> 标签直接加载）

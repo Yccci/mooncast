@@ -2036,7 +2036,7 @@ async fn perform_episode_switch(
     Ok(())
 }
 
-/// 转码画质 URL：优先 0 NAS 带宽 302 直连 CDN，否则回退 m3u8_url。
+/// 转码画质 URL：优先 302 直连 CDN，否则使用仅改写清单的 m3u8_url。
 fn pick_transcode_quality_url(stream_302_url: &str, m3u8_url: &str) -> String {
     let direct = stream_302_url.trim();
     if !direct.is_empty() {

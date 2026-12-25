@@ -994,7 +994,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     private fun pickTranscodeUrl(tc: TranscodeStream): String {
-        // TVBox 同类：转码也优先 302 直连 CDN，NAS 上的 m3u8 代理只作兜底。
+        // 转码优先 302 直连 CDN；备用 M3U8 仅提供清单，媒体分片仍由客户端直连。
         return tc.stream302Url.ifBlank { tc.m3u8Url.ifBlank { tc.url } }
     }
 
