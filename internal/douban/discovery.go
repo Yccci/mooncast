@@ -66,7 +66,14 @@ func recommendationQuery(id string, start int) (string, url.Values, error) {
 		}
 	}
 	if sort == "" { sort = "recommend" }
-	if !filterAllowed(sort, []string{"recommend","time","rank"}) {
+	// Keep MoonCast's public filter IDs stable. Frodo /recommend uses a
+	// different sort vocabulary from the older /j/search_subjects API.
+	upstreamSort, ok := map[string]string{
+		"recommend": "U", // recent popularity
+		"time":      "R", // release/premiere date
+		"rank":      "S", // rating
+	}[sort]
+	if !ok {
 		return "", nil, fmt.Errorf("invalid douban filter sort")
 	}
 	selected := map[string]string{"类型": genre}
@@ -95,7 +102,7 @@ func recommendationQuery(id string, start int) (string, url.Values, error) {
 		"refresh": {"0"},
 		"selected_categories": {string(categoryJSON)},
 		"tags": {strings.Join(tags, ",")},
-		"sort": {sort},
+		"sort": {upstreamSort},
 		"uncollect": {"false"},
 		"score_range": {"0,10"},
 	}

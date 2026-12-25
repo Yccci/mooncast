@@ -466,7 +466,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <FilterRow label="排序" value={currentFilter.sort} all={false}
-                      options={[{value:'recommend',label:'综合热度'},{value:'time',label:'最新上映'},{value:'rank',label:'高分优先'}]}
+                      options={[{value:'recommend',label:'近期热度'},{value:'time',label:'最新上映'},{value:'rank',label:'高分优先'}]}
                       onChange={sort => applyFilter({ sort })} />
                   </div>
                   <button type="button" onClick={resetFilters} className="shrink-0 px-2 py-1.5 text-[12px] leading-5 text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">重置筛选</button>

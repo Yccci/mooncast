@@ -244,7 +244,7 @@ func TestDiscoveryRecommendationFilters(t *testing.T) {
 		hits.Add(1)
 		q := r.URL.Query()
 		if r.URL.Path != "/movie/recommend" || q.Get("start") != "24" || q.Get("count") != "24" ||
-			q.Get("tags") != "科幻,美国,2024" || q.Get("sort") != "rank" {
+			q.Get("tags") != "科幻,美国,2024" || q.Get("sort") != "S" {
 			t.Errorf("unexpected recommend query: %s %v", r.URL.Path, q)
 		}
 		_, _ = io.WriteString(w, `{"total":50,"items":[{"id":"42","title":"测试电影","type":"movie","pic":{"normal":"https://img1.doubanio.com/test.jpg"},"rating":{"value":8.5}}]}`)
@@ -264,7 +264,7 @@ func TestDiscoveryRecommendationFilters(t *testing.T) {
 		t.Fatal("invalid genre accepted")
 	}
 	path, q, err := recommendationQuery("filter|anime_tv||日本||time|", 0)
-	if err != nil || path != "/tv/recommend" || q.Get("tags") != "动画,日本" || !strings.Contains(q.Get("selected_categories"), "电视剧") {
+	if err != nil || path != "/tv/recommend" || q.Get("tags") != "动画,日本" || q.Get("sort") != "R" || !strings.Contains(q.Get("selected_categories"), "电视剧") {
 		t.Fatalf("animation filter: %s %v %v", path, q, err)
 	}
 }
@@ -274,5 +274,57 @@ func TestDiscoveryNewCollectionIDs(t *testing.T) {
 		found := false
 		for _, tab := range defaultTabs { if tab.ID == id { found = true } }
 		if !found { t.Errorf("missing collection %s", id) }
+	}
+}
+
+func TestDiscoveryRecommendationSortMapping(t *testing.T) {
+	for _, mode := range []string{"movie", "tv", "anime_tv", "anime_movie", "show", "doc_tv", "doc_movie"} {
+		for _, tc := range []struct{ input, want string }{
+			{"", "U"}, {"recommend", "U"}, {"time", "R"}, {"rank", "S"},
+		} {
+			id := "filter|" + mode + "||||" + tc.input + "|"
+			_, q, err := recommendationQuery(id, 24)
+			if err != nil || q.Get("sort") != tc.want || q.Get("start") != "24" {
+				t.Errorf("%s: query=%v err=%v, want sort=%s", id, q, err, tc.want)
+			}
+		}
+	}
+	if _, _, err := recommendationQuery("filter|movie||||invalid|", 0); err == nil {
+		t.Fatal("invalid sort accepted")
+	}
+}
+
+func TestDiscoverySortCacheIsolation(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Query().Get("sort") {
+		case "U":
+			_, _ = io.WriteString(w, `{"total":1,"items":[{"id":"101","title":"热度结果","type":"movie","pic":{"normal":"https://img1.doubanio.com/test.jpg"}}]}`)
+		case "R":
+			_, _ = io.WriteString(w, `{"total":1,"items":[{"id":"102","title":"上映结果","type":"movie","pic":{"normal":"https://img1.doubanio.com/test.jpg"}}]}`)
+		case "S":
+			_, _ = io.WriteString(w, `{"total":1,"items":[{"id":"103","title":"评分结果","type":"movie","pic":{"normal":"https://img1.doubanio.com/test.jpg"}}]}`)
+		default:
+			t.Error("unexpected sort")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	svc := NewService(t.TempDir(), nil)
+	svc.apiBase = srv.URL
+	for _, tc := range []struct{ sort, title string }{
+		{"recommend", "热度结果"}, {"time", "上映结果"}, {"rank", "评分结果"},
+	} {
+		id := "filter|movie||||" + tc.sort + "|"
+		for i := 0; i < 2; i++ {
+			res, err := svc.Category(context.Background(), id, 1)
+			if err != nil || res == nil || len(res.Items) != 1 || res.Items[0].Title != tc.title {
+				t.Fatalf("%s: result=%+v err=%v", id, res, err)
+			}
+		}
+	}
+	if hits.Load() != 3 {
+		t.Fatalf("expected independent cached queries, got %d upstream calls", hits.Load())
 	}
 }

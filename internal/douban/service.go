@@ -460,7 +460,9 @@ func (s *Service) diskCachePath(tid string, page int) string {
 	}
 	if strings.HasPrefix(tid, "filter|") {
 		// Hash combined filters to keep filenames bounded and filesystem-safe.
-		sum := sha1.Sum([]byte(tid))
+		// Version the query semantics so pre-fix sort results cannot be
+		// reused from disk or as stale-if-error results after an upgrade.
+		sum := sha1.Sum([]byte("recommend-v2:" + tid))
 		tid = "filter_" + hex.EncodeToString(sum[:])
 	}
 	return filepath.Join(s.cacheDir, fmt.Sprintf("%s_p%d.json", tid, page))
