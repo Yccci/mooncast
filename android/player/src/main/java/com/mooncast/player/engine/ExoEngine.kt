@@ -271,8 +271,10 @@ class ExoEngine(
     }
 
     /**
-     * 硬解：EXTENSION_RENDERER_MODE_ON（绝不能 PREFER）+ 默认硬解优先 + decoder fallback。
-     * 软解：只留 softwareOnly / 非 hardwareAccelerated，扩展渲染器 PREFER 走 FFmpeg。
+     * 视频硬软解由 MediaCodecSelector 独立控制。
+     * 当前仅依赖 FFmpeg 音频扩展，无 FFmpeg 视频渲染器。
+     * 关闭 HDMI 直通时优先使用 FFmpeg 音频解码成 PCM，避免部分盒子
+     * 系统 AC3/EAC3 解码器宣称支持、实际无声的问题。
      */
     private fun createRenderersFactory(mode: DecodeMode, passthrough: Boolean): DefaultRenderersFactory {
         val codecSelector = if (mode == DecodeMode.SOFTWARE) {
@@ -296,9 +298,10 @@ class ExoEngine(
                 hw + rest
             }
         }
-        val extensionMode = if (mode == DecodeMode.SOFTWARE) {
+        val extensionMode = if (!passthrough || mode == DecodeMode.SOFTWARE) {
             DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
         } else {
+            // Explicit HDMI passthrough: retain platform renderer priority.
             DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
         return object : DefaultRenderersFactory(appContext) {
@@ -311,7 +314,7 @@ class ExoEngine(
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams)
                 if (!passthrough) {
-                    // 关闭 HDMI 直通：只声明 PCM 能力，DTS/TrueHD/DDP 走 FFmpeg 软解成 PCM。
+                    // 关闭 HDMI 直通：声明 PCM 能力，优先 FFmpeg 音频渲染器。
                     @Suppress("DEPRECATION")
                     builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                 }
