@@ -5,7 +5,7 @@ import { api, formatBytes, type UpdateJob } from '../api';
 declare const __BUNDLED_RELEASES__: {version:string;notes:string}[];
 const [bundledCurrent,bundledPrevious] = __BUNDLED_RELEASES__;
 const ReleaseNotes = React.lazy(() => import('./ReleaseNotes'));
-import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse } from '../types';
+import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, StorageProvider, CloudStorageStats, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse } from '../types';
 import { AdminLogsPanel } from './AdminLogsPanel';
 import { SubscriptionsView } from './SubscriptionsView';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
@@ -199,6 +199,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [clearingScope, setClearingScope] = useState<CacheClearScope | null>(null);
   const [confirmClearScope, setConfirmClearScope] = useState<CacheClearScope | null>(null);
 
+  const [cloudStats, setCloudStats] = useState<CloudStorageStats | null>(null);
+  const [cloudStatsError, setCloudStatsError] = useState(false);
+  const [detailProvider, setDetailProvider] = useState<StorageProvider>('quark');
   const [detailScope, setDetailScope] = useState<AdminStorageScope | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [previewDetails, setPreviewDetails] = useState<AdminPreviewSessionDetail[]>([]);
@@ -206,14 +209,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [libraryFilter, setLibraryFilter] = useState<'all' | 'movie' | 'tv'>('all');
   const [destroyingSid, setDestroyingSid] = useState<string | null>(null);
 
-  const openStorageDetail = async (scope: AdminStorageScope) => {
+  const openStorageDetail = async (scope: AdminStorageScope, provider: StorageProvider = detailProvider) => {
+    setDetailProvider(provider);
     setDetailScope(scope);
     if (scope === 'library') {
       setLibraryFilter('all');
     }
     setDetailLoading(true);
     try {
-      const res = await api.getAdminStorageDetails(scope);
+      const res = await api.getAdminStorageDetails(scope, provider);
       if (scope === 'library') {
         setLibraryDetails((res.items || []) as AdminLibraryStorageItem[]);
       } else {
@@ -254,6 +258,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
     try {
       const res = await api.getAdminCacheStats();
       setCacheStats(res);
+      setCloudStats(res);
+      setCloudStatsError(false);
     } catch (err: unknown) {
       if (notifyOnError) {
         onNotify(err instanceof Error ? err.message : '加载缓存统计失败', 'error');
@@ -340,6 +346,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
     load();
     loadCacheStats();
   }, []);
+
+  // Poll only the lightweight database-backed cloud counters while visible.
+  // Quota uses the existing authenticated profile API at entry, and on demand.
+  useEffect(() => {
+    if (subTab !== 'system' || systemCategory !== 'storage') return;
+    let stopped = false;
+    let busy = false;
+    const refresh = async () => {
+      if (stopped || busy || document.hidden) return;
+      busy = true;
+      try {
+        const stats = await api.getAdminCloudStorageStats();
+        if (!stopped) { setCloudStats(stats); setCloudStatsError(false); }
+      } catch {
+        if (!stopped) setCloudStatsError(true);
+      } finally { busy = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [subTab, systemCategory]);
 
   const readBrowserFnosCookie = () => {
     if (typeof document === 'undefined') return '';
@@ -1459,8 +1491,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 </div>
               </form>
 
-              {cacheStats?.preview_pool && (() => {
-                const pool = cacheStats.preview_pool;
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-tertiary)]">
+                <span>云端文件统计 · 页面可见时每 15 秒刷新{cloudStatsError ? '（刷新失败，保留上次结果）' : ''}</span>
+                <button type="button" className="text-[#2563EB] dark:text-[#60A5FA] cursor-pointer" onClick={() => {
+                  void loadCacheStats(true);
+                  if (settings?.has_quark_cookie) void api.getQuarkProfile().then(setProfile).catch(() => {});
+                  if (settings?.has_115_cookie) void api.get115Profile().then(setProfile115).catch(() => {});
+                }}>刷新容量</button>
+              </div>
+              {(['quark', '115'] as const).map(provider => {
+                const providerLabel = provider === '115' ? '115' : '夸克';
+                const driveProfile = provider === '115' ? profile115 : profile;
+                const pool = cloudStats?.[provider === '115' ? '115_preview_pool' : 'quark_preview_pool'];
+                const lib = cloudStats?.[provider === '115' ? '115_library_pool' : 'quark_library_pool'];
+                return <React.Fragment key={provider}>
+              {pool && (() => {
                 const pct =
                   pool.max_bytes > 0
                     ? Math.min(100, Math.max(0, (pool.total_bytes / pool.max_bytes) * 100))
@@ -1468,7 +1513,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 return (
                   <div className="subtle-chip rounded-2xl p-3.5 sm:p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                      <span className="font-semibold text-[var(--text-primary)]">夸克临时缓存池实时占用</span>
+                      <span className="font-semibold text-[var(--text-primary)]">{providerLabel}临时缓存池实时占用</span>
                       <span className="font-medium tabular-nums text-[var(--text-secondary)]">
                         {formatPoolGB(pool.total_bytes)} / {pool.max_bytes > 0 ? formatPoolGB(pool.max_bytes) : '不限'}
                       </span>
@@ -1482,7 +1527,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
                       <button
                         type="button"
-                        onClick={() => openStorageDetail('active')}
+                        onClick={() => openStorageDetail('active', provider)}
                         title="点击查看活跃播放明细"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
                       >
@@ -1491,7 +1536,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       </button>
                       <button
                         type="button"
-                        onClick={() => openStorageDetail('history_cached')}
+                        onClick={() => openStorageDetail('history_cached', provider)}
                         title="点击查看历史关联缓存明细"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
                       >
@@ -1500,7 +1545,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       </button>
                       <button
                         type="button"
-                        onClick={() => openStorageDetail('normal_cached')}
+                        onClick={() => openStorageDetail('normal_cached', provider)}
                         title="点击查看普通临时缓存明细"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 text-[var(--text-secondary)] font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
                       >
@@ -1508,14 +1553,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                         <ChevronRight className="w-3 h-3 opacity-70" />
                       </button>
                     </div>
+                    <p className="text-[11px] text-[var(--text-tertiary)]">仅统计已转存缓存；两个网盘共享容量上限。</p>
                   </div>
                 );
               })()}
 
-              {cacheStats?.library_pool && (() => {
-                const lib = cacheStats.library_pool;
-                const totalBytes = profile?.total_bytes ?? 0;
-                const usedBytes = profile?.used_bytes ?? 0;
+              {lib && (() => {
+                const totalBytes = driveProfile?.total_bytes ?? 0;
+                const usedBytes = driveProfile?.used_bytes ?? 0;
                 const pct = totalBytes > 0 ? Math.min(100, Math.max(0, (lib.total_bytes / totalBytes) * 100)) : 0;
                 const formatPct = (num: number, den: number) => {
                   if (den <= 0 || num <= 0) return '0.0';
@@ -1527,11 +1572,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 return (
                   <div className="subtle-chip rounded-2xl p-3.5 sm:p-4 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                      <span className="font-semibold text-[var(--text-primary)]">夸克收藏库占总网盘容量</span>
+                      <span className="font-semibold text-[var(--text-primary)]">{providerLabel}收藏库占总网盘容量</span>
                       <span className="font-medium tabular-nums text-[var(--text-secondary)]">
                         {totalBytes > 0
                           ? `${formatPoolGB(lib.total_bytes)} / ${formatPoolGB(totalBytes)}（${pctLabel}%）`
-                          : `${formatPoolGB(lib.total_bytes)}（待绑定夸克获取总容量）`}
+                          : `${formatPoolGB(lib.total_bytes)}（暂未获取网盘总容量）`}
                       </span>
                     </div>
                     <div className="h-2 rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
@@ -1543,7 +1588,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
                       <button
                         type="button"
-                        onClick={() => openStorageDetail('library')}
+                        onClick={() => openStorageDetail('library', provider)}
                         title="点击查看收藏库影视详情"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
                       >
@@ -1552,7 +1597,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       </button>
                       <button
                         type="button"
-                        onClick={() => openStorageDetail('library')}
+                        onClick={() => openStorageDetail('library', provider)}
                         title="点击查看云端文件与收藏明细"
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/5 dark:bg-white/10 text-[var(--text-secondary)] font-medium whitespace-nowrap cursor-pointer hover:brightness-95 active:scale-[0.98] transition"
                       >
@@ -1561,13 +1606,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                       </button>
                       {usedBytes > 0 && (
                         <span className="px-2.5 py-1 rounded-full bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium whitespace-nowrap">
-                          {`占夸克已用 ${usedPctLabel}%`}
+                          {`占${providerLabel}已用 ${usedPctLabel}%`}
                         </span>
                       )}
                     </div>
                   </div>
                 );
               })()}
+                  {(!pool || !lib) && <p className="text-[11px] text-[var(--text-tertiary)]">{providerLabel}存储统计暂不可用</p>}
+                </React.Fragment>;
+              })}
             </section>
 
             {/* 5. 游客防风控与访问权限 */}
@@ -2303,7 +2351,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
             ? filteredLib.reduce((sum, it) => sum + (it.total_bytes || 0), 0)
             : previewDetails.reduce((sum, it) => sum + (it.total_bytes || 0), 0);
           const itemCount = isLibrary ? filteredLib.length : previewDetails.length;
-          const totalQuarkBytes = profile?.total_bytes ?? 0;
+          const totalQuarkBytes = (detailProvider === '115' ? profile115 : profile)?.total_bytes ?? 0;
 
           return (
             <motion.div
@@ -2326,7 +2374,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                        {isLibrary ? '夸克收藏库影视明细' : '夸克临时缓存池明细'}
+                        {(detailProvider === '115' ? '115' : '夸克') + (isLibrary ? '收藏库影视明细' : '临时缓存池明细')}
                       </h3>
                       <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5 tabular-nums">
                         {`共 ${itemCount} 条记录 · 合计 ${formatPoolGB(totalDisplayBytes)}`}

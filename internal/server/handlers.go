@@ -3834,6 +3834,32 @@ func (h *Handler) scheduleHistoryPosterRepair(userID int64, items []database.Wat
 	}
 }
 
+func (h *Handler) buildCloudStorageStats(ctx context.Context) map[string]any {
+	result := make(map[string]any)
+	for _, provider := range []string{"quark", "115"} {
+		var preview lifecycle.PreviewCachePoolStats
+		var library database.LibraryPoolStats
+		if h.lifecycle != nil {
+			preview = h.lifecycle.GetPreviewCachePoolStats(ctx, provider)
+		}
+		if h.db != nil {
+			var err error
+			library, err = h.db.GetLibraryPoolStats(ctx, provider)
+			if err != nil {
+				// Do not present a database error as an empty collection.
+				continue
+			}
+		}
+		result[provider+"_preview_pool"] = preview
+		result[provider+"_library_pool"] = library
+	}
+	return result
+}
+
+func (h *Handler) adminCloudStorageStats(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, h.buildCloudStorageStats(r.Context()))
+}
+
 func (h *Handler) buildCacheStatsPayload() map[string]any {
 	var searchStat pansou.SearchCacheStat
 	if h.pansou != nil {
@@ -3866,7 +3892,7 @@ func (h *Handler) buildCacheStatsPayload() map[string]any {
 		libraryPool, _ = h.db.GetLibraryPoolStats(context.Background())
 	}
 
-	return map[string]any{
+	payload := map[string]any{
 		"search":       searchStat,
 		"preview_pool": previewPool,
 		"library_pool": libraryPool,
@@ -3888,6 +3914,10 @@ func (h *Handler) buildCacheStatsPayload() map[string]any {
 			"record_count": subRecords,
 		},
 	}
+	for key, value := range h.buildCloudStorageStats(context.Background()) {
+		payload[key] = value
+	}
+	return payload
 }
 
 func (h *Handler) adminCacheStats(w http.ResponseWriter, r *http.Request) {
@@ -3896,9 +3926,14 @@ func (h *Handler) adminCacheStats(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) adminStorageDetails(w http.ResponseWriter, r *http.Request) {
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	provider := strings.TrimSpace(r.URL.Query().Get("provider"))
+	if provider != "" && provider != "quark" && provider != "115" {
+		writeJSONError(w, http.StatusBadRequest, "validation", "不支持的网盘类型")
+		return
+	}
 	switch scope {
 	case "library":
-		items, err := h.db.ListAllMediaStorageDetails(r.Context())
+		items, err := h.db.ListAllMediaStorageDetails(r.Context(), provider)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 			return
@@ -3915,7 +3950,7 @@ func (h *Handler) adminStorageDetails(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		items, err := h.lifecycle.ListPreviewSessionDetails(r.Context(), scope)
+		items, err := h.lifecycle.ListPreviewSessionDetails(r.Context(), scope, provider)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 			return

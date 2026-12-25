@@ -32,6 +32,8 @@ export interface AdminUser {
 
 export type CacheClearScope = 'search' | 'douban' | 'posters' | 'subtitles';
 
+export type StorageProvider = 'quark' | '115';
+
 export type AdminStorageScope = 'active' | 'history_cached' | 'normal_cached' | 'library';
 
 export interface AdminPreviewSessionDetail {
@@ -82,7 +84,14 @@ export interface LibraryPoolStats {
   unique_files: number;
 }
 
-export interface AdminCacheStats {
+export interface CloudStorageStats {
+  quark_preview_pool?: PreviewPoolStats;
+  quark_library_pool?: LibraryPoolStats;
+  '115_preview_pool'?: PreviewPoolStats;
+  '115_library_pool'?: LibraryPoolStats;
+}
+
+export interface AdminCacheStats extends CloudStorageStats {
   search: {
     disk_bytes: number;
     disk_files: number;

@@ -928,7 +928,24 @@ func previewSessionDirKey(sess database.PreviewSession) string {
 	return "sess:" + sess.ID
 }
 
-func (s *Service) GetPreviewCachePoolStats(ctx context.Context) PreviewCachePoolStats {
+// Provider-specific storage statistics count only files actually transferred into
+// a temporary cloud directory. A share-only preview has no directory to charge.
+func previewInStorageProvider(sess database.PreviewSession, provider string) bool {
+	if provider == "" {
+		return true
+	}
+	if strings.TrimSpace(sess.QuarkTmpDirFID) == "" {
+		return false
+	}
+	is115 := pan115.IsShareURL(sess.ShareURL) || pan115.LooksLikeFileID(sess.QuarkTmpDirFID)
+	return (provider == "115" && is115) || (provider == "quark" && !is115)
+}
+
+func (s *Service) GetPreviewCachePoolStats(ctx context.Context, providers ...string) PreviewCachePoolStats {
+	provider := ""
+	if len(providers) > 0 {
+		provider = providers[0]
+	}
 	cacheHours, maxBytes := s.cachePolicy(ctx)
 	stats := PreviewCachePoolStats{
 		MaxBytes:   maxBytes,
@@ -951,6 +968,9 @@ func (s *Service) GetPreviewCachePoolStats(ctx context.Context) PreviewCachePool
 	}
 	groups := make(map[string]*dirGroup)
 	for _, sess := range all {
+		if !previewInStorageProvider(sess, provider) {
+			continue
+		}
 		dk := previewSessionDirKey(sess)
 		g, ok := groups[dk]
 		if !ok {
@@ -1005,7 +1025,11 @@ type PreviewSessionDetail struct {
 	QuarkTmpDirFID string `json:"quark_tmp_dir_fid"`
 }
 
-func (s *Service) ListPreviewSessionDetails(ctx context.Context, category string) ([]PreviewSessionDetail, error) {
+func (s *Service) ListPreviewSessionDetails(ctx context.Context, category string, providers ...string) ([]PreviewSessionDetail, error) {
+	provider := ""
+	if len(providers) > 0 {
+		provider = providers[0]
+	}
 	if s.db == nil {
 		return []PreviewSessionDetail{}, nil
 	}
@@ -1032,6 +1056,9 @@ func (s *Service) ListPreviewSessionDetails(ctx context.Context, category string
 	}
 	out := make([]PreviewSessionDetail, 0)
 	for _, sess := range all {
+		if !previewInStorageProvider(sess, provider) {
+			continue
+		}
 		var cat string
 		var lastWatch int64
 		if sess.Status == "active" {

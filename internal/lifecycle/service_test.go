@@ -411,3 +411,26 @@ func TestSweepExpiredCapacityDeduplicatedAndTiered(t *testing.T) {
 		t.Fatalf("expected shared-dir cached session kept while active session exists on shared-dir, got %+v", sHistU1)
 	}
 }
+
+func TestPreviewStorageProvider(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.Open(filepath.Join(t.TempDir(), "storage.db"))
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	svc := NewService(db, nil, nil, nil, nil)
+	for _, sess := range []database.PreviewSession{
+		{ID:"a", ShareURL:"https://115.com/s/test", QuarkTmpDirFID:"12345678", TotalBytes:100, Status:"active"},
+		{ID:"b", ShareURL:"https://115.com/s/test", QuarkTmpDirFID:"12345678", TotalBytes:100, Status:"cached"},
+		{ID:"c", ShareURL:"https://115.com/s/test", TotalBytes:900, Status:"active"},
+		{ID:"d", ShareURL:"https://pan.quark.cn/s/test", QuarkTmpDirFID:"quark-dir", TotalBytes:200, Status:"cached"},
+	} {
+		if err := db.CreatePreviewSession(ctx, &sess); err != nil { t.Fatal(err) }
+	}
+	p := svc.GetPreviewCachePoolStats(ctx, "115")
+	q := svc.GetPreviewCachePoolStats(ctx, "quark")
+	if p.TotalBytes != 100 || p.ActiveCount != 1 || q.TotalBytes != 200 {
+		t.Fatalf("wrong provider stats: 115=%+v quark=%+v", p,q)
+	}
+	rows, err := svc.ListPreviewSessionDetails(ctx, "active", "115")
+	if err != nil || len(rows) != 1 || rows[0].ID != "a" { t.Fatalf("wrong details: %+v %v", rows,err) }
+}

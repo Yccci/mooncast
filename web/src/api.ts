@@ -1,5 +1,7 @@
 import type {
   AdminCacheStats,
+  CloudStorageStats,
+  StorageProvider,
   AdminLibraryStorageItem,
   AdminPreviewSessionDetail,
   AdminStorageScope,
@@ -607,9 +609,10 @@ export const api = {
     request<{ removed: number; retention_days: number }>('/api/v1/admin/logs/cleanup', { method: 'POST' }),
 
   getAdminCacheStats: () => request<AdminCacheStats>('/api/v1/admin/cache-stats'),
-  getAdminStorageDetails: <T = AdminPreviewSessionDetail | AdminLibraryStorageItem>(scope: AdminStorageScope) =>
+  getAdminCloudStorageStats: () => request<CloudStorageStats>('/api/v1/admin/cloud-storage-stats'),
+  getAdminStorageDetails: <T = AdminPreviewSessionDetail | AdminLibraryStorageItem>(scope: AdminStorageScope, provider?: StorageProvider) =>
     request<{ scope: AdminStorageScope; items: T[] }>(
-      `/api/v1/admin/storage-details?scope=${encodeURIComponent(scope)}`
+      `/api/v1/admin/storage-details?scope=${encodeURIComponent(scope)}${provider ? '&provider=' + encodeURIComponent(provider) : ''}`
     ),
   forceDestroyPreview: (id: string) =>
     request<{ destroyed: boolean }>(`/api/v1/preview/${encodeURIComponent(id)}?force=1`, {

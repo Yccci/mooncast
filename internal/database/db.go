@@ -1544,13 +1544,33 @@ type LibraryPoolStats struct {
 	UniqueFiles int   `json:"unique_files"`
 }
 
-func (d *DB) GetLibraryPoolStats(ctx context.Context) (LibraryPoolStats, error) {
+// The playback driver identifies 115 files by numeric IDs of 5–24 digits.
+// Use the same rule for persisted episode IDs, including split-season records
+// whose original share URL may be empty. No cloud API traversal is needed.
+const libraryEpisode115 = "(LENGTH(TRIM(COALESCE(quark_fid,''))) BETWEEN 5 AND 24 AND TRIM(COALESCE(quark_fid,'')) NOT GLOB '*[^0-9]*')"
+const libraryDir115 = "(LENGTH(TRIM(COALESCE(m.quark_dir_fid,''))) BETWEEN 5 AND 24 AND TRIM(COALESCE(m.quark_dir_fid,'')) NOT GLOB '*[^0-9]*')"
+
+func libraryProviderFilters(providers []string) (episodeFilter, itemFilter string) {
+	if len(providers) == 0 || providers[0] == "" {
+		return "", ""
+	}
+	ep, dir := libraryEpisode115, libraryDir115
+	if providers[0] != "115" {
+		ep, dir = "NOT "+ep, "NOT "+dir
+	}
+	episodeFilter = " AND "+ep
+	itemFilter = " WHERE (EXISTS (SELECT 1 FROM media_episodes WHERE media_item_id=m.id AND TRIM(COALESCE(quark_fid,'')) != ''"+episodeFilter+") OR (NOT EXISTS (SELECT 1 FROM media_episodes WHERE media_item_id=m.id AND TRIM(COALESCE(quark_fid,'')) != '') AND "+dir+"))"
+	return
+}
+
+func (d *DB) GetLibraryPoolStats(ctx context.Context, providers ...string) (LibraryPoolStats, error) {
+	episodeFilter, itemFilter := libraryProviderFilters(providers)
 	var stats LibraryPoolStats
 	if err := d.sql.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(file_size), 0), COUNT(*) FROM (
 			SELECT quark_fid, MAX(file_size) AS file_size
 			FROM media_episodes
-			WHERE TRIM(COALESCE(quark_fid, '')) != ''
+			WHERE TRIM(COALESCE(quark_fid, '')) != ''`+episodeFilter+`
 			GROUP BY quark_fid
 		)`,
 	).Scan(&stats.TotalBytes, &stats.UniqueFiles); err != nil {
@@ -1560,7 +1580,7 @@ func (d *DB) GetLibraryPoolStats(ctx context.Context) (LibraryPoolStats, error) 
 		`SELECT COUNT(*),
 			COALESCE(SUM(CASE WHEN media_type='movie' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN media_type='tv' THEN 1 ELSE 0 END), 0)
-		FROM media_items`,
+		FROM media_items m`+itemFilter,
 	).Scan(&stats.ItemCount, &stats.MovieCount, &stats.TVCount); err != nil {
 		return stats, err
 	}
@@ -1580,7 +1600,8 @@ type AdminLibraryStorageItem struct {
 	UpdatedAt    int64  `json:"updated_at"`
 }
 
-func (d *DB) ListAllMediaStorageDetails(ctx context.Context) ([]AdminLibraryStorageItem, error) {
+func (d *DB) ListAllMediaStorageDetails(ctx context.Context, providers ...string) ([]AdminLibraryStorageItem, error) {
+	episodeFilter, itemFilter := libraryProviderFilters(providers)
 	rows, err := d.sql.QueryContext(ctx,
 		`SELECT m.id, m.user_id,
 			COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.username), ''), '用户#' || m.user_id) AS uname,
@@ -1593,8 +1614,9 @@ func (d *DB) ListAllMediaStorageDetails(ctx context.Context) ([]AdminLibraryStor
 		 LEFT JOIN (
 			SELECT media_item_id, COUNT(*) AS ep_cnt, COALESCE(SUM(file_size), 0) AS total_bytes
 			FROM media_episodes
+			WHERE 1=1`+episodeFilter+`
 			GROUP BY media_item_id
-		 ) ep ON ep.media_item_id = m.id
+		 ) ep ON ep.media_item_id = m.id`+itemFilter+`
 		 ORDER BY total_bytes DESC, m.updated_at DESC, m.id DESC`,
 	)
 	if err != nil {
