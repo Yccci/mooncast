@@ -15,6 +15,31 @@ import type { DoubanItem, DoubanTab, NavTab, UserMe, WatchHistoryItem } from '..
 import type { TheaterInput } from './PreviewTheater';
 import { isHistoryFinished, resolveHistoryTheaterInput } from '../utils/historyPlay';
 
+// Group the existing Douban collections by media type; never invent upstream IDs.
+const DISCOVERY_GROUPS = [
+  { id: 'tv', label: '剧集', tabs: [
+    ['tv_hot', '热播'], ['tv_chinese_best_weekly', '华语口碑'], ['tv_global_best_weekly', '全球口碑'],
+    ['tv_domestic', '国产剧'], ['tv_american', '欧美剧'], ['tv_japanese', '日剧'], ['tv_korean', '韩剧'],
+  ] },
+  { id: 'movie', label: '电影', tabs: [['movie_hot', '热播'], ['movie_weekly_best', '一周口碑']] },
+  { id: 'animation', label: '动漫', tabs: [['tv_animation', '热门']] },
+  { id: 'show', label: '综艺', tabs: [['show_hot', '热播']] },
+  { id: 'documentary', label: '纪录片', tabs: [['tv_documentary', '热门']] },
+] as const;
+
+function groupDiscoveryTabs(tabs: DoubanTab[]) {
+  const available = new Map(tabs.map(t => [t.id, t]));
+  const groups: { id: string; label: string; tabs: DoubanTab[] }[] = DISCOVERY_GROUPS.map(group => ({
+    id: group.id,
+    label: group.label,
+    tabs: group.tabs.filter(([id]) => available.has(id)).map(([id, name]) => ({ id, name })),
+  })).filter(group => group.tabs.length > 0);
+  const known = new Set(groups.flatMap(group => group.tabs.map(t => t.id)));
+  const extra = tabs.filter(t => !known.has(t.id));
+  if (extra.length) groups.push({ id: 'other', label: '其他', tabs: extra });
+  return groups;
+}
+
 interface HomeViewProps {
   user: UserMe;
   refreshTrigger?: number;
@@ -54,14 +79,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const discoveryRef = useRef<HTMLElement | null>(null);
   const continueRailRef = useRef<HTMLDivElement | null>(null);
   const loadingMoreRef = useRef(false);
+  const categoryGeneration = useRef(0);
 
   useEffect(() => {
     let mounted = true;
-    if (items.length === 0) setLoading(true);
+    const generation = ++categoryGeneration.current;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    setLoading(true);
     api
       .doubanHome()
       .then((res) => {
-        if (!mounted) return;
+        if (!mounted || generation !== categoryGeneration.current) return;
         setTabs(res.tabs || []);
         setActiveTab(res.active_tab || 'tv_hot');
         setItems(res.category?.items || []);
@@ -69,10 +98,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         setHasMore(Boolean(res.category?.has_more));
       })
       .catch((err: unknown) => {
-        if (mounted) onNotify(err instanceof Error ? err.message : '加载豆瓣影视榜单失败', 'error');
+        if (mounted && generation === categoryGeneration.current) onNotify(err instanceof Error ? err.message : '加载豆瓣影视榜单失败', 'error');
       })
       .finally(() => {
-        if (mounted) setLoading(false);
+        if (mounted && generation === categoryGeneration.current) setLoading(false);
       });
     return () => {
       mounted = false;
@@ -91,32 +120,41 @@ export const HomeView: React.FC<HomeViewProps> = ({
   }, [user.authenticated, refreshTrigger]);
 
   const switchCategory = async (tabId: string) => {
-    if (tabId === activeTab && items.length > 0) return;
+    if (tabId === activeTab && (items.length > 0 || loading)) return;
+    const generation = ++categoryGeneration.current;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     // When the filters are pinned, return to the beginning of the new list.
     if (discoveryRef.current && discoveryRef.current.getBoundingClientRect().top < 61) {
       discoveryRef.current.scrollIntoView({ block: 'start', behavior: 'auto' });
     }
     setActiveTab(tabId);
+    setItems([]);
+    setPage(1);
+    setHasMore(false);
     setLoading(true);
     try {
       const cat = await api.doubanCategory(tabId, 1);
+      if (generation !== categoryGeneration.current) return;
       setItems(cat.items || []);
       setPage(cat.page || 1);
       setHasMore(Boolean(cat.has_more));
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '切换榜单失败', 'error');
+      if (generation === categoryGeneration.current) onNotify(err instanceof Error ? err.message : '切换榜单失败', 'error');
     } finally {
-      setLoading(false);
+      if (generation === categoryGeneration.current) setLoading(false);
     }
   };
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current || !hasMore || loading) return;
+    const generation = categoryGeneration.current;
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
       const next = page + 1;
       const cat = await api.doubanCategory(activeTab, next);
+      if (generation !== categoryGeneration.current) return;
       setItems((prev) => {
         const seen = new Set(prev.map((x) => x.id));
         const merged = [...prev];
@@ -131,10 +169,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
       setPage(cat.page || next);
       setHasMore(Boolean(cat.has_more));
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '加载更多失败', 'error');
+      if (generation === categoryGeneration.current) onNotify(err instanceof Error ? err.message : '加载更多失败', 'error');
     } finally {
-      loadingMoreRef.current = false;
-      setLoadingMore(false);
+      if (generation === categoryGeneration.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
   }, [activeTab, hasMore, loading, onNotify, page]);
 
@@ -173,6 +213,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
+  const discoveryGroups = groupDiscoveryTabs(tabs);
+  const activeGroup = discoveryGroups.find(group => group.tabs.some(t => t.id === activeTab));
   const continueHistory = history.filter((h) => !isHistoryFinished(h));
   const showContinue = user.authenticated && continueHistory.length > 0;
   const posterGrid = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4';
@@ -266,8 +308,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <Search className="w-3.5 h-3.5" /> 搜索
             </button>
           </div>
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          {tabs.map((t) => {
+          <div aria-label="影视类型" className="flex items-center gap-4 sm:gap-6 overflow-x-auto no-scrollbar border-b border-[var(--border-hairline)]">
+            {discoveryGroups.map(group => {
+              const active = activeGroup?.id === group.id;
+              return (
+                <button key={group.id} type="button" aria-pressed={active}
+                  onClick={() => { if (!active) void switchCategory(group.tabs[0].id); }}
+                  className={`relative shrink-0 px-1 py-2 text-[14px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${active ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
+                  {group.label}
+                  {active && <motion.span layoutId="douban-group-underline" className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[#2563EB] dark:bg-[#60A5FA]" />}
+                </button>
+              );
+            })}
+          </div>
+          {activeGroup && (
+          <div aria-label="榜单分类" className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+          {activeGroup.tabs.map((t) => {
             const active = activeTab === t.id;
             return (
               <button
@@ -292,7 +348,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             );
           })}
-        </div>
+          </div>
+          )}
         </div>
         {/* Poster Wall Grid */}
         {loading ? (
