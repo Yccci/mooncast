@@ -237,3 +237,42 @@ func TestDoubanServiceClientsNeverUseProxy(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryRecommendationFilters(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/movie/recommend" || q.Get("start") != "24" || q.Get("count") != "24" ||
+			q.Get("tags") != "科幻,美国,2024" || q.Get("sort") != "rank" {
+			t.Errorf("unexpected recommend query: %s %v", r.URL.Path, q)
+		}
+		_, _ = io.WriteString(w, `{"total":50,"items":[{"id":"42","title":"测试电影","type":"movie","pic":{"normal":"https://img1.doubanio.com/test.jpg"},"rating":{"value":8.5}}]}`)
+	}))
+	defer srv.Close()
+	svc := NewService(t.TempDir(), nil)
+	svc.apiBase = srv.URL
+	id := "filter|movie|科幻|美国|2024|rank|"
+	for i := 0; i < 2; i++ {
+		res, err := svc.Category(context.Background(), id, 2)
+		if err != nil || res == nil || len(res.Items) != 1 || res.Items[0].MediaType != "movie" || !res.HasMore {
+			t.Fatalf("recommend: %+v, %v", res, err)
+		}
+	}
+	if hits.Load() != 1 { t.Fatal("recommend cache not reused") }
+	if _, err := svc.Category(context.Background(), "filter|movie|../../bad|||rank|", 1); err == nil {
+		t.Fatal("invalid genre accepted")
+	}
+	path, q, err := recommendationQuery("filter|anime_tv||日本||time|", 0)
+	if err != nil || path != "/tv/recommend" || q.Get("tags") != "动画,日本" || !strings.Contains(q.Get("selected_categories"), "电视剧") {
+		t.Fatalf("animation filter: %s %v %v", path, q, err)
+	}
+}
+
+func TestDiscoveryNewCollectionIDs(t *testing.T) {
+	for _, id := range []string{"movie_top250","movie_showing","movie_coming_soon_domestic","tv_coming_soon","show_domestic","show_foreign"} {
+		found := false
+		for _, tab := range defaultTabs { if tab.ID == id { found = true } }
+		if !found { t.Errorf("missing collection %s", id) }
+	}
+}

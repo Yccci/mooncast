@@ -5,6 +5,7 @@ import {
   Play,
   Loader2,
   ChevronLeft,
+  SlidersHorizontal,
   Search,
   Clock,
   ChevronRight,
@@ -18,12 +19,12 @@ import { isHistoryFinished, resolveHistoryTheaterInput } from '../utils/historyP
 // Group the existing Douban collections by media type; never invent upstream IDs.
 const DISCOVERY_GROUPS = [
   { id: 'tv', label: '剧集', tabs: [
-    ['tv_hot', '热播'], ['tv_chinese_best_weekly', '华语口碑'], ['tv_global_best_weekly', '全球口碑'],
+    ['tv_hot', '热播'], ['tv_real_time_hotest', '实时热门'], ['tv_chinese_best_weekly', '华语口碑'], ['tv_global_best_weekly', '全球口碑'], ['tv_coming_soon', '即将播出'],
     ['tv_domestic', '国产剧'], ['tv_american', '欧美剧'], ['tv_japanese', '日剧'], ['tv_korean', '韩剧'],
   ] },
-  { id: 'movie', label: '电影', tabs: [['movie_hot', '热播'], ['movie_weekly_best', '一周口碑']] },
+  { id: 'movie', label: '电影', tabs: [['movie_hot', '热播'], ['movie_real_time_hotest', '实时热门'], ['movie_weekly_best', '一周口碑'], ['movie_top250', 'Top 250'], ['movie_showing', '影院热映'], ['movie_coming_soon_domestic', '国内待映'], ['movie_coming_soon_international', '全球期待']] },
   { id: 'animation', label: '动漫', tabs: [['tv_animation', '热门']] },
-  { id: 'show', label: '综艺', tabs: [['show_hot', '热播']] },
+  { id: 'show', label: '综艺', tabs: [['show_hot', '热播'], ['show_domestic', '国内综艺'], ['show_foreign', '国外综艺'], ['show_chinese_best_weekly', '华语口碑']] },
   { id: 'documentary', label: '纪录片', tabs: [['tv_documentary', '热门']] },
 ] as const;
 
@@ -38,6 +39,50 @@ function groupDiscoveryTabs(tabs: DoubanTab[]) {
   const extra = tabs.filter(t => !known.has(t.id));
   if (extra.length) groups.push({ id: 'other', label: '其他', tabs: extra });
   return groups;
+}
+
+type FilterMode = 'tv' | 'movie' | 'anime_tv' | 'anime_movie' | 'show' | 'doc_tv' | 'doc_movie';
+type DiscoveryFilter = { mode: FilterMode; genre: string; region: string; year: string; sort: string; platform: string };
+const FILTER_GENRES: Partial<Record<FilterMode, string[]>> = {
+  movie: '剧情 喜剧 爱情 动作 科幻 动画 悬疑 犯罪 惊悚 冒险 奇幻 恐怖 战争 武侠 灾难 传记 历史 家庭 音乐 运动 歌舞 西部'.split(' '),
+  tv: '剧情 爱情 喜剧 悬疑 武侠 古装 家庭 犯罪 科幻 恐怖 历史 战争 动作 冒险 传记 奇幻 惊悚 灾难'.split(' '),
+  show: '真人秀 脱口秀 音乐 选秀 访谈 美食 旅行 喜剧'.split(' '),
+};
+const FILTER_REGIONS = '华语 中国大陆 中国香港 中国台湾 欧美 美国 英国 法国 德国 意大利 西班牙 日本 韩国 印度 泰国 俄罗斯 加拿大 澳大利亚 爱尔兰 瑞典 巴西 丹麦'.split(' ');
+const FILTER_PLATFORMS = '腾讯视频 爱奇艺 优酷 芒果TV 湖南卫视 Netflix'.split(' ');
+const FILTER_YEARS = [...Array.from({ length: Math.max(1, new Date().getFullYear() - 2019 + 1) }, (_, i) => String(new Date().getFullYear() - i)), '2010年代', '2000年代', '90年代', '80年代', '70年代', '60年代', '更早'];
+const FILTER_MODES: Record<string, FilterMode> = { tv: 'tv', movie: 'movie', animation: 'anime_tv', show: 'show', documentary: 'doc_tv' };
+function filterGroup(mode: string) {
+  if (mode.startsWith('anime_')) return 'animation';
+  if (mode.startsWith('doc_')) return 'documentary';
+  return mode;
+}
+function defaultFilter(mode: FilterMode): DiscoveryFilter {
+  return { mode, genre: '', region: '', year: '', sort: 'recommend', platform: '' };
+}
+function filterId(f: DiscoveryFilter) {
+  return ['filter', f.mode, f.genre, f.region, f.year, f.sort, f.platform].join('|');
+}
+function isMovieFilter(mode: FilterMode) {
+  return mode === 'movie' || mode === 'anime_movie' || mode === 'doc_movie';
+}
+
+function FilterSelect({ label, value, options, onChange, all = '全部' }: {
+  label: string;
+  value: string;
+  options: (string | { value: string; label: string })[];
+  onChange: (value: string) => void;
+  all?: string | false;
+}) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
+      {label}
+      <select value={value} onChange={e => onChange(e.target.value)} className="min-w-0 w-full rounded-lg subtle-chip px-2.5 py-2 text-[13px] text-[var(--text-primary)] outline-none cursor-pointer">
+        {all !== false && <option value="">{all}</option>}
+        {options.map(o => typeof o === 'string' ? <option key={o} value={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  );
 }
 
 interface HomeViewProps {
@@ -63,6 +108,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [tabs, setTabs] = useState<DoubanTab[]>([]);
   const [activeTab, setActiveTab] = useState('tv_hot');
+  const [draftFilter, setDraftFilter] = useState<DiscoveryFilter>(() => defaultFilter('tv'));
   const [items, setItems] = useState<DoubanItem[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -214,7 +260,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const discoveryGroups = groupDiscoveryTabs(tabs);
-  const activeGroup = discoveryGroups.find(group => group.tabs.some(t => t.id === activeTab));
+  const filtering = activeTab.startsWith('filter|');
+  const activeGroup = discoveryGroups.find(group => filtering
+    ? group.id === filterGroup(activeTab.split('|')[1] || '')
+    : group.tabs.some(t => t.id === activeTab));
+  const openFilters = () => {
+    if (!activeGroup || !FILTER_MODES[activeGroup.id] || filtering) return;
+    const next = defaultFilter(FILTER_MODES[activeGroup.id]);
+    setDraftFilter(next);
+    void switchCategory(filterId(next));
+  };
+  const patchFilter = (patch: Partial<DiscoveryFilter>) => setDraftFilter(prev => ({ ...prev, ...patch }));
   const continueHistory = history.filter((h) => !isHistoryFinished(h));
   const showContinue = user.authenticated && continueHistory.length > 0;
   const posterGrid = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4';
@@ -348,9 +404,44 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </button>
             );
           })}
+            {FILTER_MODES[activeGroup.id] && (
+              <button type="button" onClick={openFilters} aria-pressed={filtering}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium shrink-0 cursor-pointer ${filtering ? 'bg-[#2563EB] text-white' : 'subtle-chip subtle-chip-hover text-[var(--text-secondary)]'}`}>
+                <SlidersHorizontal className="w-3.5 h-3.5" /> 分类筛选
+              </button>
+            )}
           </div>
           )}
         </div>
+        {filtering && activeGroup && (
+          <form onSubmit={e => { e.preventDefault(); void switchCategory(filterId(draftFilter)); }} className="bento-card rounded-xl p-3 space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              {(activeGroup.id === 'animation' || activeGroup.id === 'documentary') && (
+                <FilterSelect label="形式" value={draftFilter.mode} all={false}
+                  options={activeGroup.id === 'animation' ? [{value:'anime_tv',label:'番剧'},{value:'anime_movie',label:'动画电影'}] : [{value:'doc_tv',label:'纪录剧集'},{value:'doc_movie',label:'纪录电影'}]}
+                  onChange={mode => patchFilter({ mode: mode as FilterMode, genre: '', platform: '' })} />
+              )}
+              {FILTER_GENRES[draftFilter.mode] && (
+                <FilterSelect label="类型" value={draftFilter.genre} options={FILTER_GENRES[draftFilter.mode] || []} onChange={genre => patchFilter({ genre })} />
+              )}
+              <FilterSelect label="地区" value={draftFilter.region} options={FILTER_REGIONS} onChange={region => patchFilter({ region })} />
+              <FilterSelect label="年代" value={draftFilter.year} options={FILTER_YEARS} onChange={year => patchFilter({ year })} />
+              {!isMovieFilter(draftFilter.mode) && (
+                <FilterSelect label="平台" value={draftFilter.platform} options={FILTER_PLATFORMS} onChange={platform => patchFilter({ platform })} />
+              )}
+              <FilterSelect label="排序" value={draftFilter.sort} all={false}
+                options={[{value:'recommend',label:'综合热度'},{value:'time',label:'最新上映'},{value:'rank',label:'高分优先'}]}
+                onChange={sort => patchFilter({ sort })} />
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--text-tertiary)]">豆瓣分类推荐 · 可组合筛选</span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setDraftFilter(defaultFilter(FILTER_MODES[activeGroup.id]))} className="subtle-chip subtle-chip-hover px-3 py-1.5 rounded-lg text-[12px] cursor-pointer">重置</button>
+                <button type="submit" className="bg-[#2563EB] text-white px-3 py-1.5 rounded-lg text-[12px] font-medium cursor-pointer">应用筛选</button>
+              </div>
+            </div>
+          </form>
+        )}
         {/* Poster Wall Grid */}
         {loading ? (
           <div className={posterGrid}>

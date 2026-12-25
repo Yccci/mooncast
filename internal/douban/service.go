@@ -58,6 +58,16 @@ var defaultTabs = []Tab{
 	{ID: "tv_japanese", Name: "日剧"},
 	{ID: "tv_korean", Name: "韩剧"},
 	{ID: "tv_documentary", Name: "纪录片"},
+	{ID: "tv_real_time_hotest", Name: "实时热门剧集"},
+	{ID: "tv_coming_soon", Name: "即将播出"},
+	{ID: "movie_real_time_hotest", Name: "实时热门电影"},
+	{ID: "movie_showing", Name: "影院热映"},
+	{ID: "movie_coming_soon_domestic", Name: "国内即将上映"},
+	{ID: "movie_coming_soon_international", Name: "全球值得期待"},
+	{ID: "movie_top250", Name: "豆瓣电影 Top250"},
+	{ID: "show_domestic", Name: "国内综艺"},
+	{ID: "show_foreign", Name: "国外综艺"},
+	{ID: "show_chinese_best_weekly", Name: "华语口碑综艺"},
 }
 
 type Item struct {
@@ -165,6 +175,12 @@ func (s *Service) Category(ctx context.Context, tabID string, page int) (*Catego
 			break
 		}
 	}
+	if strings.HasPrefix(tid, "filter|") {
+		if _, _, err := recommendationQuery(tid, 0); err != nil {
+			return nil, err
+		}
+		validTab = true
+	}
 	if !validTab {
 		tid = "tv_hot"
 	}
@@ -262,6 +278,13 @@ func (s *Service) fetchCategoryWithRetry(ctx context.Context, tid string, page i
 		"%s/subject_collection/%s/items?start=%d&count=%d&apikey=%s",
 		base, url.PathEscape(tid), start, pageSize, frodoAPIKey,
 	)
+	if strings.HasPrefix(tid, "filter|") {
+		path, query, err := recommendationQuery(tid, start)
+		if err != nil {
+			return nil, err
+		}
+		apiURL = base + path + "?" + query.Encode()
+	}
 
 	var lastErr error
 	for attempt := 0; attempt < maxFetchAttempts; attempt++ {
@@ -294,6 +317,10 @@ func (s *Service) fetchCategoryWithRetry(ctx context.Context, tid string, page i
 				continue
 			}
 			return nil, lastErr
+		}
+		if !json.Valid(body) {
+			lastErr = fmt.Errorf("douban returned invalid JSON")
+			continue
 		}
 		parsed := parseCollection(tid, page, start, body)
 		return parsed, nil
@@ -430,6 +457,11 @@ func (s *Service) ClearPosterCache() error {
 func (s *Service) diskCachePath(tid string, page int) string {
 	if s.cacheDir == "" {
 		return ""
+	}
+	if strings.HasPrefix(tid, "filter|") {
+		// Hash combined filters to keep filenames bounded and filesystem-safe.
+		sum := sha1.Sum([]byte(tid))
+		tid = "filter_" + hex.EncodeToString(sum[:])
 	}
 	return filepath.Join(s.cacheDir, fmt.Sprintf("%s_p%d.json", tid, page))
 }
@@ -568,7 +600,7 @@ func parseCollection(tabID string, page, start int, body []byte) *CategoryResult
 			year = reYear4.FindString(it.CardSubtitle)
 		}
 		mt := "tv"
-		if strings.HasPrefix(tabID, "movie_") || tp == "movie" {
+		if strings.HasPrefix(tabID, "movie_") || strings.HasPrefix(tabID, "filter|movie|") || strings.HasPrefix(tabID, "filter|anime_movie|") || strings.HasPrefix(tabID, "filter|doc_movie|") || tp == "movie" {
 			mt = "movie"
 		}
 
