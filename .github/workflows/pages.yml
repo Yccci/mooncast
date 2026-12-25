@@ -24,6 +24,8 @@ concurrency:
 jobs:
   build:
     name: 构建静态文档站
+    # A fork without an enabled Pages site should not fail on documentation pushes.
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.has_pages == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

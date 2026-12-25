@@ -9,7 +9,7 @@ on:
         description: '选择构建平台（新 VERSION 强制全平台）'
         type: choice
         default: all
-        options: [all, android, desktop, windows, macos, server]
+        options: [all, android, desktop, windows, macos, server, fnos]
 
 permissions:
   contents: write
@@ -28,6 +28,7 @@ jobs:
       windows: ${{ steps.plan.outputs.windows }}
       macos: ${{ steps.plan.outputs.macos }}
       server: ${{ steps.plan.outputs.server }}
+      fnos: ${{ steps.plan.outputs.fnos }}
       version: ${{ steps.plan.outputs.version }}
       new_release: ${{ steps.plan.outputs.new_release }}
     steps:
@@ -41,7 +42,9 @@ jobs:
           BEFORE: ${{ github.event.before }}
           EVENT: ${{ github.event_name }}
           TARGET: ${{ inputs.target || 'all' }}
-        run: python3 .github/scripts/selective_release.py plan
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_selective_release.py'
+          python3 .github/scripts/selective_release.py plan
 
   android:
     needs: changes
@@ -432,7 +435,7 @@ jobs:
           go vet ./...
           go test ./internal/updater/... ./internal/migrate/... ./internal/server/... ./internal/pansou/... ./internal/pansou_core/plugin/wanou/... ./internal/pan115/... ./internal/quark/...
 
-      - name: Build Linux amd64/arm64 Binaries & fnOS FPKs
+      - name: Build Linux amd64/arm64 Binaries and Docker Kit
         run: |
           set -euo pipefail
           V="${{ steps.resolve.outputs.version }}"
@@ -444,34 +447,13 @@ jobs:
           cp deploy/docker/docker-compose.yml deploy/docker/auto-update.sh /tmp/docker-kit/
           (cd /tmp/docker-kit && zip -r "${GITHUB_WORKSPACE}/server-assets/mooncast-v${V}-docker-kit.zip" docker-compose.yml auto-update.sh)
 
-          # 2. Download fnpack 1.2.3
-          mkdir -p ~/.cache/fnpack
-          FNPACK="$HOME/.cache/fnpack/fnpack"
-          if [ ! -x "$FNPACK" ]; then
-            curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-1.2.3-linux-amd64" -o "$FNPACK"
-            chmod +x "$FNPACK"
-          fi
-
-          # 3. Linux tar.gz (binary inside named `mooncast` for legacy updater compatibility) + fnOS FPK (amd64/x86 & arm64/arm)
-          for PAIR in "amd64:x86" "arm64:arm"; do
-            ARCH="${PAIR%%:*}"
-            PLAT="${PAIR##*:}"
+          # Build Linux packages before attempting any FPK packaging.
+          for ARCH in amd64 arm64; do
             mkdir -p "out/${ARCH}"
             CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath \
               -ldflags="-s -w -X mooncast/internal/updater.Version=${V} -X mooncast/internal/updater.Commit=${SHORT_SHA} -X mooncast/internal/updater.BuildNumber=${{ github.run_number }}" \
               -o "out/${ARCH}/mooncast" ./cmd/mooncast
             tar -C "out/${ARCH}" -czf "server-assets/mooncast-v${V}-linux-${ARCH}.tar.gz" mooncast
-
-            FPK_DIR="/tmp/fpk_${PLAT}"
-            rm -rf "$FPK_DIR"
-            cp -a deploy/fpk "$FPK_DIR"
-            mkdir -p "$FPK_DIR/app/bin"
-            cp "out/${ARCH}/mooncast" "$FPK_DIR/app/bin/mooncast"
-            chmod +x "$FPK_DIR/app/bin/mooncast" "$FPK_DIR/cmd/"*
-            sed -i "s/^version=.*/version=${V}/" "$FPK_DIR/manifest"
-            sed -i "s/^platform=.*/platform=${PLAT}/" "$FPK_DIR/manifest"
-            (cd "$FPK_DIR" && "$FNPACK" build)
-            mv "$FPK_DIR/mooncast.fpk" "server-assets/mooncast_${V}_${PLAT}.fpk"
           done
           (cd server-assets && sha256sum mooncast* > SHA256SUMS)
           ls -lh server-assets/
@@ -481,6 +463,31 @@ jobs:
         with:
           name: server-build-v${{ steps.resolve.outputs.version }}
           path: server-assets/*
+          overwrite: true
+          retention-days: 3
+
+  fnos:
+    needs: [changes, server]
+    if: needs.changes.outputs.fnos == 'true' && needs.server.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-build-v${{ needs.server.outputs.version }}
+          path: server-assets
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/fnpack/1.2.3
+          key: fnpack-1.2.3-linux-amd64
+      - name: Package fnOS FPKs (amd64 / arm64)
+        run: bash .github/scripts/build-fpk.sh "${{ needs.server.outputs.version }}" server-assets fnos-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fnos-build-v${{ needs.server.outputs.version }}
+          path: fnos-assets/*
+          if-no-files-found: error
           overwrite: true
           retention-days: 3
 
@@ -522,14 +529,14 @@ jobs:
             ${{ steps.image.outputs.name }}:latest
 
   publish:
-    needs: [changes, android, windows, macos, server, build_docker]
+    needs: [changes, android, windows, macos, server, fnos, build_docker]
     if: >-
       ${{ always() && !cancelled() && needs.changes.result == 'success' &&
       (needs.android.result == 'success' || needs.windows.result == 'success' ||
       needs.macos.result == 'success' || (needs.server.result == 'success' && needs.build_docker.result == 'success')) &&
       (needs.changes.outputs.new_release != 'true' ||
       (needs.android.result == 'success' && needs.windows.result == 'success' &&
-      needs.macos.result == 'success' && needs.server.result == 'success' && needs.build_docker.result == 'success')) }}
+      needs.macos.result == 'success' && needs.server.result == 'success' && needs.fnos.result == 'success' && needs.build_docker.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -545,5 +552,6 @@ jobs:
           WINDOWS: ${{ needs.windows.result }}
           MACOS: ${{ needs.macos.result }}
           SERVER: ${{ needs.server.result }}
+          FNOS: ${{ needs.fnos.result }}
           DOCKER: ${{ needs.build_docker.result }}
         run: python3 .github/scripts/selective_release.py publish

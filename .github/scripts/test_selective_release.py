@@ -3,19 +3,19 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from selective_release import affected, merge, names
+from selective_release import affected, merge, names, platform_baseline
 
 
 class SelectiveReleaseTests(unittest.TestCase):
     def test_paths(self):
-        for group in ("windows", "macos", "server"):
+        for group in ("windows", "macos", "server", "fnos"):
             self.assertFalse(affected("android/app/build.gradle.kts", group))
         self.assertTrue(affected("android/app/build.gradle.kts", "android"))
         self.assertTrue(affected("web/src/api.ts", "server"))
         self.assertTrue(affected("internal/updater/source.go", "server"))
         self.assertTrue(affected("desktop/package.json", "windows"))
         self.assertTrue(affected("desktop/package.json", "macos"))
-        for group in ("android", "windows", "macos", "server"):
+        for group in ("android", "windows", "macos", "server", "fnos"):
             self.assertTrue(affected("VERSION", group))
             self.assertFalse(affected("README.md", group))
             self.assertFalse(affected("docs/guide.md", group))
@@ -29,13 +29,16 @@ class SelectiveReleaseTests(unittest.TestCase):
                 root = Path("release-assets")
                 root.mkdir()
                 v = "2.0.3"
-                for group in ("android", "windows", "macos", "server"):
+                for group in ("android", "windows", "macos", "server", "fnos"):
                     for name in names(v)[group].values():
                         (root / name).write_bytes(name.encode())
                 (root / "SHA256SUMS").write_text("".join(
                     f"{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {name}\n"
                     for name in names(v)["server"].values()))
-                first, _ = merge(v, {}, {}, ["android", "windows", "macos", "server"],
+                (root / "FPK-SHA256SUMS").write_text("".join(
+                    f"{hashlib.sha256((root / name).read_bytes()).hexdigest()}  {name}\n"
+                    for name in names(v)["fnos"].values()))
+                first, _ = merge(v, {}, {}, ["android", "windows", "macos", "server", "fnos"],
                                  root, 10, "a" * 40, "Yccci/mooncast")
                 (root / names(v)["android"]["tv"]).write_bytes(b"new TV APK")
                 second, _ = merge(v, {}, first, ["android"], root, 11, "b" * 40, "Yccci/mooncast")
@@ -50,6 +53,20 @@ class SelectiveReleaseTests(unittest.TestCase):
                 self.assertEqual(third["tv"], second["tv"])
                 self.assertEqual(third["build_number"], 12)
                 self.assertEqual(third["platform_builds"]["windows"]["build_number"], 10)
+                # A failed FPK job must not change old FPK metadata or checksum.
+                self.assertEqual(third["platform_builds"]["fnos"], first["platform_builds"]["fnos"])
+                self.assertEqual(third["assets"]["fnos-arm"], first["assets"]["fnos-arm"])
+                self.assertEqual(platform_baseline(third, v, "fnos"), "a" * 40)
+                # Verify migration of an old combined server / fnOS manifest.
+                old_combined = {**first, "platform_builds": dict(first["platform_builds"])}
+                del old_combined["platform_builds"]["fnos"]
+                self.assertEqual(platform_baseline(old_combined, v, "fnos"), "a" * 40)
+                migrated, _ = merge(v, {}, old_combined, ["server"], root, 13, "d" * 40, "Yccci/mooncast")
+                self.assertEqual(migrated["platform_builds"]["fnos"]["commit"], "a" * 40)
+                # Successful FPKs advance their own build metadata.
+                fourth, _ = merge(v, {}, third, ["server", "fnos"], root, 14, "e" * 40, "Yccci/mooncast")
+                self.assertEqual(fourth["platform_builds"]["fnos"]["build_number"], 14)
+                self.assertEqual(fourth["build_number"], 14)
             finally:
                 os.chdir(old)
 
