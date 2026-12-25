@@ -17,6 +17,7 @@ import com.mooncast.app.tv.widget.TvFocusCard
 
 /** 「观看历史 / 继续观看」卡片适配器。DiffUtil 保证进度更新时不会整行重建、焦点不丢。 */
 class TvContinueAdapter(
+    private val layoutRes: Int = R.layout.item_tv_continue,
     private val onClick: (WatchHistoryItem) -> Unit
 ) : ListAdapter<WatchHistoryItem, TvContinueAdapter.Holder>(Diff) {
 
@@ -39,7 +40,7 @@ class TvContinueAdapter(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-        val view = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_continue, parent, false)
+        val view = LayoutInflater.from(parent.context).inflate(layoutRes, parent, false)
         (view as? TvFocusCard)?.let {
             val density = parent.resources.displayMetrics.density
             val radiusDp = if (density > 0f) {
@@ -50,6 +51,7 @@ class TvContinueAdapter(
             it.focusScaleX = CARD_FOCUS_SCALE
             it.focusScaleY = CARD_FOCUS_SCALE
             it.rimRadiusDp = radiusDp
+            if (layoutRes == R.layout.item_tv_history_poster) it.contentInsetDp = 3f
         }
         val holder = Holder(view)
         holder.image.clipToOutline = true
@@ -61,7 +63,12 @@ class TvContinueAdapter(
         holder.title.text = item.title
         val (progress, label) = formatWatchProgress(item.positionSec, item.durationSec)
         val ep = item.episodeName.trim()
-        holder.meta.text = if (ep.isNotBlank()) "$ep · $label" else label
+        if (holder.progressLabel != null) {
+            holder.meta.text = ep.ifBlank { "电影 / 视频" }
+            holder.progressLabel.text = label
+        } else {
+            holder.meta.text = if (ep.isNotBlank()) "$ep · $label" else label
+        }
         holder.progress.progress = progress
         holder.image.loadTvPoster(item.posterPath)
         (holder.itemView as? TvFocusCard)?.refreshFocusProgress()
@@ -76,6 +83,7 @@ class TvContinueAdapter(
         val title: TextView = view.findViewById(R.id.continue_title)
         val meta: TextView = view.findViewById(R.id.continue_meta)
         val progress: ProgressBar = view.findViewById(R.id.continue_progress)
+        val progressLabel: TextView? = view.findViewById(R.id.continue_progress_label)
     }
 
     private companion object {

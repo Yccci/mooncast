@@ -327,14 +327,13 @@ class TvMainActivity : AppCompatActivity(), TvHost {
             }
             item.setOnKeyListener { _, keyCode, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                val size = railItems.size
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        railItems[(index - 1 + size) % size].requestFocus()
+                        railItems[TvRail.adjacentTab(index, -1)].requestFocus()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        railItems[(index + 1) % size].requestFocus()
+                        railItems[TvRail.adjacentTab(index, 1)].requestFocus()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -368,6 +367,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     /** 把焦点交给内容区的第一个可聚焦项（Hero / 筛选栏 / 历史刷新）。 */
     private fun enterContent() {
         if (activeTab == TvRail.TAB_HOME && tabsReady && home.focusTop()) return
+        if (activeTab == TvRail.TAB_HISTORY && tabsReady && history.focusTop()) return
         if (!fragmentHost.requestFocus()) {
             fragmentHost.focusSearch(View.FOCUS_FORWARD)?.requestFocus()
         }
@@ -388,6 +388,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
+            if (tabsReady && activeTab == TvRail.TAB_HISTORY && history.handleVerticalKey(event.keyCode)) return true
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                 val focused = currentFocus
                 if (focused != null && content.visibility == View.VISIBLE && !isInsideRail(focused)) {

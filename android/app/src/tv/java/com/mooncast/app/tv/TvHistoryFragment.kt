@@ -2,6 +2,7 @@ package com.mooncast.app.tv
 
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -28,7 +29,7 @@ class TvHistoryFragment : Fragment() {
     private var reloadGeneration = 0
     private var resuming = false
 
-    private val adapter = TvContinueAdapter { item ->
+    private val adapter = TvContinueAdapter(R.layout.item_tv_history_poster) { item ->
         onHistoryClicked(item)
     }
 
@@ -48,12 +49,37 @@ class TvHistoryFragment : Fragment() {
 
         TvFocus.setupLeanbackGridFit(
             grid,
-            itemWidthPx = resources.getDimensionPixelSize(R.dimen.tv_continue_width),
+            itemWidthPx = resources.getDimensionPixelSize(R.dimen.tv_history_poster_width),
             spacingPx = resources.getDimensionPixelSize(R.dimen.tv_grid_gap),
             maxColumns = MAX_COLUMNS,
             clipOverflow = true
         )
+        grid.setHasFixedSize(false)
         grid.adapter = adapter
+    }
+
+    fun focusTop(): Boolean {
+        if (view == null || !::grid.isInitialized) return false
+        grid.stopScroll()
+        if (adapter.itemCount > 0) grid.setSelectedPosition(0)
+        return refreshButton.requestFocus()
+    }
+
+    fun handleVerticalKey(keyCode: Int): Boolean {
+        if (view == null || !::grid.isInitialized || !grid.hasFocus()) return false
+        if (keyCode != KeyEvent.KEYCODE_DPAD_UP && keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return false
+        val pos = grid.focusedChild?.let { grid.getChildAdapterPosition(it) } ?: grid.selectedPosition
+        if (pos < 0) return false
+        val cols = TvFocus.columnCount(grid, 1)
+        if (keyCode == KeyEvent.KEYCODE_DPAD_UP && pos < cols) return refreshButton.requestFocus()
+        val delta = if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+        if (TvFocus.stepRow(grid, cols, delta)) return true
+        val last = adapter.itemCount - 1
+        if (delta > 0 && last / cols > pos / cols) {
+            grid.setSelectedPosition(last)
+            grid.post { grid.findViewHolderForAdapterPosition(last)?.itemView?.requestFocus() }
+        }
+        return true
     }
 
     fun reload(force: Boolean = false) {
@@ -132,6 +158,6 @@ class TvHistoryFragment : Fragment() {
     }
 
     private companion object {
-        const val MAX_COLUMNS = 4
+        const val MAX_COLUMNS = 7
     }
 }

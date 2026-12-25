@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="tv_history_poster_width">180dp</dimen>
+    <dimen name="tv_history_poster_height">270dp</dimen>
+    <dimen name="tv_history_progress_height">4dp</dimen>
+</resources>

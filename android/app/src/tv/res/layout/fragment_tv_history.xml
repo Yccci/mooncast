@@ -8,40 +8,22 @@
     android:paddingTop="@dimen/tv_content_padding_top">
 
     <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="bottom"
-        android:orientation="horizontal"
-        android:paddingStart="@dimen/tv_content_padding_start"
-        android:paddingEnd="@dimen/tv_content_padding_end">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/tv_page_history_title"
-            android:textColor="@color/tv_text"
-            android:textSize="@dimen/tv_page_title_size"
-            android:textStyle="bold" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/tv_medium_gap"
-            android:layout_marginBottom="@dimen/tv_card_inner_gap"
-            android:text="@string/tv_page_history_sub"
-            android:textColor="@color/tv_text_secondary"
-            android:textSize="@dimen/tv_hero_big_meta_size" />
-    </LinearLayout>
-
-    <LinearLayout
         android:id="@+id/history_actions"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="@dimen/tv_medium_gap"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="@dimen/tv_content_padding_start"
         android:paddingEnd="@dimen/tv_content_padding_end">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/tv_page_history_title"
+            android:textColor="@color/tv_text"
+            android:textSize="@dimen/tv_page_title_size"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/history_refresh"
@@ -49,7 +31,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:nextFocusDown="@id/history_grid"
-            android:text="@string/tv_history_refresh" />
+            android:nextFocusUp="@id/rail_history"
+            android:text="@string/tv_history_refresh"
+            android:textSize="@dimen/tv_discovery_filter_text_size" />
     </LinearLayout>
 
     <TextView
@@ -68,7 +52,7 @@
         android:id="@+id/history_grid"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="@dimen/tv_page_padding_bottom"
+        android:layout_marginTop="@dimen/tv_medium_gap"
         android:layout_weight="1"
         android:clipChildren="false"
         android:clipToPadding="false"

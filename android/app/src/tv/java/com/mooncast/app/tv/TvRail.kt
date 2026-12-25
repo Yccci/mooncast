@@ -7,7 +7,7 @@ import android.view.View
 import com.mooncast.app.R
 
 /**
- * 顶部导航栏（发现 / 影库 / 历史 / 搜索 / 设置）。
+ * 顶部导航栏（历史 / 发现 / 影库 / 搜索 / 设置）。
  *
  * 主界面自己管理 Fragment 切换，所以 main 里只复用布局；
  * 搜索页 / 设置页是独立 Activity，用 [bind] 挂上高亮和跨页跳转。
@@ -19,6 +19,14 @@ object TvRail {
     const val TAB_HISTORY = 2
     const val TAB_SEARCH = 3
     const val TAB_SETTINGS = 4
+
+    // Stable tab IDs are intentionally independent from the visual order.
+    private val displayOrder = listOf(TAB_HISTORY, TAB_HOME, TAB_LIBRARY, TAB_SEARCH, TAB_SETTINGS)
+
+    fun adjacentTab(tab: Int, direction: Int): Int {
+        val index = displayOrder.indexOf(tab).coerceAtLeast(0)
+        return displayOrder[(index + direction + displayOrder.size) % displayOrder.size]
+    }
 
     /** 高亮当前页对应的导航项，并让点击直接跳到目标页。 */
     fun bind(activity: Activity, activeIndex: Int) {
@@ -37,11 +45,11 @@ object TvRail {
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        items[(index - 1 + items.size) % items.size].requestFocus()
+                        items[adjacentTab(index, -1)].requestFocus()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        items[(index + 1) % items.size].requestFocus()
+                        items[adjacentTab(index, 1)].requestFocus()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
