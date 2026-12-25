@@ -119,7 +119,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onNotify,
 }) => {
   const [tabs, setTabs] = useState<DoubanTab[]>([]);
-  const [activeTab, setActiveTab] = useState('tv_hot');
+  const [activeTab, setActiveTab] = useState(() => filterId(defaultFilter('tv')));
+  // Keep the last selection for each media type in each browsing mode.
+  const rememberedFilters = useRef<Record<string, string>>({});
+  const rememberedBoards = useRef<Record<string, string>>({});
   const [items, setItems] = useState<DoubanItem[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -143,16 +146,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const generation = ++categoryGeneration.current;
     loadingMoreRef.current = false;
     setLoadingMore(false);
+    setHasMore(false);
     setLoading(true);
     api
       .doubanHome()
-      .then((res) => {
+      .then(async (res) => {
         if (!mounted || generation !== categoryGeneration.current) return;
-        setTabs(res.tabs || []);
-        setActiveTab(res.active_tab || 'tv_hot');
-        setItems(res.category?.items || []);
-        setPage(res.category?.page || 1);
-        setHasMore(Boolean(res.category?.has_more));
+        const availableTabs = res.tabs || [];
+        setTabs(availableTabs);
+        // Home supplies the chart metadata; the Web default is classification
+        // browsing. Refresh keeps the user's current request rather than resetting it.
+        const groups = groupDiscoveryTabs(availableTabs);
+        const valid = activeTab.startsWith('filter|')
+          ? groups.some(group => group.id === filterGroup(activeTab.split('|')[1] || ''))
+          : availableTabs.some(tab => tab.id === activeTab);
+        const target = valid ? activeTab : res.active_tab || 'tv_hot';
+        setActiveTab(target);
+        const cat = target === res.active_tab && res.category
+          ? res.category : await api.doubanCategory(target, 1);
+        if (!mounted || generation !== categoryGeneration.current) return;
+        setItems(cat?.items || []);
+        setPage(cat?.page || 1);
+        setHasMore(Boolean(cat?.has_more));
       })
       .catch((err: unknown) => {
         if (mounted && generation === categoryGeneration.current) onNotify(err instanceof Error ? err.message : '加载豆瓣影视榜单失败', 'error');
@@ -178,6 +193,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const switchCategory = async (tabId: string) => {
     if (tabId === activeTab && (items.length > 0 || loading)) return;
+    if (tabId.startsWith('filter|')) {
+      rememberedFilters.current[filterGroup(tabId.split('|')[1] || '')] = tabId;
+    } else {
+      const group = groupDiscoveryTabs(tabs).find(group => group.tabs.some(tab => tab.id === tabId));
+      if (group) rememberedBoards.current[group.id] = tabId;
+    }
     const generation = ++categoryGeneration.current;
     loadingMoreRef.current = false;
     setLoadingMore(false);
@@ -197,7 +218,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       setPage(cat.page || 1);
       setHasMore(Boolean(cat.has_more));
     } catch (err: unknown) {
-      if (generation === categoryGeneration.current) onNotify(err instanceof Error ? err.message : '切换榜单失败', 'error');
+      if (generation === categoryGeneration.current) onNotify(err instanceof Error ? err.message : '加载影视分类失败', 'error');
     } finally {
       if (generation === categoryGeneration.current) setLoading(false);
     }
@@ -275,21 +296,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const activeGroup = discoveryGroups.find(group => filtering
     ? group.id === filterGroup(activeTab.split('|')[1] || '')
     : group.tabs.some(t => t.id === activeTab));
-  // Derive the selected filters from the actual request ID. This keeps the
-  // highlighted controls in sync with the result, including rapid clicks.
+  // The active request ID is the single source of truth for both browse modes.
   const mode = activeGroup ? FILTER_MODES[activeGroup.id] : undefined;
   const filterParts = filtering ? activeTab.split('|') : [];
-  const currentFilter: DiscoveryFilter | null = mode
-    ? filtering
-      ? { mode: filterParts[1] as FilterMode, genre: filterParts[2] || '', region: filterParts[3] || '', year: filterParts[4] || '', sort: filterParts[5] || 'recommend', platform: filterParts[6] || '' }
-      : defaultFilter(mode)
+  const currentFilter: DiscoveryFilter | null = filtering && mode
+    ? { mode: filterParts[1] as FilterMode, genre: filterParts[2] || '', region: filterParts[3] || '', year: filterParts[4] || '', sort: filterParts[5] || 'recommend', platform: filterParts[6] || '' }
     : null;
+  const selectGroup = (group: { id: string; tabs: DoubanTab[] }, useFilters: boolean) => {
+    const filterMode = FILTER_MODES[group.id];
+    if (useFilters && filterMode) {
+      void switchCategory(rememberedFilters.current[group.id] || filterId(defaultFilter(filterMode)));
+      return;
+    }
+    const saved = rememberedBoards.current[group.id];
+    void switchCategory(group.tabs.some(tab => tab.id === saved) ? saved : group.tabs[0].id);
+  };
   const applyFilter = (patch: Partial<DiscoveryFilter>) => {
     if (!currentFilter) return;
     void switchCategory(filterId({ ...currentFilter, ...patch }));
   };
   const resetFilters = () => {
-    if (activeGroup) void switchCategory(activeGroup.tabs[0].id);
+    if (currentFilter) void switchCategory(filterId(defaultFilter(currentFilter.mode)));
   };
   const continueHistory = history.filter((h) => !isHistoryFinished(h));
   const showContinue = user.authenticated && continueHistory.length > 0;
@@ -389,7 +416,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               const active = activeGroup?.id === group.id;
               return (
                 <button key={group.id} type="button" aria-pressed={active}
-                  onClick={() => { if (!active) void switchCategory(group.tabs[0].id); }}
+                  onClick={() => { if (!active) selectGroup(group, filtering); }}
                   className={`relative shrink-0 px-1 py-2 text-[14px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${active ? 'text-[#2563EB] dark:text-[#60A5FA]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
                   {group.label}
                   {active && <motion.span layoutId="douban-group-underline" className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-[#2563EB] dark:bg-[#60A5FA]" />}
@@ -397,18 +424,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
               );
             })}
           </div>
+          {activeGroup && mode && (
+            <div role="group" aria-label="发现影视浏览模式" className="inline-flex items-center gap-1 rounded-xl bg-black/5 dark:bg-white/5 p-1">
+              {([{label: '分类筛选', filters: true}, {label: '热门榜单', filters: false}]).map(item => (
+                <button key={item.label} type="button" aria-pressed={filtering === item.filters}
+                  onClick={() => { if (filtering !== item.filters) selectGroup(activeGroup, item.filters); }}
+                  className={`px-3.5 py-1.5 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${filtering === item.filters
+                    ? 'bg-[#2563EB] text-white shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         {activeGroup && (
-          <div aria-label="影视筛选" className="min-w-0 space-y-1.5 border-b border-[var(--border-hairline)] pb-3">
-            <FilterRow label="榜单" value={filtering ? 'recommend' : activeTab} all={false}
-              options={[...(mode ? [{ value: 'recommend', label: '综合推荐' }] : []), ...activeGroup.tabs.map(t => ({ value: t.id, label: t.name }))]}
-              onChange={id => {
-                if (id === 'recommend') {
-                  if (mode && !filtering) void switchCategory(filterId(defaultFilter(mode)));
-                } else {
-                  void switchCategory(id);
-                }
-              }} />
+          <div aria-label={filtering ? '影视筛选' : '热门榜单'} className="min-w-0 space-y-1.5 border-b border-[var(--border-hairline)] pb-3">
+            {!filtering && (
+              <FilterRow label="榜单" value={activeTab} all={false}
+                options={activeGroup.tabs.map(t => ({ value: t.id, label: t.name }))}
+                onChange={id => void switchCategory(id)} />
+            )}
             {currentFilter && (
               <>
                 {(activeGroup.id === 'animation' || activeGroup.id === 'documentary') && (
@@ -430,13 +466,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 )}
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <FilterRow label="排序" value={filtering ? currentFilter.sort : ''} all={false}
+                    <FilterRow label="排序" value={currentFilter.sort} all={false}
                       options={[{value:'recommend',label:'综合热度'},{value:'time',label:'最新上映'},{value:'rank',label:'高分优先'}]}
                       onChange={sort => applyFilter({ sort })} />
                   </div>
-                  {filtering && (
-                    <button type="button" onClick={resetFilters} className="shrink-0 px-2 py-1.5 text-[12px] leading-5 text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">重置筛选</button>
-                  )}
+                  <button type="button" onClick={resetFilters} className="shrink-0 px-2 py-1.5 text-[12px] leading-5 text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">重置筛选</button>
                 </div>
               </>
             )}
