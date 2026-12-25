@@ -4,7 +4,8 @@ import {
   Star,
   Play,
   Loader2,
-  Sparkles,
+  ChevronLeft,
+  Search,
   Clock,
   ChevronRight,
   Film,
@@ -13,7 +14,6 @@ import { api, ApiError } from '../api';
 import type { DoubanItem, DoubanTab, NavTab, UserMe, WatchHistoryItem } from '../types';
 import type { TheaterInput } from './PreviewTheater';
 import { isHistoryFinished, resolveHistoryTheaterInput } from '../utils/historyPlay';
-import { MacButton } from './MacControls';
 
 interface HomeViewProps {
   user: UserMe;
@@ -51,6 +51,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setBrokenImages((prev) => (prev[src] ? prev : { ...prev, [src]: true }));
   };
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const discoveryRef = useRef<HTMLElement | null>(null);
+  const continueRailRef = useRef<HTMLDivElement | null>(null);
   const loadingMoreRef = useRef(false);
 
   useEffect(() => {
@@ -90,6 +92,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const switchCategory = async (tabId: string) => {
     if (tabId === activeTab && items.length > 0) return;
+    // When the filters are pinned, return to the beginning of the new list.
+    if (discoveryRef.current && discoveryRef.current.getBoundingClientRect().top < 61) {
+      discoveryRef.current.scrollIntoView({ block: 'start', behavior: 'auto' });
+    }
     setActiveTab(tabId);
     setLoading(true);
     try {
@@ -167,18 +173,99 @@ export const HomeView: React.FC<HomeViewProps> = ({
     }
   };
 
-  const heroItem = items[0];
   const continueHistory = history.filter((h) => !isHistoryFinished(h));
   const showContinue = user.authenticated && continueHistory.length > 0;
-  const posterGrid = showContinue
-    ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-3 sm:gap-4'
-    : 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4';
+  const posterGrid = 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4';
 
   return (
-    <div className="space-y-5 pb-12">
-      {/* Discovery categories stay above all home content. */}
-      <section aria-label="发现影视分类" className="min-w-0 space-y-3">
-        <h2 className="text-[18px] font-semibold">发现影视</h2>
+    <div className="min-w-0 space-y-5 pb-12">
+      {/* Continue Watching (authenticated users with history) */}
+      {showContinue && (
+        <section aria-label="继续观看" className="min-w-0 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[17px] font-semibold">
+              <Clock className="w-4 h-4 text-[#2563EB]" /> 继续观看
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {continueHistory.length > 1 && (
+                <div className="hidden sm:flex items-center gap-1">
+                  <button type="button" aria-label="向左浏览继续观看" onClick={() => continueRailRef.current?.scrollBy({ left: -480, behavior: 'smooth' })} className="p-1.5 rounded-lg subtle-chip subtle-chip-hover cursor-pointer"><ChevronLeft className="w-3.5 h-3.5" /></button>
+                  <button type="button" aria-label="向右浏览继续观看" onClick={() => continueRailRef.current?.scrollBy({ left: 480, behavior: 'smooth' })} className="p-1.5 rounded-lg subtle-chip subtle-chip-hover cursor-pointer"><ChevronRight className="w-3.5 h-3.5" /></button>
+                </div>
+              )}
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('history')}
+                className="text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] inline-flex items-center gap-0.5 cursor-pointer transition-colors"
+              >
+                查看全部 <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            </div>
+          </div>
+          <div ref={continueRailRef} className="flex gap-2.5 overflow-x-auto no-scrollbar snap-x snap-proximity pb-1">
+            {continueHistory.map((h) => {
+              const knownDuration = Number.isFinite(h.duration_sec) && h.duration_sec > 0;
+              const position = Number.isFinite(h.position_sec) ? Math.max(0, h.position_sec) : 0;
+              const progress = knownDuration ? Math.min(100, position / h.duration_sec * 100) : 0;
+              const remaining = knownDuration ? Math.max(0, Math.ceil((h.duration_sec - position) / 60)) : 0;
+              return (
+              <motion.button
+                key={h.id}
+                type="button"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.985 }}
+                onClick={() => handleResumeHistory(h)}
+                disabled={resumingFid === (h.quark_fid || String(h.id))}
+                className="bento-card flex w-[220px] sm:w-[250px] shrink-0 snap-start rounded-xl p-2.5 items-center gap-2.5 text-left cursor-pointer min-w-0"
+              >
+                <div className="w-10 sm:w-11 aspect-[2/3] rounded-lg bg-black/10 dark:bg-white/10 overflow-hidden shrink-0 flex items-center justify-center">
+                  {h.poster_path && !brokenImages[h.poster_path] ? (
+                    <img
+                      src={h.poster_path}
+                      alt={h.title}
+                      onError={() => markImageBroken(h.poster_path)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Play className="w-4 h-4 text-[#2563EB]" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-semibold truncate">{h.title}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
+                    {h.episode_name || '正片'} · {knownDuration ? `剩余 ${remaining} 分钟` : `已播 ${Math.floor(position / 60)} 分钟`}
+                  </div>
+                  {knownDuration && (
+                    <div role="progressbar" aria-label="播放进度" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100} className="mt-2 h-1 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                      <div className="h-full rounded-full bg-[#2563EB]" style={{ width: `${progress}%` }} />
+                    </div>
+                  )}
+                </div>
+                {resumingFid === (h.quark_fid || String(h.id)) ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
+                ) : (
+                  <Play className="w-4 h-4 text-[#2563EB] shrink-0" />
+                )}
+              </motion.button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+
+      {/* Recommendations */}
+      <section ref={discoveryRef} aria-label="发现影视" className="min-w-0 space-y-3 scroll-mt-[61px]">
+        {/* Keep filters in context with the poster wall, below the 60px top navigation and its border. */}
+        <div className="sticky top-[61px] z-30 bg-[var(--bg-canvas)] pt-1 pb-2 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[18px] font-semibold">发现影视</h2>
+            <button type="button" onClick={onGoSearch} className="inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] cursor-pointer">
+              <Search className="w-3.5 h-3.5" /> 搜索
+            </button>
+          </div>
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {tabs.map((t) => {
             const active = activeTab === t.id;
@@ -206,155 +293,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             );
           })}
         </div>
-      </section>
-
-      <div className={showContinue
-        ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_240px] xl:grid-cols-[minmax(0,1fr)_280px] gap-5 xl:gap-6 items-start'
-        : 'grid grid-cols-1 gap-5'}>
-      {/* Featured title */}
-      <div className="relative min-w-0 overflow-hidden rounded-2xl bg-[var(--surface-subtle)] p-5 sm:p-8 flex flex-col justify-between gap-4 min-h-[210px] sm:min-h-[280px] lg:col-start-1 lg:row-start-1">
-          {heroItem?.poster_url && !brokenImages[heroItem.poster_url] && (
-            <img
-              src={heroItem.poster_url}
-              alt=""
-              aria-hidden
-              onError={() => markImageBroken(heroItem.poster_url)}
-              className="absolute right-0 top-0 h-full w-2/3 object-cover opacity-20 blur-2xl pointer-events-none select-none"
-            />
-          )}
-
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-[var(--text-secondary)]">热门推荐</span>
-            <button
-              type="button"
-              onClick={onGoSearch}
-              className="text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] inline-flex items-center gap-1 cursor-pointer"
-            >
-              搜索 <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {heroItem ? (
-            <div className="relative z-10 flex items-center gap-4">
-              {heroItem.poster_url && !brokenImages[heroItem.poster_url] ? (
-                <img
-                  src={heroItem.poster_url}
-                  alt={heroItem.title}
-                  onClick={() => onSelectTitle(heroItem.title, heroItem.poster_url)}
-                  onError={() => markImageBroken(heroItem.poster_url)}
-                  className="w-24 sm:w-36 aspect-[2/3] object-cover rounded-lg shadow-md cursor-pointer hover:scale-[1.03] transition-transform shrink-0"
-                />
-              ) : (
-                <div
-                  onClick={() => onSelectTitle(heroItem.title, heroItem.poster_url)}
-                  className="w-24 sm:w-36 aspect-[2/3] rounded-2xl subtle-chip flex flex-col items-center justify-center p-2 text-center shadow-lg cursor-pointer shrink-0"
-                >
-                  <Film className="w-6 h-6 text-[var(--text-tertiary)] mb-1" />
-                  <span className="text-[10px] text-[var(--text-secondary)] font-medium line-clamp-2">
-                    {heroItem.title}
-                  </span>
-                </div>
-              )}
-              <div className="min-w-0 space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-[24px] sm:text-[32px] font-bold tracking-tight break-words">
-                    {heroItem.title}
-                  </h1>
-                  {heroItem.rating > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 text-[12px] font-semibold">
-                      <Star className="w-3 h-3 fill-current" /> {heroItem.rating.toFixed(1)}
-                    </span>
-                  )}
-                </div>
-                {heroItem.subtitle && (
-                  <p className="text-[13px] text-[var(--text-secondary)] line-clamp-2">{heroItem.subtitle}</p>
-                )}
-                <div className="pt-1 flex flex-wrap items-center gap-2">
-                  <MacButton
-                    variant="primary"
-                    size="sm"
-                    onClick={() => onSelectTitle(heroItem.title, heroItem.poster_url)}
-                    className="min-h-[38px] lg:min-h-0"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" /> 搜索片源
-                  </MacButton>
-                  {heroItem.remarks && (
-                    <span className="subtle-chip px-2.5 py-1 rounded-full text-[11px] text-[var(--text-secondary)]">
-                      {heroItem.remarks}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="relative z-10 py-6 text-[13px] text-[var(--text-secondary)] flex items-center gap-2">
-              {loading ? <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" /> : <Sparkles className="w-4 h-4 text-[#2563EB]" />}
-              {loading ? '加载中…' : '暂无推荐影片'}
-            </div>
-          )}
-      </div>
-
-      {/* Continue Watching (authenticated users with history) */}
-      {showContinue && (
-        <aside aria-label="继续观看" className="min-w-0 space-y-3 lg:col-start-2 lg:row-start-1 lg:row-span-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[14px] font-bold">
-              <Clock className="w-4 h-4 text-[#2563EB]" /> 继续观看
-            </div>
-            {onNavigate && (
-              <button
-                type="button"
-                onClick={() => onNavigate('history')}
-                className="text-[12px] text-[var(--text-secondary)] hover:text-[#2563EB] inline-flex items-center gap-0.5 cursor-pointer transition-colors"
-              >
-                查看全部 <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
-            {continueHistory.map((h, idx) => (
-              <motion.button
-                key={h.id}
-                type="button"
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.985 }}
-                onClick={() => handleResumeHistory(h)}
-                disabled={resumingFid === (h.quark_fid || String(h.id))}
-                className={`bento-card rounded-2xl p-3 items-center gap-3 text-left cursor-pointer ${
-                  idx >= 2 ? 'hidden md:flex' : 'flex'
-                }`}
-              >
-                <div className="w-11 aspect-[2/3] rounded-lg bg-black/10 dark:bg-white/10 overflow-hidden shrink-0 flex items-center justify-center">
-                  {h.poster_path && !brokenImages[h.poster_path] ? (
-                    <img
-                      src={h.poster_path}
-                      alt={h.title}
-                      onError={() => markImageBroken(h.poster_path)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Play className="w-4 h-4 text-[#2563EB]" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-semibold truncate">{h.title}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">
-                    {h.episode_name || '正片'} · 已播 {Math.floor(h.position_sec / 60)} 分钟
-                  </div>
-                </div>
-                {resumingFid === (h.quark_fid || String(h.id)) ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
-                ) : (
-                  <Play className="w-4 h-4 text-[#2563EB] shrink-0" />
-                )}
-              </motion.button>
-            ))}
-          </div>
-        </aside>
-      )}
-
-      {/* Recommendations */}
-      <section aria-label="影视列表" className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-2">
+        </div>
         {/* Poster Wall Grid */}
         {loading ? (
           <div className={posterGrid}>
@@ -445,7 +384,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </>
         )}
       </section>
-      </div>
     </div>
   );
 };
