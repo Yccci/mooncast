@@ -122,7 +122,6 @@ class TvSearchActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_search)
         fadeInContent()
-        applyTvInsets(findViewById(R.id.search_root))
         initialKeyword = savedInstanceState?.getString(EXTRA_KEYWORD)
             ?: intent.getStringExtra(EXTRA_KEYWORD)?.trim().orEmpty()
         initialPoster = intent.getStringExtra(EXTRA_POSTER).orEmpty()
@@ -130,6 +129,12 @@ class TvSearchActivity : AppCompatActivity() {
 
         screen = findViewById(R.id.search_screen)
         root = findViewById(R.id.search_root)
+        if (resultsOnly) {
+            val top = resources.getDimensionPixelSize(R.dimen.tv_search_page_padding_top) +
+                resources.getDimensionPixelSize(R.dimen.tv_search_header_gap)
+            root.setPaddingRelative(root.paddingStart, top, root.paddingEnd, root.paddingBottom)
+        }
+        applyTvInsets(root)
         content = findViewById(R.id.search_content)
         leftPanel = findViewById(R.id.search_left_panel)
         rightPanel = findViewById(R.id.search_right_panel)
@@ -320,10 +325,7 @@ class TvSearchActivity : AppCompatActivity() {
         if (resultsOnly) return
         val base = baseMetrics ?: return
         if (contentHeight <= 0 || contentWidth <= 0) return
-        val byAspect = (contentHeight / PANEL_ASPECT).toInt()
-        val min = (base.designWidth * 0.9f).toInt()
-        val max = (contentWidth * 0.44f).toInt()
-        val width = byAspect.coerceIn(min, max)
+        val width = TvRail.sidePanelWidth(contentWidth, contentHeight, base.designWidth)
         if (abs(width - appliedPanelWidth) <= 2) return
         appliedPanelWidth = width
         applyPanelMetrics(width, base)
@@ -1183,8 +1185,6 @@ class TvSearchActivity : AppCompatActivity() {
         private const val EXTRA_KEYWORD = "keyword"
         private const val EXTRA_POSTER = "poster"
 
-        /** 卡片宽度 / 高度（含内边距）：设计稿 755 × 1130，卡片始终按屏幕高度立起来 */
-        private const val PANEL_ASPECT = 1.36f
 
         /** 插件 id → 站名；只影响展示，不影响筛选用的原始值 */
         private val SOURCE_NAMES = mapOf(

@@ -13,6 +13,10 @@ import com.mooncast.app.R
  * 搜索页 / 设置页是独立 Activity，用 [bind] 挂上高亮和跨页跳转。
  */
 object TvRail {
+    // 统一搜索键盘和设置菜单的列宽，给右侧列表至少留出 56%。
+    fun sidePanelWidth(width: Int, height: Int, designWidth: Int): Int =
+        (height / 1.36f).toInt().coerceAtLeast((designWidth * 0.8f).toInt())
+            .coerceAtMost((width * 0.44f).toInt())
 
     const val TAB_HOME = 0
     const val TAB_LIBRARY = 1

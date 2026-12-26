@@ -47,7 +47,11 @@ class TvHomeFragment : Fragment() {
     private var hasMore = false
     private var loading = false
     private var request: Job? = null
-    private val adapter = TvPosterAdapter(R.layout.item_tv_discovery_poster, ratingPrefix = "豆 ") { card ->
+    private val adapter = TvPosterAdapter(
+        R.layout.item_tv_discovery_poster,
+        ratingPrefix = "豆 ",
+        shouldFade = { grid.scrollState == RecyclerView.SCROLL_STATE_IDLE }
+    ) { card ->
         (card.payload as? DoubanItem)?.let { TvSearchActivity.start(requireContext(), it.title, it.posterUrl) }
     }
 
@@ -70,6 +74,8 @@ class TvHomeFragment : Fragment() {
             resources.getDimensionPixelSize(R.dimen.tv_wall_gap),
             resources.getInteger(R.integer.tv_library_columns), clipOverflow = true)
         grid.itemAnimator = null
+        // 保留一行海报，方向键折返时可直接复用已绑定的卡片。
+        grid.setItemViewCacheSize(resources.getInteger(R.integer.tv_library_columns))
         TvWallFocus(grid)
         grid.adapter = adapter
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {

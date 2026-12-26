@@ -51,6 +51,16 @@ class TvSettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_tv_settings)
         fadeInContent()
         applyTvInsets(findViewById(R.id.settings_root))
+        val menu = findViewById<View>(R.id.settings_menu)
+        val designWidth = resources.getDimensionPixelSize(R.dimen.tv_search_left_width)
+        findViewById<View>(R.id.settings_columns).addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val width = TvRail.sidePanelWidth(
+                v.width - v.paddingStart - v.paddingEnd, v.height - v.paddingBottom, designWidth
+            )
+            if (width > 0 && menu.layoutParams.width != width) {
+                menu.layoutParams = menu.layoutParams.apply { this.width = width }
+            }
+        }
         TvRail.bind(this, TvRail.TAB_SETTINGS) { categories[section].requestFocus() }
 
         lineView = findViewById(R.id.settings_line)

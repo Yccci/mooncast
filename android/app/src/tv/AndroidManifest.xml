@@ -41,6 +41,7 @@
 
         <activity
             android:name="com.mooncast.app.tv.TvPairingActivity"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="false"
             android:screenOrientation="landscape"

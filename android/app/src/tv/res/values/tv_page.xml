@@ -1,0 +1,14 @@
+<resources>
+    <!-- 页面标题与浮动导航共用同一坐标原点。 -->
+    <style name="TvPageHeading">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">@dimen/tv_content_padding_top</item>
+        <item name="android:layout_marginBottom">@dimen/tv_medium_gap</item>
+        <item name="android:paddingStart">@dimen/tv_content_padding_start</item>
+        <item name="android:paddingEnd">@dimen/tv_content_padding_end</item>
+        <item name="android:textColor">@color/tv_text</item>
+        <item name="android:textSize">@dimen/tv_page_title_size</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>

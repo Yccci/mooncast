@@ -7,10 +7,7 @@
     android:background="@color/tv_cinema_deep"
     android:clipChildren="false">
 
-    <com.mooncast.app.tv.widget.TvWallBackdrop
-        android:layout_width="match_parent"
-        android:layout_height="240dp"
-        android:importantForAccessibility="no" />
+    <include layout="@layout/view_tv_page_backdrop" />
 
     <!-- 内容区全屏：不设 padding，由各页面自己控制留白，保证 Hero 大图可以铺满 -->
     <FrameLayout

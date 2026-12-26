@@ -140,14 +140,14 @@ fun ImageView.loadTvBackdrop(url: String?, fadeMs: Int = 0) {
     }
 }
 
-fun ImageView.loadTvPoster(url: String?) {
+fun ImageView.loadTvPoster(url: String?, fade: Boolean = true) {
     val src = url?.trim().orEmpty()
     if (src.isEmpty()) {
         setImageResource(R.drawable.bg_tv_poster_placeholder)
         return
     }
     load(src) {
-        crossfade(true)
+        crossfade(fade)
         placeholder(R.drawable.bg_tv_poster_placeholder)
         error(R.drawable.bg_tv_poster_placeholder)
     }

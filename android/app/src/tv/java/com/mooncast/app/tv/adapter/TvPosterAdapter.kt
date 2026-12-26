@@ -21,6 +21,7 @@ class TvPosterAdapter(
     private val layoutRes: Int = R.layout.item_tv_poster,
     /** 评分前缀：首页横滑行用「豆 」标出豆瓣分，其它页面留空。 */
     private val ratingPrefix: String = "",
+    private val shouldFade: () -> Boolean = { true },
     private val onClick: (TvPoster) -> Unit
 ) : ListAdapter<TvPoster, TvPosterAdapter.Holder>(Diff) {
 
@@ -58,7 +59,7 @@ class TvPosterAdapter(
         holder.title.text = item.title
         holder.meta.text = item.subtitle
         holder.meta.visibility = if (item.subtitle.isBlank()) View.GONE else View.VISIBLE
-        holder.image.loadTvPoster(item.imageUrl)
+        holder.image.loadTvPoster(item.imageUrl, fade = shouldFade())
         val rating = ratingText(item.rating)
         if (rating.isBlank()) {
             holder.rating.visibility = View.GONE
