@@ -180,7 +180,7 @@ interface SearchResultCardProps {
   isCopied: boolean;
   preparingKey: string | null;
   collectingKey: string | null;
-  onToggleInspect: (item: SearchItem) => void;
+  onToggleInspect: (item: SearchItem, retry?: boolean) => void;
   onCopy: (item: SearchItem) => void;
   onPreviewFiles: (
     item: SearchItem,
@@ -327,6 +327,13 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
             <div className="flex items-center gap-2 py-3 text-[12px] text-[var(--text-secondary)]">
               <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
               正在读取片源…
+            </div>
+          ) : !files.some((file) => file.is_video) ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-[12px] text-[var(--text-secondary)]">
+              <span>分享中未找到可播放的视频文件（共 {files.length} 项）</span>
+              <MacButton size="sm" onClick={() => onToggleInspect(item, true)}>
+                <RefreshCw className="w-3.5 h-3.5" /> 重试
+              </MacButton>
             </div>
           ) : (
             <ShareFileBrowser
@@ -949,31 +956,30 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   }, []);
 
   const handleToggleInspect = useCallback(
-    async (item: SearchItem) => {
+    async (item: SearchItem, retry = false) => {
       if (guestSearchBlocked) {
         onNotify('管理员已关闭游客搜片与解析功能，请登录后使用', 'error');
         onOpenAuth();
         return;
       }
-      if (expandedURLRef.current === item.url) {
+      if (!retry && expandedURLRef.current === item.url) {
         setExpandedURL(null);
         return;
       }
       setExpandedURL(item.url);
-      if (inspectedFilesRef.current[item.url]) return;
+      // Empty/non-video results are retryable; only reuse a successful video listing.
+      if (!retry && inspectedFilesRef.current[item.url]?.some((f) => f.is_video)) return;
 
+      const seq = searchSeqRef.current;
       setInspectingURL(item.url);
       try {
         const res = await api.inspectShare(item.url, item.password);
+        if (seq !== searchSeqRef.current) return;
         const files = res.files || [];
-        if (!files.some((f) => f.is_video)) {
-          setItems((prev) => prev.filter((it) => it.url !== item.url));
-          setExpandedURL((prev) => (prev === item.url ? null : prev));
-          onNotify('该分享链接不含可播放视频文件，已自动移除');
-          return;
-        }
+        // Keep the search result and show the empty state in its expanded directory.
         setInspectedFiles((prev) => ({ ...prev, [item.url]: files }));
       } catch (err: unknown) {
+        if (seq !== searchSeqRef.current) return;
         if (err instanceof ApiError && err.errCode === 'guest_search_disabled') {
           onNotify(err.message || '管理员已关闭游客搜片与解析功能，请登录后使用', 'error');
           setExpandedURL(null);
@@ -982,9 +988,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         }
         dropDeadIfMatched(item.url, err);
         onNotify(err instanceof Error ? err.message : '解析分享文件列表失败', 'error');
-        setExpandedURL(null);
+        setExpandedURL((prev) => prev === item.url ? null : prev);
       } finally {
-        setInspectingURL(null);
+        setInspectingURL((prev) => prev === item.url ? null : prev);
       }
     },
     [dropDeadIfMatched, guestSearchBlocked, onNotify, onOpenAuth]
