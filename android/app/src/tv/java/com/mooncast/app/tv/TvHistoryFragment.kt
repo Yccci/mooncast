@@ -11,6 +11,7 @@ import androidx.fragment.app.Fragment
 import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
+import com.mooncast.app.tv.widget.TvWallFocus
 import com.mooncast.app.api.WatchHistoryItem
 import com.mooncast.app.tv.adapter.TvContinueAdapter
 import kotlinx.coroutines.CancellationException
@@ -58,6 +59,7 @@ class TvHistoryFragment : Fragment() {
             clipOverflow = true
         )
         grid.itemAnimator = null
+        TvWallFocus(grid)
         grid.adapter = adapter
     }
 

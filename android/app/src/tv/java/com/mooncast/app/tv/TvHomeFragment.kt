@@ -14,6 +14,7 @@ import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.RecyclerView
 import com.mooncast.app.R
+import com.mooncast.app.tv.widget.TvWallFocus
 import com.mooncast.app.api.DoubanItem
 import com.mooncast.app.api.DoubanTab
 import com.mooncast.app.tv.adapter.TvPosterAdapter
@@ -69,6 +70,7 @@ class TvHomeFragment : Fragment() {
             resources.getDimensionPixelSize(R.dimen.tv_wall_gap),
             resources.getInteger(R.integer.tv_library_columns), clipOverflow = true)
         grid.itemAnimator = null
+        TvWallFocus(grid)
         grid.adapter = adapter
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {

@@ -10,6 +10,7 @@ import androidx.fragment.app.Fragment
 import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
+import com.mooncast.app.tv.widget.TvWallFocus
 import com.mooncast.app.api.MediaItem
 import com.mooncast.app.tv.adapter.TvPosterAdapter
 import kotlinx.coroutines.launch
@@ -63,6 +64,7 @@ class TvLibraryFragment : Fragment() {
             clipOverflow = true
         )
         grid.itemAnimator = null
+        TvWallFocus(grid)
         grid.adapter = adapter
         highlightFilter()
     }
