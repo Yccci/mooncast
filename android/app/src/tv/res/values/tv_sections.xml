@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Tv.SectionAction" parent="Tv.SettingRow">
+        <item name="android:background">@drawable/tv_section_action</item>
+        <item name="android:textColor">@color/tv_section_text</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingTop">6dp</item>
+        <item name="android:paddingBottom">6dp</item>
+    </style>
+    <style name="Tv.SectionTab" parent="Tv.SectionAction">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">8dp</item>
+    </style>
+    <style name="Tv.SectionButton" parent="Tv.SecondaryButton">
+        <item name="android:background">@drawable/tv_section_action</item>
+        <item name="android:textColor">@color/tv_section_text</item>
+    </style>
+</resources>

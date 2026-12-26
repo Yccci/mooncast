@@ -11,12 +11,13 @@
         android:id="@+id/chip_text"
         android:layout_width="wrap_content"
         android:layout_height="@dimen/tv_discovery_filter_height"
-        android:background="@drawable/bg_tv_source_chip"
+        android:duplicateParentState="true"
+        android:background="@drawable/bg_tv_chip"
         android:gravity="center"
         android:includeFontPadding="false"
         android:paddingStart="@dimen/tv_search_filter_chip_padding_h"
         android:paddingEnd="@dimen/tv_search_filter_chip_padding_h"
-        android:textColor="@color/tv_search_chip_label"
+        android:textColor="@color/tv_chip_text"
         android:textSize="@dimen/tv_discovery_meta_size"
         tools:text="玩偶哥哥4K弹幕 2" />
 </com.mooncast.app.tv.widget.TvFocusCard>

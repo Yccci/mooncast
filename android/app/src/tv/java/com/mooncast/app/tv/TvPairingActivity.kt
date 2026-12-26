@@ -42,7 +42,7 @@ class TvPairingActivity : AppCompatActivity() {
     private lateinit var lanImage: ImageView
     private lateinit var lanUrlView: TextView
 
-    private var lanPanelVisible = false
+    private var qrJob: kotlinx.coroutines.Job? = null
     private var busy = false
     private var pairingServer: TvPairingServer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -50,6 +50,7 @@ class TvPairingActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_pairing)
+        fadeInContent()
         applyTvInsets(findViewById(R.id.pairing_root))
 
         statusView = findViewById(R.id.pairing_status)
@@ -69,24 +70,34 @@ class TvPairingActivity : AppCompatActivity() {
             serverInput.setText(prefilledServer)
         }
         // 状态行常驻占位（空文本），出现提示时不会把下面的字段顶下去
-        statusView.text = ""
+        statusView.text = "在电视上登录，或使用右侧二维码"
+        passwordInput.setOnEditorActionListener { _, action, _ ->
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) false else {
+                handleManualLogin()
+                true
+            }
+        }
 
         loginBtn.setOnClickListener { handleManualLogin() }
 
         toggleLanBtn.setOnClickListener {
             setStatus("正在刷新二维码…", isError = false)
-            startLanServer()
-            setStatus("二维码已更新，请用手机重新扫描", isError = false)
+            startLanServer(refresh = true)
         }
 
         // 右侧扫码区常驻显示，进页面就把局域网推送服务拉起来，不用再展开
         lanPanel.visibility = View.VISIBLE
         startLanServer()
 
-        serverInput.requestFocus()
+        if (savedInstanceState == null) {
+            if (prefilledServer.isBlank()) serverInput.requestFocus() else usernameInput.requestFocus()
+        }
     }
 
     override fun onDestroy() {
+        qrJob?.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+        lanImage.setImageDrawable(null)
         pairingServer?.stop()
         pairingServer = null
         super.onDestroy()
@@ -126,12 +137,20 @@ class TvPairingActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             // probeSingleUrl 是同步方法，必须切到 IO 线程
-            val probe = withContext(Dispatchers.IO) {
-                services.resolver.probeSingleUrl(rawServer, "manual")
+            val probe = try {
+                withContext(Dispatchers.IO) { services.resolver.probeSingleUrl(rawServer, "manual") }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setBusy(false)
+                showError(getString(R.string.tv_login_err_probe, e.message ?: "请检查线路"))
+                serverInput.requestFocus()
+                return@launch
             }
             if (!probe.ok) {
                 setBusy(false)
                 showError(getString(R.string.tv_login_err_probe, probe.error.ifBlank { "未知错误" }))
+                serverInput.requestFocus()
                 return@launch
             }
 
@@ -144,7 +163,9 @@ class TvPairingActivity : AppCompatActivity() {
             setBusy(false)
             result.onSuccess { finishOk() }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     showError(getString(R.string.tv_login_err_login, err.message ?: "未知错误"))
+                    passwordInput.requestFocus()
                 }
         }
     }
@@ -152,6 +173,7 @@ class TvPairingActivity : AppCompatActivity() {
     private fun setBusy(value: Boolean) {
         busy = value
         loginBtn.isEnabled = !value
+        toggleLanBtn.isEnabled = !value
         loginBtn.text = if (value) {
             getString(R.string.tv_login_loading)
         } else {
@@ -163,24 +185,32 @@ class TvPairingActivity : AppCompatActivity() {
     // 备选一：局域网扫码推送
     // ---------------------------------------------------------------------
 
-    private fun setLanPanelVisible(visible: Boolean) {
-        lanPanelVisible = visible
-        lanPanel.visibility = if (visible) View.VISIBLE else View.GONE
-        if (visible) startLanServer()
-    }
-
-    /** 启动局域网临时 HTTP，生成手机可扫的登录页二维码。 */
-    private fun startLanServer() {
+    private fun startLanServer(refresh: Boolean = false) {
+        qrJob?.cancel()
+        lanImage.setImageDrawable(null)
+        lanUrlView.text = "正在生成二维码…"
         pairingServer?.stop()
         val server = TvPairingServer(this) { payload -> handleLanPush(payload) }
         pairingServer = server
-        val url = server.start()
+        val url = runCatching { server.start() }.getOrNull()
         if (url.isNullOrBlank()) {
-            lanUrlView.text = "未找到局域网 IPv4，请改用手填地址"
+            lanUrlView.text = "局域网不可用，请检查网络或手动登录"
+            if (refresh) showError("无法刷新二维码")
             return
         }
-        lanUrlView.text = url
-        lanImage.setImageBitmap(QrCodeGenerator.generateBitmap(url, 360))
+        qrJob = lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.Default) {
+                runCatching { QrCodeGenerator.generateBitmap(url, 360) }.getOrNull()
+            }
+            if (pairingServer !== server || isFinishing) return@launch
+            lanUrlView.text = url
+            lanImage.setImageBitmap(bitmap)
+            if (bitmap == null) lanUrlView.text = "二维码生成失败，可在手机浏览器打开 $url"
+            if (refresh && !busy) {
+                if (bitmap == null) showError("二维码生成失败，请重试")
+                else setStatus("二维码已更新", isError = false)
+            }
+        }
     }
 
     /**
@@ -257,7 +287,7 @@ class TvPairingActivity : AppCompatActivity() {
 
     private fun setStatus(msg: String, isError: Boolean) {
         statusView.text = msg
-        val colorRes = if (isError) R.color.tv_error else R.color.tv_accent
+        val colorRes = if (isError) R.color.tv_error else R.color.tv_badge_blue
         statusView.setTextColor(ContextCompat.getColor(this, colorRes))
     }
 
@@ -266,6 +296,7 @@ class TvPairingActivity : AppCompatActivity() {
     }
 
     private fun finishOk() {
+        if (isFinishing || isDestroyed) return
         setResult(RESULT_OK)
         finish()
     }

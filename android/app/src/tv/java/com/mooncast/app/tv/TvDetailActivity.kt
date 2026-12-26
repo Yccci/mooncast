@@ -66,6 +66,7 @@ class TvDetailActivity : AppCompatActivity() {
             spacingPx = resources.getDimensionPixelSize(R.dimen.tv_page_padding_bottom),
             maxColumns = resources.getInteger(R.integer.tv_episode_columns)
         )
+        episodeGrid.itemAnimator = null
         episodeGrid.adapter = episodeAdapter
 
         val id = intent.getLongExtra(EXTRA_ID, 0L)
@@ -75,7 +76,6 @@ class TvDetailActivity : AppCompatActivity() {
             return
         }
         load(id)
-        playBtn.requestFocus()
     }
 
     /** 重试或重复进入时，只认最后一次加载结果。 */
@@ -83,6 +83,15 @@ class TvDetailActivity : AppCompatActivity() {
 
     private fun load(id: Long) {
         val generation = ++loadGeneration
+        status.setOnClickListener(null)
+        status.isFocusable = false
+        status.isClickable = false
+        status.background = null
+        playBtn.isEnabled = false
+        playBtn.text = "加载中…"
+        episodeGrid.visibility = View.GONE
+        episodesLabel.visibility = View.GONE
+        backBtn.requestFocus()
         showStatus("正在加载详情…")
         lifecycleScope.launch {
             runCatching {
@@ -103,15 +112,23 @@ class TvDetailActivity : AppCompatActivity() {
                 item = full
                 subtitles = subs
                 if (hist != null) {
-                    resumeSec = hist.positionSec
-                    resumeIndex = full.episodes.indexOfFirst { it.quarkFid == hist.quarkFid }
-                        .takeIf { it >= 0 } ?: 0
+                    val index = full.episodes.indexOfFirst { it.quarkFid == hist.quarkFid }
+                    if (index >= 0 || full.episodes.size == 1) {
+                        resumeIndex = index.coerceAtLeast(0)
+                        resumeSec = hist.positionSec
+                    }
                 }
                 bind(full)
                 hideStatus()
+                if (playBtn.isEnabled) playBtn.requestFocus() else backBtn.requestFocus()
             }.onFailure { err ->
-                if (generation != loadGeneration) return@onFailure
-                showStatus(err.message ?: getString(R.string.tv_retry))
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (generation != loadGeneration || isDestroyed) return@onFailure
+                playBtn.setText(R.string.tv_play)
+                status.isFocusable = true
+                status.setBackgroundResource(R.drawable.tv_section_action)
+                status.setTextColor(androidx.core.content.ContextCompat.getColorStateList(this@TvDetailActivity, R.color.tv_section_text))
+                showStatus((err.message ?: "加载失败") + " · 确认重试")
                 status.setOnClickListener { load(id) }
                 status.requestFocus()
             }
@@ -127,7 +144,9 @@ class TvDetailActivity : AppCompatActivity() {
             full.genres.takeIf { it.isNotBlank() }?.replace(",", " / "),
             rating.takeIf { it.isNotBlank() }?.let { "★ $it" }
         ).joinToString(" · ")
-        overviewView.text = full.overview.ifBlank { "暂无简介" }
+        overviewView.text = full.overview
+        overviewView.visibility = if (full.overview.isBlank()) View.GONE else View.VISIBLE
+        metaView.visibility = if (metaView.text.isBlank()) View.GONE else View.VISIBLE
 
         val hasEpisodes = full.episodes.isNotEmpty()
         episodesLabel.visibility = if (hasEpisodes) View.VISIBLE else View.GONE
@@ -135,13 +154,19 @@ class TvDetailActivity : AppCompatActivity() {
         val selIdx = if (resumeIndex in full.episodes.indices && resumeSec > 0.0) resumeIndex else -1
         episodeAdapter.submit(full.episodes, selIdx)
         if (selIdx > 0) {
-            episodeGrid.post { episodeGrid.scrollToPosition(selIdx) }
+            episodeGrid.setSelectedPosition(selIdx)
         }
 
         playBtn.isEnabled = hasEpisodes
-        playBtn.text = if (resumeSec > 5) getString(R.string.tv_resume) else getString(R.string.tv_play)
-        if (!hasEpisodes) {
-            playBtn.setOnClickListener { tvToast(getString(R.string.tv_no_episodes)) }
+        playBtn.text = when {
+            !hasEpisodes -> getString(R.string.tv_no_episodes)
+            resumeSec > 5 -> {
+                val total = resumeSec.toLong()
+                val time = if (total >= 3600) "%d:%02d:%02d".format(total / 3600, total / 60 % 60, total % 60)
+                    else "%d:%02d".format(total / 60, total % 60)
+                getString(R.string.tv_resume) + " · " + time
+            }
+            else -> getString(R.string.tv_play)
         }
         episodesLabel.text = getString(R.string.tv_episodes) + "（${full.episodes.size}）"
     }
@@ -162,6 +187,7 @@ class TvDetailActivity : AppCompatActivity() {
 
     private fun hideStatus() {
         status.visibility = View.GONE
+        status.isFocusable = false
         status.setOnClickListener(null)
     }
 

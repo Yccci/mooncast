@@ -3,253 +3,276 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/tv_cinema">
-
-<ScrollView
-    android:id="@+id/settings_root"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:fillViewport="true"
-    android:paddingStart="@dimen/tv_content_padding_start"
-    android:paddingTop="@dimen/tv_content_padding_top"
-    android:paddingEnd="@dimen/tv_content_padding_end"
-    android:paddingBottom="@dimen/tv_settings_padding_v">
+    android:background="@drawable/bg_tv_search_page">
 
     <LinearLayout
+        android:id="@+id/settings_root"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/tv_content_padding_start"
+        android:paddingTop="@dimen/tv_content_padding_top"
+        android:paddingEnd="@dimen/tv_content_padding_end"
+        android:paddingBottom="@dimen/tv_settings_padding_v">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/tv_tab_settings"
-            android:textColor="@color/tv_text"
-            android:textSize="@dimen/tv_page_title_size"
-            android:textStyle="bold" />
-
-        <!-- 账号与线路 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:background="@drawable/bg_tv_card"
-            android:orientation="vertical"
-            android:padding="20dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/tv_group_account"
-                android:textColor="@color/tv_text"
-                android:textSize="@dimen/tv_settings_title_size"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/settings_line"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_settings_row_gap"
-                android:textColor="@color/tv_accent"
-                android:textSize="@dimen/tv_settings_value_size"
-                tools:text="当前线路：http://192.168.1.8:5220" />
-
-            <TextView
-                android:id="@+id/settings_account"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_small_gap"
-                android:textColor="@color/tv_text_secondary"
-                android:textSize="@dimen/tv_settings_label_size"
-                tools:text="账号：guest" />
-
-            <Button
-                android:id="@+id/settings_lan"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_settings_row_gap"
-                android:text="@string/tv_lan_push" />
-
-            <Button
-                android:id="@+id/settings_sync"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_card_spacing"
-                android:text="@string/tv_sync_key" />
-        </LinearLayout>
-
-        <!-- 播放内核 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_settings_section_gap"
-            android:background="@drawable/bg_tv_card"
-            android:orientation="vertical"
-            android:padding="20dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/tv_group_playback"
-                android:textColor="@color/tv_text"
-                android:textSize="@dimen/tv_settings_title_size"
-                android:textStyle="bold" />
-
+        <ScrollView
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="match_parent"
+            android:focusable="false"
+            android:scrollbars="none">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_settings_row_gap"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/settings_kernel_exo"
-                    style="@style/Tv.SettingRow"
-                    android:layout_width="0dp"
+                android:orientation="vertical">
+                <TextView
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginEnd="@dimen/tv_card_spacing"
-                    android:layout_weight="1"
-                    android:text="EXO" />
-
-                <Button
-                    android:id="@+id/settings_kernel_mpv"
-                    style="@style/Tv.SettingRow"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="MPV" />
+                    android:layout_marginBottom="16dp"
+                    android:text="@string/tv_tab_settings"
+                    android:textColor="@color/tv_text"
+                    android:textSize="@dimen/tv_page_title_size"
+                    android:textStyle="bold" />
+                <Button android:id="@+id/section_account" style="@style/Tv.SectionTab" android:text="账号与线路" />
+                <Button android:id="@+id/section_engine" style="@style/Tv.SectionTab" android:text="播放内核" />
+                <Button android:id="@+id/section_advanced" style="@style/Tv.SectionTab" android:text="音视频与网络" />
+                <Button android:id="@+id/section_version" style="@style/Tv.SectionTab" android:text="版本与更新" />
+                <Button android:id="@+id/section_exit" style="@style/Tv.SectionTab" android:text="退出登录" />
             </LinearLayout>
-        </LinearLayout>
+        </ScrollView>
 
-        <!-- 高级 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_settings_section_gap"
-            android:background="@drawable/bg_tv_card"
-            android:orientation="vertical"
-            android:padding="20dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/tv_group_advanced"
-                android:textColor="@color/tv_text"
-                android:textSize="@dimen/tv_settings_title_size"
-                android:textStyle="bold" />
-
-            <Button
-                android:id="@+id/settings_hdmi"
-                style="@style/Tv.SettingRow"
+        <ScrollView
+            android:id="@+id/settings_options"
+            android:layout_width="0dp"
+            android:layout_weight="2.6"
+            android:layout_height="match_parent"
+            android:layout_marginStart="24dp"
+            android:focusable="false">
+            <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_settings_row_gap"
-                android:text="@string/tv_hdmi_off" />
+                android:layout_height="wrap_content">
+                <LinearLayout
+                    android:id="@+id/panel_account"
+                    android:visibility="visible"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/tv_section_surface"
+                    android:orientation="vertical"
+                    android:padding="20dp">
 
-            <Button
-                android:id="@+id/settings_audio_preference"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_card_spacing"
-                android:text="音轨偏好：自动" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/tv_group_account"
+                        android:textColor="@color/tv_text"
+                        android:textSize="@dimen/tv_settings_title_size"
+                        android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/settings_threads"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_card_spacing"
-                android:text="并发拉流：自动" />
+                    <TextView
+                        android:id="@+id/settings_line"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_settings_row_gap"
+                        android:textColor="#FF9BD5FF"
+                        android:textSize="@dimen/tv_settings_value_size"
+                        tools:text="当前线路：http://192.168.1.8:5220" />
 
-            <Button
-                android:id="@+id/settings_color_tone"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_card_spacing"
-                android:text="MPV 色彩映射：明亮 (Spline)" />
-        </LinearLayout>
+                    <TextView
+                        android:id="@+id/settings_account"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_small_gap"
+                        android:textColor="@color/tv_text_secondary"
+                        android:textSize="@dimen/tv_settings_label_size"
+                        tools:text="账号：guest" />
 
-        <!-- 版本与更新 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_settings_section_gap"
-            android:background="@drawable/bg_tv_card"
-            android:orientation="vertical"
-            android:padding="20dp">
+                    <Button
+                        android:id="@+id/settings_lan"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_settings_row_gap"
+                        android:text="@string/tv_lan_push" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="版本与更新"
-                android:textColor="@color/tv_text"
-                android:textSize="@dimen/tv_settings_title_size"
-                android:textStyle="bold" />
+                    <Button
+                        android:id="@+id/settings_sync"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_card_spacing"
+                        android:text="@string/tv_sync_key" />
+                </LinearLayout>
 
-            <TextView
-                android:id="@+id/settings_version"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_settings_row_gap"
-                android:textColor="@color/tv_text"
-                android:textSize="@dimen/tv_settings_value_size" />
+                <LinearLayout
+                    android:id="@+id/panel_engine"
+                    android:visibility="gone"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/tv_section_surface"
+                    android:orientation="vertical"
+                    android:padding="20dp">
 
-            <TextView
-                android:id="@+id/settings_commit"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_small_gap"
-                android:textColor="@color/tv_text_secondary"
-                android:textSize="@dimen/tv_settings_label_size" />
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/tv_group_playback"
+                        android:textColor="@color/tv_text"
+                        android:textSize="@dimen/tv_settings_title_size"
+                        android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/settings_check_update"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_settings_row_gap"
-                android:text="检查更新" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_settings_row_gap"
+                        android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/settings_auto_update"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_card_spacing"
-                android:text="自动检查更新：开启" />
-        </LinearLayout>
+                        <Button
+                            android:id="@+id/settings_kernel_exo"
+                            style="@style/Tv.SectionAction"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="@dimen/tv_card_spacing"
+                            android:layout_weight="1"
+                            android:text="EXO" />
 
-        <!-- 危险操作 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_settings_section_gap"
-            android:background="@drawable/bg_tv_card"
-            android:orientation="vertical"
-            android:padding="20dp">
+                        <Button
+                            android:id="@+id/settings_kernel_mpv"
+                            style="@style/Tv.SectionAction"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="MPV" />
+                    </LinearLayout>
+                </LinearLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/tv_group_danger"
-                android:textColor="@color/tv_error"
-                android:textSize="@dimen/tv_settings_title_size"
-                android:textStyle="bold" />
+                <LinearLayout
+                    android:id="@+id/panel_advanced"
+                    android:visibility="gone"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/tv_section_surface"
+                    android:orientation="vertical"
+                    android:padding="20dp">
 
-            <Button
-                android:id="@+id/settings_logout"
-                style="@style/Tv.SettingRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/tv_settings_row_gap"
-                android:text="@string/tv_logout"
-                android:textColor="@color/tv_error" />
-        </LinearLayout>
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/tv_group_advanced"
+                        android:textColor="@color/tv_text"
+                        android:textSize="@dimen/tv_settings_title_size"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/settings_hdmi"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_settings_row_gap"
+                        android:text="@string/tv_hdmi_off" />
+
+                    <Button
+                        android:id="@+id/settings_audio_preference"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_card_spacing"
+                        android:text="音轨偏好：自动" />
+
+                    <Button
+                        android:id="@+id/settings_threads"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_card_spacing"
+                        android:text="并发拉流：自动" />
+
+                    <Button
+                        android:id="@+id/settings_color_tone"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_card_spacing"
+                        android:text="MPV 色彩映射：明亮 (Spline)" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/panel_version"
+                    android:visibility="gone"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/tv_section_surface"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="版本与更新"
+                        android:textColor="@color/tv_text"
+                        android:textSize="@dimen/tv_settings_title_size"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/settings_version"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_settings_row_gap"
+                        android:textColor="@color/tv_text"
+                        android:textSize="@dimen/tv_settings_value_size" />
+
+                    <TextView
+                        android:id="@+id/settings_commit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_small_gap"
+                        android:textColor="@color/tv_text_secondary"
+                        android:textSize="@dimen/tv_settings_label_size" />
+
+                    <Button
+                        android:id="@+id/settings_check_update"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_settings_row_gap"
+                        android:text="检查更新" />
+
+                    <Button
+                        android:id="@+id/settings_auto_update"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_card_spacing"
+                        android:text="自动检查更新：开启" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/panel_exit"
+                    android:visibility="gone"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/tv_section_surface"
+                    android:orientation="vertical"
+                    android:padding="20dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/tv_group_danger"
+                        android:textColor="@color/tv_error"
+                        android:textSize="@dimen/tv_settings_title_size"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/settings_logout"
+                        style="@style/Tv.SectionAction"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/tv_settings_row_gap"
+                        android:text="@string/tv_logout" />
+                </LinearLayout>
+            </FrameLayout>
+        </ScrollView>
     </LinearLayout>
-</ScrollView>
 
     <include
         android:id="@+id/tv_rail"

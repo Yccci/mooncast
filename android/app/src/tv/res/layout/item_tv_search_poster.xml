@@ -2,7 +2,7 @@
 <com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="@dimen/tv_result_min_card_width" android:layout_height="wrap_content" android:focusable="true">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/bg_tv_card"
+        android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/tv_section_surface"
         android:padding="@dimen/tv_discovery_filter_gap">
         <FrameLayout android:layout_width="@dimen/tv_result_cover_width" android:layout_height="wrap_content">
             <com.mooncast.app.tv.widget.TvRatioImageView android:id="@+id/poster_cover"
@@ -12,16 +12,16 @@
                 android:gravity="center" android:textColor="#88FFFFFF" android:textSize="@dimen/tv_discovery_title_size"/>
         </FrameLayout>
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:orientation="vertical" android:layout_marginStart="@dimen/tv_small_gap">
+            android:orientation="vertical" android:layout_marginStart="@dimen/tv_medium_gap">
             <TextView android:id="@+id/poster_source" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:paddingStart="6dp" android:paddingEnd="6dp" android:paddingTop="2dp" android:paddingBottom="2dp"
                 android:background="@drawable/bg_tv_search_source_badge" android:textColor="#0E1118"
                 android:textSize="@dimen/tv_discovery_badge_size" android:textStyle="bold"/>
             <TextView android:id="@+id/poster_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="4dp" android:maxLines="3" android:minLines="3" android:ellipsize="end"
+                android:layout_marginTop="4dp" android:maxLines="2" android:minLines="2" android:ellipsize="end"
                 android:textColor="@color/tv_search_white" android:textSize="@dimen/tv_discovery_title_size" android:textStyle="bold"/>
             <TextView android:id="@+id/poster_meta" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:maxLines="2" android:minLines="2" android:ellipsize="end" android:textColor="@color/tv_search_muted"
+                android:layout_marginTop="4dp" android:maxLines="2" android:minLines="2" android:ellipsize="end" android:textColor="#FFB5C7DC"
                 android:textSize="@dimen/tv_discovery_meta_size"/>
         </LinearLayout>
     </LinearLayout>

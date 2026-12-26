@@ -48,14 +48,14 @@ class TvEpisodeAdapter(
         val name = item.title.ifBlank {
             if (item.episodeNum > 0) "第${item.episodeNum}集" else "第 ${row.index + 1} 集"
         }
-        holder.name.text = name
+        holder.name.text = if (row.selected) "▶  $name" else name
         holder.file.text = item.fileName
-        holder.file.visibility = if (item.fileName.isBlank()) View.GONE else View.VISIBLE
+        holder.file.visibility = if (item.fileName.isBlank() || item.fileName == name) View.INVISIBLE else View.VISIBLE
         holder.itemView.isSelected = row.selected
         holder.name.setTextColor(
             ContextCompat.getColor(
                 holder.itemView.context,
-                if (row.selected) R.color.tv_accent else R.color.tv_text
+                if (row.selected) R.color.tv_badge_blue else R.color.tv_text
             )
         )
         holder.itemView.setOnClickListener {

@@ -13,6 +13,7 @@ import com.mooncast.app.update.AppUpdateManager
 import com.mooncast.app.update.UpdateCheckResult
 import com.mooncast.app.update.UpdateDialog
 import android.view.View
+import android.view.KeyEvent
 import com.mooncast.player.PlayerKernel
 import kotlinx.coroutines.launch
 
@@ -39,12 +40,18 @@ class TvSettingsActivity : AppCompatActivity() {
     private lateinit var checkUpdateBtn: Button
     private lateinit var autoUpdateBtn: Button
 
+    private var section = 0
+    private lateinit var categories: List<Button>
+    private lateinit var options: List<List<Button>>
+    private var accountJob: kotlinx.coroutines.Job? = null
+    private var reconnecting = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_settings)
         fadeInContent()
         applyTvInsets(findViewById(R.id.settings_root))
-        TvRail.bind(this, TvRail.TAB_SETTINGS) { if (::lanBtn.isInitialized) lanBtn.requestFocus() }
+        TvRail.bind(this, TvRail.TAB_SETTINGS) { categories[section].requestFocus() }
 
         lineView = findViewById(R.id.settings_line)
         accountView = findViewById(R.id.settings_account)
@@ -69,12 +76,9 @@ class TvSettingsActivity : AppCompatActivity() {
         }
         bindAutoUpdate()
 
-        TvFocus.bindCyclicButtons(listOf(lanBtn, syncBtn))
         if (BuildConfig.IS_LEGACY_TV) {
             mpvBtn.visibility = View.GONE
             colorToneBtn.visibility = View.GONE
-        } else {
-            TvFocus.bindCyclicButtons(listOf(exoBtn, mpvBtn))
         }
 
         lanBtn.setOnClickListener {
@@ -106,18 +110,96 @@ class TvSettingsActivity : AppCompatActivity() {
             colorToneBtn.text = "MPV 色彩映射：${services.prefs.colorToneMode.label}"
             tvToast("MPV 色彩映射已切换为 ${services.prefs.colorToneMode.label}")
         }
-        logoutBtn.setOnClickListener { logout() }
+        logoutBtn.setOnClickListener {
+            val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("退出当前账号？")
+                .setMessage("退出后需要重新登录才能继续观看。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("退出登录") { _, _ -> logout() }
+                .show()
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).requestFocus()
+        }
 
-        bindLine()
         bindKernel()
         bindHdmi()
         bindThreads()
         colorToneBtn.text = "MPV 色彩映射：${services.prefs.colorToneMode.label}"
-        loadAccount()
-        findViewById<View>(R.id.rail_settings).requestFocus()
+        categories = listOf(R.id.section_account, R.id.section_engine, R.id.section_advanced,
+            R.id.section_version, R.id.section_exit).map { findViewById<Button>(it) }
+        options = listOf(listOf(lanBtn, syncBtn), listOf(exoBtn, mpvBtn),
+            listOf(hdmiBtn, audioBtn, threadsBtn, colorToneBtn), listOf(checkUpdateBtn, autoUpdateBtn),
+            listOf(logoutBtn))
+        bindSections(savedInstanceState?.getInt("section") ?: 0)
+        categories[section].requestFocus()
+    }
+
+    private fun bindSections(initial: Int) {
+        val panels = listOf(R.id.panel_account, R.id.panel_engine, R.id.panel_advanced,
+            R.id.panel_version, R.id.panel_exit).map { findViewById<View>(it) }
+        val scroll = findViewById<android.widget.ScrollView>(R.id.settings_options)
+        val remembered = arrayOfNulls<Button>(panels.size)
+        fun select(index: Int) {
+            val changed = index != section
+            section = index
+            categories.forEachIndexed { i, button ->
+                button.isSelected = i == index
+                panels[i].visibility = if (i == index) View.VISIBLE else View.GONE
+            }
+            if (changed) {
+                scroll.scrollTo(0, 0)
+                val panel = panels[index]
+                panel.animate().cancel()
+                panel.translationX = 10f * resources.displayMetrics.density
+                panel.animate().translationX(0f).setDuration(145L).start()
+            }
+        }
+        categories.forEachIndexed { index, tab ->
+            tab.setOnFocusChangeListener { _, focused -> if (focused) select(index) }
+            tab.setOnClickListener {
+                select(index)
+                val candidate = remembered[index]?.takeIf { it.isEnabled && it.visibility == View.VISIBLE }
+                    ?: options[index].firstOrNull { it.isSelected && it.visibility == View.VISIBLE && it.isEnabled }
+                    ?: options[index].firstOrNull { it.visibility == View.VISIBLE && it.isEnabled }
+                candidate?.requestFocus()
+            }
+            tab.setOnKeyListener { _, key, event ->
+                if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                when (key) {
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (event.repeatCount == 0) tab.performClick()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> if (index == 0) TvRail.focusCurrent(this, R.id.rail_settings)
+                        else categories[index - 1].requestFocus()
+                    KeyEvent.KEYCODE_DPAD_DOWN -> categories.getOrNull(index + 1)?.requestFocus() ?: true
+                    else -> false
+                }
+            }
+            options[index].forEach { option ->
+                option.setOnFocusChangeListener { _, focused -> if (focused) remembered[index] = option }
+                option.setOnKeyListener { _, key, event ->
+                    if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                    when (key) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (option === mpvBtn) exoBtn.requestFocus() else tab.requestFocus()
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (option === exoBtn && mpvBtn.isShown) mpvBtn.requestFocus() else true
+                        else -> false
+                    }
+                }
+            }
+        }
+        select(initial.coerceIn(categories.indices))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("section", section)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onBackPressed() {
+        if (options[section].any { it.hasFocus() }) {
+            categories[section].requestFocus()
+            return
+        }
         if (TvRail.focusCurrent(this, R.id.rail_settings)) return
         super.onBackPressed()
     }
@@ -168,17 +250,19 @@ class TvSettingsActivity : AppCompatActivity() {
     }
 
     private fun loadAccount() {
+        accountJob?.cancel()
         if (!services.hasSession()) {
             accountView.text = "账号：未登录"
             return
         }
-        lifecycleScope.launch {
+        accountJob = lifecycleScope.launch {
             runCatching { services.api.me() }
                 .onSuccess { me ->
                     val name = me.displayName.ifBlank { me.username }.ifBlank { "已登录" }
                     accountView.text = "账号：$name"
                 }
                 .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
                     accountView.text = "账号：已登录"
                 }
         }
@@ -230,13 +314,25 @@ class TvSettingsActivity : AppCompatActivity() {
     }
 
     private fun reconnect() {
+        if (reconnecting) return
+        reconnecting = true
+        syncBtn.text = "正在连接…"
         lifecycleScope.launch {
-            when (val result = services.resolver.resolveOnStartup()) {
-                is com.mooncast.app.api.EndpointResolveResult.Success -> {
-                    bindLine()
-                    tvToast("已连接 ${result.baseUrl}")
+            try {
+                when (val result = services.resolver.resolveOnStartup()) {
+                    is com.mooncast.app.api.EndpointResolveResult.Success -> {
+                        bindLine()
+                        tvToast("已连接 ${result.baseUrl}")
+                    }
+                    is com.mooncast.app.api.EndpointResolveResult.NeedsFallback -> tvToast(result.reason)
                 }
-                is com.mooncast.app.api.EndpointResolveResult.NeedsFallback -> tvToast(result.reason)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                tvToast(e.message ?: "连接失败，请重试")
+            } finally {
+                reconnecting = false
+                syncBtn.setText(R.string.tv_sync_key)
             }
         }
     }

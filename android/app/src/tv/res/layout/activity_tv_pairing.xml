@@ -8,7 +8,7 @@
     android:id="@+id/pairing_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/tv_cinema"
+    android:background="@drawable/bg_tv_search_page"
     android:clipToPadding="false"
     android:fillViewport="true"
     android:paddingStart="@dimen/tv_page_padding"
@@ -27,7 +27,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:background="@drawable/bg_tv_card"
+            android:background="@drawable/tv_section_surface"
             android:orientation="vertical"
             android:padding="@dimen/tv_detail_info_padding">
 
@@ -41,11 +41,14 @@
 
             <TextView
                 android:id="@+id/pairing_status"
+                android:accessibilityLiveRegion="polite"
+                android:maxLines="2"
+                android:ellipsize="end"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/tv_section_margin_top"
                 android:minHeight="@dimen/tv_pairing_status_min_height"
-                android:textColor="@color/tv_accent"
+                android:textColor="#FF9BD5FF"
                 android:textSize="@dimen/tv_status_text_size"
                 tools:text="正在连接…" />
 
@@ -64,6 +67,7 @@
                 android:hint="@string/tv_login_server_hint"
                 android:importantForAutofill="no"
                 android:inputType="textUri"
+                android:imeOptions="actionNext"
                 android:nextFocusDown="@+id/pairing_username_input"
                 android:nextFocusUp="@id/pairing_login"
                 android:textSize="@dimen/tv_field_text_size" />
@@ -83,6 +87,7 @@
                 android:hint="@string/tv_login_username_hint"
                 android:importantForAutofill="no"
                 android:inputType="textPersonName"
+                android:imeOptions="actionNext"
                 android:nextFocusDown="@+id/pairing_password_input"
                 android:nextFocusUp="@id/pairing_server_input"
                 android:textSize="@dimen/tv_field_text_size" />
@@ -102,6 +107,7 @@
                 android:hint="@string/tv_login_password_hint"
                 android:importantForAutofill="no"
                 android:inputType="textPassword"
+                android:imeOptions="actionDone"
                 android:nextFocusDown="@+id/pairing_login"
                 android:nextFocusUp="@id/pairing_username_input"
                 android:textSize="@dimen/tv_field_text_size" />
@@ -124,7 +130,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="@dimen/tv_chip_padding_h"
             android:layout_weight="1"
-            android:background="@drawable/bg_tv_card"
+            android:background="@drawable/tv_section_surface"
             android:orientation="vertical"
             android:padding="@dimen/tv_detail_info_padding">
 
@@ -164,7 +170,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/tv_small_gap"
                     android:gravity="center"
-                    android:textColor="@color/tv_accent"
+                    android:textColor="#FF9BD5FF"
                     android:textSize="@dimen/tv_search_hint_size"
                     tools:text="http://192.168.1.8:37211/" />
 
@@ -173,18 +179,19 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/tv_card_inner_gap"
                     android:gravity="center"
-                    android:text="@string/tv_pairing_lan_hint"
-                    android:textColor="@color/tv_text_hint"
+                    android:text="手机与电视连接同一局域网后，扫码填写账号和密码"
+                    android:textColor="#FFB8C9DF"
                     android:textSize="@dimen/tv_card_meta_size" />
             </LinearLayout>
 
             <Button
                 android:id="@+id/pairing_toggle_lan"
-                style="@style/Tv.SecondaryButton"
+                style="@style/Tv.SectionButton"
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/tv_pairing_button_height"
                 android:layout_marginTop="@dimen/tv_medium_gap"
                 android:nextFocusUp="@id/pairing_login"
+                android:nextFocusLeft="@id/pairing_login"
                 android:text="@string/tv_login_refresh_qr"
                 android:textSize="@dimen/tv_status_text_size" />
         </LinearLayout>

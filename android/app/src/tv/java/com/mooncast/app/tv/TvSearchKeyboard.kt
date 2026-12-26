@@ -79,6 +79,16 @@ class TvSearchKeyboard @JvmOverloads constructor(
         return -1
     }
 
+    /** 短行和功能键行按实际可聚焦按键判断边界，跳过填充空位。 */
+    fun atRightEdge(key: View): Boolean {
+        val row = rows.getOrNull(rowIndexOf(key)) ?: return false
+        for (i in row.childCount - 1 downTo 0) {
+            val child = row.getChildAt(i)
+            if (child.isFocusable && child.isEnabled && child.visibility == View.VISIBLE) return child === key
+        }
+        return false
+    }
+
     fun lastRowIndex(): Int = rows.lastIndex
 
     /** 每行按键：字母模式 6 列，最后一行 3 个字母 + 3 个空位 */

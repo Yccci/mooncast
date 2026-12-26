@@ -1,5 +1,6 @@
 package com.mooncast.app.tv.adapter
 
+import coil.dispose
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -53,14 +54,30 @@ class TvSearchPosterAdapter(
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_tv_search_poster, parent, false)
         // 网格开了裁剪：内容先内缩，聚焦时放大回满，描边才不会被边缘切掉
+        val holder = Holder(view)
         (view as? TvFocusCard)?.let {
+            it.enablePosterGlow()
+            it.onFocusProgress = { p ->
+                holder.meta.alpha = 0.82f + 0.18f * p
+                holder.title.alpha = 0.9f + 0.1f * p
+            }
             it.focusScaleX = 1.03f
             it.focusScaleY = 1.03f
             it.contentInsetDp = 3f
             it.rimRadiusDp = 10f
         }
         if (cardWidth > 0) view.layoutParams.width = cardWidth
-        return Holder(view)
+        view.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
+        }
+        return holder
+    }
+
+    override fun onViewRecycled(holder: Holder) {
+        holder.cover.dispose()
+        holder.cover.setImageDrawable(null)
+        super.onViewRecycled(holder)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -88,10 +105,7 @@ class TvSearchPosterAdapter(
             )
         }
 
-        holder.itemView.setOnClickListener {
-            val pos = holder.bindingAdapterPosition
-            if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
-        }
+        (holder.itemView as? TvFocusCard)?.refreshFocusProgress()
     }
 
     /** 来源角标固定配色，同一个来源每次都是同一种颜色 */

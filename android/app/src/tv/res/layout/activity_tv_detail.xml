@@ -4,7 +4,7 @@
     android:id="@+id/detail_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/tv_cinema"
+    android:background="@drawable/bg_tv_search_page"
     android:clipChildren="false"
     android:orientation="vertical"
     android:paddingStart="@dimen/tv_page_padding"
@@ -23,7 +23,8 @@
             android:id="@+id/detail_poster"
             android:layout_width="@dimen/tv_detail_hero_width"
             android:layout_height="@dimen/tv_detail_hero_height"
-            android:background="@drawable/bg_tv_poster_placeholder"
+            android:background="@drawable/bg_tv_poster_round"
+            android:clipToOutline="true"
             android:contentDescription="@null"
             android:scaleType="centerCrop" />
 
@@ -32,7 +33,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="@dimen/tv_detail_info_margin_start"
             android:layout_weight="1"
-            android:background="@drawable/bg_tv_surface"
+            android:background="@drawable/tv_section_surface"
             android:minHeight="@dimen/tv_detail_hero_height"
             android:orientation="vertical"
             android:padding="@dimen/tv_detail_info_padding">
@@ -84,7 +85,7 @@
 
                 <Button
                     android:id="@+id/detail_back"
-                    style="@style/Tv.SecondaryButton"
+                    style="@style/Tv.SectionButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:nextFocusDown="@id/detail_episodes"
@@ -103,6 +104,11 @@
 
     <TextView
         android:id="@+id/detail_status"
+        android:accessibilityLiveRegion="polite"
+        android:gravity="center_vertical"
+        android:minHeight="42dp"
+        android:paddingStart="14dp"
+        android:paddingEnd="14dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="@dimen/tv_small_gap"

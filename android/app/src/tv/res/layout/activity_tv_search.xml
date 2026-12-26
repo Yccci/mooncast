@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   搜索页：左侧遥控键盘卡片（输入 / 联想 / 状态 / 键盘模式 / A-Z），
-  右侧全源结果（大标题 + 计数胶囊 + 来源筛选 + 2:3 海报网格）。
+  右侧全源结果（大标题 + 计数胶囊 + 来源筛选 + 横向片源卡片）。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -41,7 +41,7 @@
                 android:id="@+id/search_left_panel"
                 android:layout_width="@dimen/tv_search_left_width"
                 android:layout_height="match_parent"
-                android:background="@drawable/bg_tv_search_panel"
+                android:background="@drawable/tv_section_surface"
                 android:clipChildren="false"
                 android:orientation="vertical"
                 android:padding="@dimen/tv_search_panel_padding">
@@ -278,7 +278,7 @@
 
                     <Button
                         android:id="@+id/search_refresh"
-                        style="@style/Tv.SecondaryButton"
+                        style="@style/Tv.SectionButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="@dimen/tv_search_gap"
@@ -371,45 +371,6 @@
                     android:textSize="@dimen/tv_discovery_meta_size"
                     tools:text="搜索 · 搜索中 18/31 来源 · 9 个命中 · 4 失败" />
 
-                <LinearLayout
-                    android:id="@+id/search_completion_row"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/tv_search_completion_gap"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:visibility="gone"
-                    tools:visibility="visible">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="@dimen/tv_search_count_height"
-                        android:background="@drawable/bg_tv_search_count"
-                        android:gravity="center"
-                        android:includeFontPadding="false"
-                        android:paddingStart="@dimen/tv_search_count_padding_h"
-                        android:paddingEnd="@dimen/tv_search_count_padding_h"
-                        android:text="@string/tv_search_completion"
-                        android:textColor="@color/tv_search_muted"
-                        android:textSize="@dimen/tv_search_count_text_size" />
-
-                    <TextView
-                        android:id="@+id/search_completion_chip"
-                        android:layout_width="wrap_content"
-                        android:layout_height="@dimen/tv_search_count_height"
-                        android:layout_marginStart="@dimen/tv_search_gap"
-                        android:background="@drawable/bg_tv_search_completion"
-                        android:gravity="center"
-                        android:includeFontPadding="false"
-                        android:maxWidth="@dimen/tv_search_completion_max_width"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:paddingStart="@dimen/tv_search_count_padding_h"
-                        android:paddingEnd="@dimen/tv_search_count_padding_h"
-                        android:textColor="@color/tv_search_white"
-                        android:textSize="@dimen/tv_search_count_text_size"
-                        tools:text="多喜一家人" />
-                </LinearLayout>
 
                 <FrameLayout
                     android:layout_width="match_parent"
@@ -439,6 +400,8 @@
 
                     <TextView
                         android:id="@+id/search_empty"
+                        android:background="@drawable/tv_section_surface"
+                        android:accessibilityLiveRegion="polite"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
                         android:gravity="center"
@@ -474,7 +437,7 @@
         android:id="@+id/search_dir_overlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#E60A0F17"
+        android:background="#ED060B14"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center"
@@ -486,7 +449,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="@dimen/tv_search_dir_margin"
             android:layout_marginEnd="@dimen/tv_search_dir_margin"
-            android:background="@drawable/bg_tv_card"
+            android:background="@drawable/tv_section_surface"
             android:orientation="vertical"
             android:padding="@dimen/tv_search_dir_padding">
 
@@ -529,7 +492,7 @@
 
                 <Button
                     android:id="@+id/search_dir_retry"
-                    style="@style/Tv.SecondaryButton"
+                    style="@style/Tv.SectionButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="@dimen/tv_small_gap"
@@ -548,7 +511,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/tv_small_gap"
                 android:text="@string/tv_search_dir_hint"
-                android:textColor="@color/tv_text_hint"
+                android:textColor="#FFBCCBE0"
                 android:textSize="@dimen/tv_search_hint_size" />
         </LinearLayout>
     </LinearLayout>

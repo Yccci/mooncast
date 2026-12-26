@@ -25,6 +25,15 @@ class TvSourceChipAdapter(
         notifyDataSetChanged()
     }
 
+    fun select(key: String) {
+        if (selectedKey == key) return
+        val old = indexOf(selectedKey)
+        selectedKey = key
+        val next = indexOf(key)
+        if (old >= 0) notifyItemChanged(old)
+        if (next >= 0) notifyItemChanged(next)
+    }
+
     fun indexOf(key: String?): Int = items.indexOfFirst { it.key == key }
 
     override fun getItemCount(): Int = items.size
