@@ -187,6 +187,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [previewCacheHours, setPreviewCacheHours] = useState('72');
   const [previewCacheCustomMode, setPreviewCacheCustomMode] = useState(false);
   const [previewCacheMaxGB, setPreviewCacheMaxGB] = useState('500');
+  const [previewCleanupInterval, setPreviewCleanupInterval] = useState('2');
+  const [historyMaxEntries, setHistoryMaxEntries] = useState('500');
+  const [historyRetentionDays, setHistoryRetentionDays] = useState('0');
+  const [historyCleanupInterval, setHistoryCleanupInterval] = useState('1440');
   const [savingSys, setSavingSys] = useState(false);
 
   const [cookieQrToken, setCookieQrToken] = useState('');
@@ -347,6 +351,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       setPreviewCacheHours(rawHours);
       setPreviewCacheCustomMode(!isPresetHours);
       setPreviewCacheMaxGB(s.preview_cache_max_gb || '500');
+      setPreviewCleanupInterval(s.preview_cleanup_interval_minutes || '2');
+      setHistoryMaxEntries(s.history_max_entries || '500');
+      setHistoryRetentionDays(s.history_retention_days || '0');
+      setHistoryCleanupInterval(s.history_cleanup_interval_minutes || '1440');
       setUsers(uList || []);
       if (s.has_quark_cookie) {
         api.getQuarkProfile().then(setProfile).catch(() => {});
@@ -836,6 +844,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         guest_max_resolution: guestMaxResolution,
         preview_cache_hours: normalizedPreviewHours,
         preview_cache_max_gb: previewCacheMaxGB,
+        preview_cleanup_interval_minutes: previewCleanupInterval,
+        history_max_entries: historyMaxEntries,
+        history_retention_days: historyRetentionDays,
+        history_cleanup_interval_minutes: historyCleanupInterval,
       });
       setFnosCookie('');
       setTmdbApiKey('');
@@ -1515,9 +1527,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none tabular-nums"
                   />
                 </div>
+                <div>
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">临时缓存检查间隔（分钟）</label>
+                  <input type="number" required min={1} max={1440} value={previewCleanupInterval}
+                    onChange={e => setPreviewCleanupInterval(e.target.value)}
+                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none tabular-nums" />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-4 border-t border-[var(--border)] pt-3">
+                  <h4 className="font-semibold text-[14px]">观看历史管理</h4>
+                  <p className="text-[11px] text-[var(--text-tertiary)] mt-1">自动清理仅移除观看记录，不直接删除网盘文件。0 表示不限制数量或保留期限。</p>
+                </div>
+                {[
+                  {label:'每用户最大记录数', value:historyMaxEntries, set:setHistoryMaxEntries, min:0,max:100000},
+                  {label:'历史保留天数（0 为永久）', value:historyRetentionDays, set:setHistoryRetentionDays, min:0,max:3650},
+                  {label:'历史清理检查间隔（分钟）', value:historyCleanupInterval, set:setHistoryCleanupInterval, min:1,max:10080},
+                ].map(field => (
+                  <div key={field.label}>
+                    <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">{field.label}</label>
+                    <input type="number" required min={field.min} max={field.max} value={field.value}
+                      onChange={e => field.set(e.target.value)}
+                      className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none tabular-nums" />
+                  </div>
+                ))}
                 <div className="flex items-end justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys} className="w-full sm:w-auto">
-                    {savingSys ? '保存中...' : '保存路径与缓存设置'}
+                    {savingSys ? '保存中...' : '保存路径、缓存与历史设置'}
                   </MacButton>
                 </div>
               </form>

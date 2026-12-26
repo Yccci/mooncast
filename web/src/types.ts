@@ -447,6 +447,10 @@ export interface SettingsResponse {
   guest_max_resolution?: string;
   preview_cache_hours?: string;
   preview_cache_max_gb?: string;
+  preview_cleanup_interval_minutes?: string;
+  history_max_entries?: string;
+  history_retention_days?: string;
+  history_cleanup_interval_minutes?: string;
   quark_enabled?: boolean;
   pan115_enabled?: boolean;
   has_quark_cookie: boolean;

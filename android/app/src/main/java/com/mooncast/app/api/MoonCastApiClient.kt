@@ -165,8 +165,8 @@ class MoonCastApiClient(
             )
         }
 
-    suspend fun listHistory(): List<WatchHistoryItem> = withContext(Dispatchers.IO) {
-        val arr = requestJson("GET", "/api/v1/history") as? JSONArray ?: JSONArray()
+    suspend fun listHistory(limit: Int = 50, offset: Int = 0): List<WatchHistoryItem> = withContext(Dispatchers.IO) {
+        val arr = requestJson("GET", "/api/v1/history?limit=$limit&offset=$offset") as? JSONArray ?: JSONArray()
         buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue

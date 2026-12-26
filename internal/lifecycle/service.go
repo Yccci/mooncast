@@ -1326,19 +1326,50 @@ func (s *Service) SweepExpired(ctx context.Context) {
 }
 
 func (s *Service) StartSweeper(ctx context.Context) {
-	go func() {
-		s.SweepExpired(ctx)
-		ticker := time.NewTicker(2 * time.Minute)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				s.SweepExpired(ctx)
+	// Poll the configuration cheaply; the actual sweep only runs when due.
+	// Separate workers keep cloud operations from blocking history maintenance.
+	go s.runMaintenance(ctx, "preview_cleanup_interval_minutes", 2, 1440, s.SweepExpired)
+	go s.runMaintenance(ctx, "history_cleanup_interval_minutes", 1440, 10080, s.sweepWatchHistory)
+}
+
+func (s *Service) runMaintenance(ctx context.Context, key string, fallback, maximum int, run func(context.Context)) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	var last time.Time
+	for {
+		raw, err := s.db.GetSetting(ctx, key)
+		if err == nil {
+			minutes, parseErr := strconv.Atoi(strings.TrimSpace(raw))
+			if parseErr != nil || minutes < 1 || minutes > maximum { minutes = fallback }
+			if last.IsZero() || time.Since(last) >= time.Duration(minutes)*time.Minute {
+				run(ctx)
+				last = time.Now()
 			}
 		}
-	}()
+		select {
+		case <-ctx.Done(): return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Service) sweepWatchHistory(ctx context.Context) {
+	all, err := s.db.GetAllSettings(ctx)
+	if err != nil { return }
+	read := func(key string, fallback, maximum int) int {
+		n, err := strconv.Atoi(strings.TrimSpace(all[key]))
+		if err != nil || n < 0 || n > maximum { return fallback }
+		return n
+	}
+	maxEntries := read("history_max_entries", 500, 100000)
+	days := read("history_retention_days", 0, 3650)
+	var cutoff int64
+	if days > 0 { cutoff = time.Now().Add(-time.Duration(days)*24*time.Hour).Unix() }
+	deleted, err := s.db.PruneWatchHistory(ctx, maxEntries, cutoff)
+	if s.log != nil {
+		if err != nil { s.log.Warn("观看历史自动清理失败", "err", err) 
+		} else if deleted > 0 { s.log.Info("观看历史自动清理", "deleted", deleted) }
+	}
 }
 
 type CollectRequest struct {

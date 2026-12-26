@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Clock, Play, Trash2, Loader2, Sparkles } from 'lucide-react';
 import { api, ApiError } from '../api';
@@ -23,6 +23,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 }) => {
   const [items, setItems] = useState<WatchHistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const generation = useRef(0);
+  const busy = useRef(false);
+  const sentinel = useRef<HTMLDivElement | null>(null);
   const [playingFid, setPlayingFid] = useState<string | null>(null);
   const [backfilling, setBackfilling] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
@@ -32,17 +37,52 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   };
 
   const load = async (silent = false) => {
+    const gen = ++generation.current;
+    busy.current = true;
+    setLoadingMore(false);
     if (!silent) setLoading(true);
     try {
-      const list = await api.listHistory();
+      const list = await api.listHistory(50, 0);
+      if (gen !== generation.current) return;
       setBrokenImages({});
       setItems(list || []);
+      setHasMore(list.length === 50);
     } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : '加载观影历史失败', 'error');
+      if (gen === generation.current) onNotify(err instanceof Error ? err.message : '加载观影历史失败', 'error');
     } finally {
-      if (!silent) setLoading(false);
+      if (gen === generation.current) { busy.current = false; setLoading(false); }
     }
   };
+
+  const loadMore = async () => {
+    if (busy.current || !hasMore) return;
+    busy.current = true;
+    const gen = generation.current;
+    setLoadingMore(true);
+    try {
+      const list = await api.listHistory(50, items.length);
+      if (gen !== generation.current) return;
+      const unique = list.filter(x => !items.some(old => old.id === x.id));
+      setItems(prev => [...prev, ...unique]);
+      setHasMore(list.length === 50 && unique.length > 0);
+    } catch (err: unknown) {
+      if (gen === generation.current) {
+        setHasMore(false);
+        onNotify(err instanceof Error ? err.message : '加载更多失败，请刷新重试', 'error');
+      }
+    } finally {
+      if (gen === generation.current) { busy.current = false; setLoadingMore(false); }
+    }
+  };
+
+  useEffect(() => {
+    if (!hasMore || loading || loadingMore || !sentinel.current) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) void loadMore();
+    }, { rootMargin: '250px' });
+    observer.observe(sentinel.current);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, items.length]);
 
   useEffect(() => {
     load(refreshTrigger > 0 && items.length > 0);
@@ -71,7 +111,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const remove = async (id: number) => {
     try {
       await api.deleteHistory(id);
-      setItems((prev) => prev.filter((x) => x.id !== id));
+      await load(true);
     } catch (err: unknown) {
       onNotify(err instanceof Error ? err.message : '删除失败', 'error');
     }
@@ -83,8 +123,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     try {
       const res = await api.backfillHistoryPosters();
       if (Array.isArray(res.items)) {
-        setBrokenImages({});
-        setItems(res.items);
+        await load(true);
       }
       onNotify(`已为 ${res.updated} 条历史记录补全封面`);
     } catch (err: unknown) {
@@ -138,7 +177,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 key={h.id}
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ type: 'spring', stiffness: 380, damping: 32, delay: idx * 0.03 }}
+                transition={{ type: 'spring', stiffness: 380, damping: 32, delay: Math.min(idx % 50, 12) * 0.03 }}
                 className="bento-card rounded-2xl p-4 flex items-center justify-between gap-4"
               >
                 <div className="flex items-center gap-3.5 min-w-0 flex-1">
@@ -206,6 +245,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </motion.div>
             );
           })}
+          {hasMore && <div ref={sentinel} className="flex justify-center py-3">
+            <MacButton size="sm" onClick={loadMore} disabled={loadingMore}>
+              {loadingMore ? '加载中…' : '加载更多'}
+            </MacButton>
+          </div>}
         </div>
       )}
     </div>

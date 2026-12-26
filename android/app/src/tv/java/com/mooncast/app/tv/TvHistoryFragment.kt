@@ -28,6 +28,9 @@ class TvHistoryFragment : Fragment() {
     private var hasLoaded = false
     private var reloadGeneration = 0
     private var resuming = false
+    private var pageLoading = false
+    private var hasMore = false
+    private var historyItems = emptyList<WatchHistoryItem>()
 
     private val adapter = TvContinueAdapter(R.layout.item_tv_history_poster) { item ->
         onHistoryClicked(item)
@@ -73,6 +76,7 @@ class TvHistoryFragment : Fragment() {
         val cols = TvFocus.columnCount(grid, 1)
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP && pos < cols) return refreshButton.requestFocus()
         val delta = if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+        if (delta > 0 && pos >= adapter.itemCount - cols * 2) loadNextPage()
         if (TvFocus.stepRow(grid, cols, delta)) return true
         val last = adapter.itemCount - 1
         if (delta > 0 && last / cols > pos / cols) {
@@ -86,6 +90,8 @@ class TvHistoryFragment : Fragment() {
         if (!isAdded) return
         if (!force && hasLoaded && adapter.itemCount > 0) return
         val generation = ++reloadGeneration
+        pageLoading = true
+        hasMore = false
         if (adapter.itemCount == 0) {
             showStatus(getString(R.string.tv_history_loading))
         }
@@ -94,6 +100,9 @@ class TvHistoryFragment : Fragment() {
                 .onSuccess { list ->
                     if (!isAdded || generation != reloadGeneration) return@onSuccess
                     hasLoaded = true
+                    pageLoading = false
+                    hasMore = list.size == 50
+                    historyItems = list
                     adapter.submit(list)
                     if (list.isEmpty()) {
                         grid.visibility = View.GONE
@@ -106,6 +115,7 @@ class TvHistoryFragment : Fragment() {
                 .onFailure { err ->
                     if (err is CancellationException) throw err
                     if (!isAdded || generation != reloadGeneration) return@onFailure
+                    pageLoading = false
                     if (adapter.itemCount == 0) {
                         grid.visibility = View.GONE
                         showStatus(err.message ?: getString(R.string.tv_retry), retryable = true)
@@ -113,6 +123,29 @@ class TvHistoryFragment : Fragment() {
                         requireContext().tvToast(err.message ?: getString(R.string.tv_retry))
                     }
                 }
+        }
+    }
+
+    private fun loadNextPage() {
+        if (pageLoading || !hasMore || view == null) return
+        pageLoading = true
+        val generation = reloadGeneration
+        val offset = historyItems.size
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val list = host.services.api.listHistory(50, offset)
+                if (generation != reloadGeneration || view == null) return@launch
+                val added = list.filterNot { entry -> historyItems.any { it.id == entry.id } }
+                historyItems = historyItems + added
+                hasMore = list.size == 50 && added.isNotEmpty()
+                adapter.submit(historyItems)
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Exception) {
+                if (generation == reloadGeneration && isAdded) requireContext().tvToast(err.message ?: "加载更多失败")
+            } finally {
+                if (generation == reloadGeneration) pageLoading = false
+            }
         }
     }
 

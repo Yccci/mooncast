@@ -307,6 +307,10 @@ func (d *DB) migrate() error {
 		"track_schedule_enabled": "1",
 		"preview_cache_hours":    "72",
 		"preview_cache_max_gb":   "500",
+		"preview_cleanup_interval_minutes": "2",
+		"history_max_entries": "500",
+		"history_retention_days": "0",
+		"history_cleanup_interval_minutes": "1440",
 	}
 	now := time.Now().Unix()
 	for k, v := range defaults {
@@ -1829,12 +1833,15 @@ func (d *DB) UpsertWatchHistory(ctx context.Context, h *WatchHistoryItem) error 
 }
 
 func (d *DB) ListWatchHistory(ctx context.Context, userID int64, limit int) ([]WatchHistoryItem, error) {
-	if limit <= 0 {
-		limit = 50
-	}
+	return d.ListWatchHistoryPage(ctx, userID, limit, 0)
+}
+
+func (d *DB) ListWatchHistoryPage(ctx context.Context, userID int64, limit, offset int) ([]WatchHistoryItem, error) {
+	if limit <= 0 { limit = 50 }
+	if offset < 0 { offset = 0 }
 	rows, err := d.sql.QueryContext(ctx,
 		`SELECT id, user_id, media_key, title, poster_path, quark_fid, share_url, share_pwd, share_fid, tmdb_id, episode_name, position_sec, duration_sec, updated_at
-		 FROM watch_history WHERE user_id=? ORDER BY updated_at DESC LIMIT ?`, userID, limit)
+		 FROM watch_history WHERE user_id=? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`, userID, limit, offset)
 	if err != nil {
 		return nil, err
 	}

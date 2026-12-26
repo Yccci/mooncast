@@ -2029,7 +2029,24 @@ func (h *Handler) listHistory(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, item)
 		return
 	}
-	items, err := h.db.ListWatchHistory(r.Context(), claims.UserID, 50)
+	limit, offset := 50, 0
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			writeJSONError(w, http.StatusBadRequest, "validation", "limit 必须为 1~100")
+			return
+		}
+		limit = n
+	}
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > 1000000 {
+			writeJSONError(w, http.StatusBadRequest, "validation", "offset 无效")
+			return
+		}
+		offset = n
+	}
+	items, err := h.db.ListWatchHistoryPage(r.Context(), claims.UserID, limit, offset)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -2943,6 +2960,10 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"guest_max_resolution":  all["guest_max_resolution"],
 		"preview_cache_hours":   all["preview_cache_hours"],
 		"preview_cache_max_gb":  all["preview_cache_max_gb"],
+		"preview_cleanup_interval_minutes": all["preview_cleanup_interval_minutes"],
+		"history_max_entries": all["history_max_entries"],
+		"history_retention_days": all["history_retention_days"],
+		"history_cleanup_interval_minutes": all["history_cleanup_interval_minutes"],
 		"has_quark_cookie":      ck != "",
 		"quark_cookie_preview":  ckPreview,
 		"quark_cookie_status":   ckStatus,
@@ -3031,6 +3052,10 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		GuestMaxResolution   *string   `json:"guest_max_resolution"`
 		PreviewCacheHours    *string   `json:"preview_cache_hours"`
 		PreviewCacheMaxGB    *string   `json:"preview_cache_max_gb"`
+		PreviewCleanupInterval *string `json:"preview_cleanup_interval_minutes"`
+		HistoryMaxEntries *string `json:"history_max_entries"`
+		HistoryRetentionDays *string `json:"history_retention_days"`
+		HistoryCleanupInterval *string `json:"history_cleanup_interval_minutes"`
 		DanmuEnabled         *bool     `json:"danmu_enabled"`
 		DanmuAPIBase         *string   `json:"danmu_api_base"`
 		DanmuAPIToken        *string   `json:"danmu_api_token"`
@@ -3115,6 +3140,24 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		kv["preview_cache_hours"] = strconv.Itoa(n)
+	}
+	for _, field := range []struct {
+		key string
+		value *string
+		min, max int
+	}{
+		{"preview_cleanup_interval_minutes", body.PreviewCleanupInterval, 1, 1440},
+		{"history_max_entries", body.HistoryMaxEntries, 0, 100000},
+		{"history_retention_days", body.HistoryRetentionDays, 0, 3650},
+		{"history_cleanup_interval_minutes", body.HistoryCleanupInterval, 1, 10080},
+	} {
+		if field.value == nil { continue }
+		n, err := strconv.Atoi(strings.TrimSpace(*field.value))
+		if err != nil || n < field.min || n > field.max {
+			writeJSONError(w, http.StatusBadRequest, "validation", fmt.Sprintf("%s 必须为 %d~%d 的整数", field.key, field.min, field.max))
+			return
+		}
+		kv[field.key] = strconv.Itoa(n)
 	}
 	for _, pair := range []struct {
 		key string

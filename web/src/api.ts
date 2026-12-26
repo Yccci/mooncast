@@ -375,7 +375,7 @@ export const api = {
       }
     ),
 
-  listHistory: () => request<WatchHistoryItem[]>('/api/v1/history'),
+  listHistory: (limit = 50, offset = 0) => request<WatchHistoryItem[]>(`/api/v1/history?limit=${limit}&offset=${offset}`),
   getHistory: (media_key: string) =>
     request<WatchHistoryItem | null>(`/api/v1/history?media_key=${encodeURIComponent(media_key)}`),
 

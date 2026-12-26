@@ -53,6 +53,10 @@ class DiscoverFragment : Fragment() {
     private var page = 1
     private var loadingMore = false
     private var hasMore = true
+    private var historyGeneration = 0
+    private var historyLoading = false
+    private var historyHasMore = false
+    private var historyItems = emptyList<com.mooncast.app.api.WatchHistoryItem>()
     private val posters = mutableListOf<DoubanItem>()
 
     private val bannerHandler = Handler(Looper.getMainLooper())
@@ -91,6 +95,12 @@ class DiscoverFragment : Fragment() {
 
         continueList.layoutManager = LinearLayoutManager(requireContext(), RecyclerView.HORIZONTAL, false)
         continueList.adapter = continueAdapter
+        continueList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                val lm = recyclerView.layoutManager as? LinearLayoutManager ?: return
+                if (dx != 0 && lm.findLastVisibleItemPosition() >= continueAdapter.itemCount - 4) loadMoreHistory()
+            }
+        })
 
         val gap = resources.getDimensionPixelSize(R.dimen.mobile_grid_gap)
         posterGrid.layoutManager = GridLayoutManager(requireContext(), 3)
@@ -228,15 +238,54 @@ class DiscoverFragment : Fragment() {
     }
 
     private fun loadHistory() {
+        val generation = ++historyGeneration
+        historyLoading = true
+        historyHasMore = false
         viewLifecycleOwner.lifecycleScope.launch {
-            val loggedIn = runCatching { host.services.api.me() }.getOrNull()?.authenticated == true
-            if (!loggedIn) {
-                continueSection.visibility = View.GONE
-                return@launch
+            try {
+                val loggedIn = host.services.api.me().authenticated
+                if (generation != historyGeneration || view == null) return@launch
+                if (!loggedIn) {
+                    historyItems = emptyList()
+                    continueAdapter.submit(historyItems)
+                    continueSection.visibility = View.GONE
+                    return@launch
+                }
+                val list = host.services.api.listHistory(50, 0)
+                if (generation != historyGeneration || view == null) return@launch
+                historyItems = list
+                historyHasMore = list.size == 50
+                continueSection.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+                continueAdapter.submit(list)
+            } catch (err: kotlinx.coroutines.CancellationException) {
+                throw err
+            } catch (_: Exception) {
+                // Keep the existing history on a transient network failure.
+            } finally {
+                if (generation == historyGeneration) historyLoading = false
             }
-            val list = runCatching { host.services.api.listHistory() }.getOrNull().orEmpty().take(12)
-            continueSection.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
-            continueAdapter.submit(list)
+        }
+    }
+
+    private fun loadMoreHistory() {
+        if (historyLoading || !historyHasMore || view == null) return
+        historyLoading = true
+        val generation = historyGeneration
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val list = host.services.api.listHistory(50, historyItems.size)
+                if (generation != historyGeneration || view == null) return@launch
+                val added = list.filterNot { entry -> historyItems.any { it.id == entry.id } }
+                historyItems = historyItems + added
+                historyHasMore = list.size == 50 && added.isNotEmpty()
+                continueAdapter.submit(historyItems)
+            } catch (err: kotlinx.coroutines.CancellationException) {
+                throw err
+            } catch (_: Exception) {
+                // Next horizontal scroll can retry.
+            } finally {
+                if (generation == historyGeneration) historyLoading = false
+            }
         }
     }
 
