@@ -14,6 +14,8 @@ import kotlin.math.min
  */
 class TvFocusRim : Drawable() {
 
+    var posterGlow = false
+
     var progress: Float = 0f
         set(value) {
             val clamped = value.coerceIn(0f, 1f)
@@ -44,13 +46,17 @@ class TvFocusRim : Drawable() {
         style = Paint.Style.STROKE
         color = 0xFF000000.toInt()
     }
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xFF79CBFF.toInt()
+    }
     private val rect = RectF()
 
     override fun draw(canvas: Canvas) {
         val bounds = bounds
         if (bounds.width() <= 0 || bounds.height() <= 0) return
         val stroke = if (strokeWidth > 0f) strokeWidth else 2f
-        val inset = stroke / 2f
+        val inset = if (posterGlow) stroke else stroke / 2f
         rect.set(
             bounds.left + inset,
             bounds.top + inset,
@@ -61,6 +67,15 @@ class TvFocusRim : Drawable() {
         val maxRadius = min(rect.width(), rect.height()) / 2f
         val r = radius.coerceIn(0f, maxRadius)
 
+        if (posterGlow && progress < 0.005f) return
+        if (posterGlow) {
+            halo.strokeWidth = stroke * 5f
+            halo.alpha = (35f * progress).toInt()
+            canvas.drawRoundRect(rect, r, r, halo)
+            halo.strokeWidth = stroke * 3f
+            halo.alpha = (68f * progress).toInt()
+            canvas.drawRoundRect(rect, r, r, halo)
+        }
         // 未获焦时留一条极淡的轮廓，让卡片在深色底上有边界感
         if (progress < 0.995f) {
             rimPaint.strokeWidth = stroke

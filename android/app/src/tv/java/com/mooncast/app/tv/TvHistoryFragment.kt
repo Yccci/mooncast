@@ -53,7 +53,7 @@ class TvHistoryFragment : Fragment() {
         TvFocus.setupLeanbackGridFit(
             grid,
             itemWidthPx = resources.getDimensionPixelSize(R.dimen.tv_history_poster_width),
-            spacingPx = resources.getDimensionPixelSize(R.dimen.tv_grid_gap),
+            spacingPx = resources.getDimensionPixelSize(R.dimen.tv_wall_gap),
             maxColumns = MAX_COLUMNS,
             clipOverflow = true
         )
@@ -142,8 +142,10 @@ class TvHistoryFragment : Fragment() {
             try {
                 val list = host.services.api.listHistory(50, offset)
                 if (generation != reloadGeneration || view == null) return@launch
-                val seen = historyItems.mapTo(hashSetOf()) { it.id }
-                val added = list.filter { seen.add(it.id) }
+                // 与历史卡片的 DiffUtil 使用相同身份规则，保留 id 为零的不同影片。
+                fun key(item: WatchHistoryItem) = if (item.id == 0L) "media:${item.mediaKey}" else "id:${item.id}"
+                val seen = historyItems.mapTo(hashSetOf()) { key(it) }
+                val added = list.filter { seen.add(key(it)) }
                 historyItems = historyItems + added
                 hasMore = list.size == 50 && added.isNotEmpty()
                 adapter.submit(historyItems)

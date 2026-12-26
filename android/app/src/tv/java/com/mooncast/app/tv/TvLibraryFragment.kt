@@ -57,7 +57,7 @@ class TvLibraryFragment : Fragment() {
         TvFocus.setupLeanbackGridFit(
             grid,
             itemWidthPx = resources.getDimensionPixelSize(R.dimen.tv_poster_width),
-            spacingPx = resources.getDimensionPixelSize(R.dimen.tv_grid_gap),
+            spacingPx = resources.getDimensionPixelSize(R.dimen.tv_wall_gap),
             maxColumns = resources.getInteger(R.integer.tv_library_columns),
             // 卡片不再放大，裁剪到网格内即可，避免滚动时盖住上方的筛选栏
             clipOverflow = true

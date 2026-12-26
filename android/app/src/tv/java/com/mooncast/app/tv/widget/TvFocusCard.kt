@@ -22,6 +22,10 @@ class TvFocusCard @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
+    fun enablePosterGlow() {
+        rim.posterGlow = true
+    }
+
     private val rim = TvFocusRim().apply {
         strokeWidth = 2f * resources.displayMetrics.density
         radius = DEFAULT_RIM_RADIUS_DP * resources.displayMetrics.density

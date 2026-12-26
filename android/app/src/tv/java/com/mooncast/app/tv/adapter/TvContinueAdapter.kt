@@ -16,6 +16,7 @@ import com.mooncast.app.tv.formatWatchProgress
 import com.mooncast.app.tv.TvHistoryTitles
 import com.mooncast.app.tv.loadTvPoster
 import com.mooncast.app.tv.widget.TvFocusCard
+import com.mooncast.app.tv.widget.bindWallMotion
 
 /** 「观看历史 / 继续观看」卡片适配器。DiffUtil 保证进度更新时不会整行重建、焦点不丢。 */
 class TvContinueAdapter(
@@ -53,10 +54,13 @@ class TvContinueAdapter(
             it.focusScaleX = CARD_FOCUS_SCALE
             it.focusScaleY = CARD_FOCUS_SCALE
             it.rimRadiusDp = radiusDp
-            if (layoutRes == R.layout.item_tv_history_poster) it.contentInsetDp = 3f
         }
         val holder = Holder(view)
-        holder.image.clipToOutline = true
+        if (layoutRes == R.layout.item_tv_history_poster) {
+            (view as? TvFocusCard)?.bindWallMotion(holder.title)
+        } else {
+            holder.image.clipToOutline = true
+        }
         return holder
     }
 
@@ -74,6 +78,8 @@ class TvContinueAdapter(
         if (holder.progressLabel != null) {
             holder.meta.text = ep.ifBlank { "电影 / 视频" }
             holder.progressLabel.text = label
+            holder.itemView.contentDescription = listOf(holder.title.text, ep, label)
+                .filter { it.isNotBlank() }.joinToString("，")
         } else {
             holder.meta.text = if (ep.isNotBlank()) "$ep · $label" else label
         }

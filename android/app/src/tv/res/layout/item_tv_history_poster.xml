@@ -1,25 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="@dimen/tv_history_poster_width" android:layout_height="wrap_content"
-    android:focusable="true" android:focusableInTouchMode="false">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
-        <FrameLayout android:layout_width="match_parent" android:layout_height="@dimen/tv_history_poster_height"
-            android:background="@drawable/bg_tv_poster_round" android:clipToOutline="true">
-            <ImageView android:id="@+id/continue_image" android:layout_width="match_parent" android:layout_height="match_parent"
-                android:background="@drawable/bg_tv_poster_round" android:scaleType="centerCrop" android:contentDescription="@null"/>
-            <ProgressBar android:id="@+id/continue_progress" style="@android:style/Widget.ProgressBar.Horizontal"
-                android:layout_width="match_parent" android:layout_height="@dimen/tv_history_progress_height"
-                android:layout_gravity="bottom" android:max="1000" android:progressDrawable="@drawable/bg_tv_progress"/>
-        </FrameLayout>
-        <TextView android:id="@+id/continue_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_small_gap" android:minLines="2" android:maxLines="2"
-            android:ellipsize="end" android:textStyle="bold" android:includeFontPadding="false"
-            android:textColor="@color/tv_text" android:textSize="@dimen/tv_discovery_title_size"/>
-        <TextView android:id="@+id/continue_meta" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_card_inner_gap" android:singleLine="true" android:ellipsize="end"
-            android:textColor="@color/tv_text_secondary" android:textSize="@dimen/tv_discovery_meta_size"/>
-        <TextView android:id="@+id/continue_progress_label" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/tv_card_inner_gap" android:singleLine="true" android:ellipsize="end"
-            android:textColor="@color/tv_accent" android:textSize="@dimen/tv_discovery_meta_size"/>
-    </LinearLayout>
+    android:layout_width="@dimen/tv_history_poster_width"
+    android:layout_height="wrap_content"
+    android:focusable="true"
+    android:focusableInTouchMode="false">
+
+    <include layout="@layout/tv_wall_history" />
 </com.mooncast.app.tv.widget.TvFocusCard>

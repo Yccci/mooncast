@@ -13,7 +13,7 @@ import com.mooncast.app.R
 import com.mooncast.app.tv.TvPoster
 import com.mooncast.app.tv.loadTvPoster
 import com.mooncast.app.tv.ratingText
-import com.mooncast.app.tv.widget.TvColor
+import com.mooncast.app.tv.widget.bindWallMotion
 import com.mooncast.app.tv.widget.TvFocusCard
 
 /** 大屏海报墙：豆瓣发现 / 私人影库共用。layoutRes 可切换大卡/首页小卡。 */
@@ -38,24 +38,8 @@ class TvPosterAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context).inflate(layoutRes, parent, false)
-        // 缩放限制在卡片内边距附近，避免遮挡相邻海报。
-        (view as? TvFocusCard)?.let {
-            it.focusScaleX = POSTER_FOCUS_SCALE
-            it.focusScaleY = POSTER_FOCUS_SCALE
-            // 内容先内缩 3dp，聚焦时放大回满：描边四条边都在卡片边界内，不会被网格裁掉
-            it.contentInsetDp = 3f
-        }
         val holder = Holder(view)
-        // 封面圆角：低版本没有 XML 的 clipToOutline 属性，统一在代码里开启
-        holder.image.clipToOutline = true
-        val discovery = layoutRes == R.layout.item_tv_discovery_poster
-        val lift = META_LIFT_DP * view.resources.displayMetrics.density
-        (view as? TvFocusCard)?.onFocusProgress = { p ->
-            holder.title.setTextColor(TvColor.lerp(TITLE_IDLE, TITLE_FOCUSED, p))
-            holder.meta.alpha = if (discovery) p else 0.86f + 0.14f * p
-            holder.meta.translationY = lift * (1f - p)
-            holder.badge.alpha = 0.9f + 0.1f * p
-        }
+        (view as? TvFocusCard)?.bindWallMotion(holder.title)
         view.setOnClickListener {
             val pos = holder.bindingAdapterPosition
             if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
@@ -73,9 +57,7 @@ class TvPosterAdapter(
         val item = getItem(position)
         holder.title.text = item.title
         holder.meta.text = item.subtitle
-        if (layoutRes == R.layout.item_tv_discovery_poster) {
-            holder.meta.visibility = if (item.subtitle.isBlank()) View.GONE else View.VISIBLE
-        }
+        holder.meta.visibility = if (item.subtitle.isBlank()) View.GONE else View.VISIBLE
         holder.image.loadTvPoster(item.imageUrl)
         val rating = ratingText(item.rating)
         if (rating.isBlank()) {
@@ -85,11 +67,12 @@ class TvPosterAdapter(
             holder.rating.text = ratingPrefix + rating
         }
         val badge = item.badge.trim().takeUnless { it == item.subtitle || it == item.title }.orEmpty()
+        holder.badge.text = badge
+        holder.details?.visibility = if (badge.isBlank() && item.subtitle.isBlank()) View.GONE else View.VISIBLE
         if (badge.isBlank()) {
-            holder.badge.visibility = View.GONE
+            holder.badge.visibility = View.INVISIBLE
         } else {
             holder.badge.visibility = View.VISIBLE
-            holder.badge.text = badge
         }
         holder.itemView.contentDescription = listOf(item.title, item.subtitle, badge, rating.takeIf { it.isNotBlank() }?.let { "评分 $it" }.orEmpty())
             .filter { it.isNotBlank() }.joinToString("，")
@@ -101,14 +84,8 @@ class TvPosterAdapter(
         val title: TextView = view.findViewById(R.id.poster_title)
         val meta: TextView = view.findViewById(R.id.poster_meta)
         val rating: TextView = view.findViewById(R.id.poster_rating)
+        val details: View? = view.findViewById(R.id.wall_details)
         val badge: TextView = view.findViewById(R.id.poster_badge)
     }
 
-    private companion object {
-        /** 海报在网格里只放大 3%：再多就会被网格的裁剪切掉描边 */
-        const val POSTER_FOCUS_SCALE = 1.03f
-        const val TITLE_IDLE = 0xFFCBD3DF.toInt()
-        const val TITLE_FOCUSED = 0xFFF5F5F7.toInt()
-        const val META_LIFT_DP = 3f
-    }
 }

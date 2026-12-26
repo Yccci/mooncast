@@ -66,7 +66,7 @@ class TvHomeFragment : Fragment() {
         status = view.findViewById(R.id.home_status)
         TvFocus.setupLeanbackGridFit(grid,
             resources.getDimensionPixelSize(R.dimen.tv_home_poster_width),
-            resources.getDimensionPixelSize(R.dimen.tv_grid_gap),
+            resources.getDimensionPixelSize(R.dimen.tv_wall_gap),
             resources.getInteger(R.integer.tv_library_columns), clipOverflow = true)
         grid.itemAnimator = null
         grid.adapter = adapter

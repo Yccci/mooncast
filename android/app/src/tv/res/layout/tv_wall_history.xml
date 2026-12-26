@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.mooncast.app.tv.widget.TvPosterSurface xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_tv_poster_round">
+
+    <ImageView
+        android:id="@+id/continue_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:contentDescription="@null" />
+
+    <View
+        android:id="@+id/wall_shade"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FF030916"
+        android:alpha="0.14" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/tv_wall_scrim"
+        android:orientation="vertical"
+        android:paddingStart="11dp"
+        android:paddingEnd="11dp"
+        android:paddingTop="44dp"
+        android:paddingBottom="12dp">
+
+        <TextView
+            android:id="@+id/continue_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:includeFontPadding="false"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textStyle="bold"
+            android:textColor="#FFF1F4FA"
+            android:textSize="@dimen/tv_discovery_title_size" />
+
+        <LinearLayout
+            android:id="@+id/wall_details"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:alpha="0"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/continue_meta"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="#FFD8E5F5"
+                android:textSize="@dimen/tv_discovery_meta_size" />
+
+            <TextView
+                android:id="@+id/continue_progress_label"
+                android:layout_width="wrap_content"
+                android:maxEms="8"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#FF9FDCFF"
+                android:textSize="@dimen/tv_discovery_meta_size" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/continue_progress"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="8dp"
+            android:max="1000"
+            android:progressDrawable="@drawable/tv_wall_progress" />
+    </LinearLayout>
+</com.mooncast.app.tv.widget.TvPosterSurface>
