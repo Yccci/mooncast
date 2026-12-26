@@ -61,7 +61,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var openingX = Float.NaN
     private var openingWidth = 0f
     private var nextSpawnMs = 0L
-    private var nextScrollRow = 0
     private val recent = HashMap<String, Double>()
     private val densityMax = intArrayOf(5, 12, 20, 40, Int.MAX_VALUE)
     private val densityRate = intArrayOf(1, 3, 5, 10, Int.MAX_VALUE)
@@ -162,7 +161,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
         cursor = lo
         live.clear()
         nextSpawnMs = 0L
-        nextScrollRow = 0
         recent.clear()
         lastTime = now
         resetPending = false
@@ -254,23 +252,17 @@ class DanmakuOverlayView @JvmOverloads constructor(
             val speed = max(60f, width / 7f)
             val count = if (scroll(c.mode)) rows else min(4, allRows)
             var y: Float? = null
-            for (offset in 0 until count) {
-                val row = if (scroll(c.mode)) (nextScrollRow + offset) % count else offset
-                val candidate = if (c.mode == 4) height - 8f - (row + 1) * rowH else 8f + row * rowH
-                if (openingText != null && abs(candidate - 8f) < rowH) continue
-                val blocked = live.any { item ->
-                    if (abs(item.y - candidate) >= rowH) false
-                    else if (!scroll(c.mode) || !scroll(item.mode)) true
-                    else {
-                        val gap = width + 8f - (item.x + item.width)
-                        val remaining = max(0f, item.x + item.width + 20f)
-                        gap < 16f || (speed > item.baseSpeed && gap - (speed - item.baseSpeed) * remaining / item.baseSpeed < 16f)
+            if (scroll(c.mode)) {
+                val row = pickScrollRow(count, rowH, speed)
+                if (row != null) y = 8f + row * rowH
+            } else {
+                for (row in 0 until count) {
+                    val candidate = if (c.mode == 4) height - 8f - (row + 1) * rowH else 8f + row * rowH
+                    if (openingText != null && abs(candidate - 8f) < rowH) continue
+                    if (!laneBlocked(candidate, rowH, c.mode, speed)) {
+                        y = candidate
+                        break
                     }
-                }
-                if (!blocked) {
-                    y = candidate
-                    if (scroll(c.mode)) nextScrollRow = (row + 1) % count
-                    break
                 }
             }
             if (count == 0) { cursor++; continue }
@@ -283,6 +275,83 @@ class DanmakuOverlayView @JvmOverloads constructor(
             recent[key] = playbackTime
             return
         }
+    }
+
+    private fun laneBlocked(candidate: Float, rowH: Float, mode: Int, speed: Float): Boolean {
+        return live.any { item ->
+            if (abs(item.y - candidate) >= rowH) false
+            else if (!scroll(mode) || !scroll(item.mode)) true
+            else {
+                val gap = width + 8f - (item.x + item.width)
+                val remaining = max(0f, item.x + item.width + 20f)
+                gap < 16f || (speed > item.baseSpeed && gap - (speed - item.baseSpeed) * remaining / item.baseSpeed < 16f)
+            }
+        }
+    }
+
+    private fun occupiedScrollRows(rowCount: Int, rowH: Float): List<Int> {
+        val rows = ArrayList<Int>()
+        for (row in 0 until rowCount) {
+            val y = 8f + row * rowH
+            if (live.any { scroll(it.mode) && abs(it.y - y) < rowH }) rows.add(row)
+        }
+        return rows
+    }
+
+    private fun minDistToOccupied(row: Int, occupied: List<Int>): Int {
+        var dist = Int.MAX_VALUE
+        for (other in occupied) dist = min(dist, abs(row - other))
+        return dist
+    }
+
+    private fun laneEntryGap(candidate: Float, rowH: Float): Float {
+        var gap = Float.POSITIVE_INFINITY
+        var any = false
+        for (item in live) {
+            if (abs(item.y - candidate) >= rowH) continue
+            any = true
+            gap = min(gap, width + 8f - (item.x + item.width))
+        }
+        return if (any) gap else Float.POSITIVE_INFINITY
+    }
+
+    /** Spread scrolling comments: farthest empty lane, otherwise the lane with the largest entry gap. */
+    private fun pickScrollRow(rowCount: Int, rowH: Float, speed: Float): Int? {
+        val occupied = occupiedScrollRows(rowCount, rowH)
+        val emptyFree = ArrayList<Int>()
+        val busyFree = ArrayList<Int>()
+        for (row in 0 until rowCount) {
+            val candidate = 8f + row * rowH
+            if (openingText != null && abs(candidate - 8f) < rowH) continue
+            if (laneBlocked(candidate, rowH, 1, speed)) continue
+            if (occupied.contains(row)) busyFree.add(row) else emptyFree.add(row)
+        }
+        val pool = if (emptyFree.isNotEmpty()) emptyFree else busyFree
+        if (pool.isEmpty()) return null
+        val center = (rowCount - 1) / 2f
+        if (emptyFree.isNotEmpty()) {
+            var best = pool[0]
+            var bestScore = Float.NEGATIVE_INFINITY
+            for (row in pool) {
+                val dist = if (occupied.isNotEmpty()) minDistToOccupied(row, occupied).toFloat() else 0f
+                val score = if (occupied.isNotEmpty()) dist * 1000f - abs(row - center) else -abs(row - center)
+                if (score > bestScore) {
+                    bestScore = score
+                    best = row
+                }
+            }
+            return best
+        }
+        var best = pool[0]
+        var bestGap = Float.NEGATIVE_INFINITY
+        for (row in pool) {
+            val gap = laneEntryGap(8f + row * rowH, rowH)
+            if (gap > bestGap) {
+                bestGap = gap
+                best = row
+            }
+        }
+        return best
     }
 
     private fun rgb(color: Int): Int {

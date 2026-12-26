@@ -31,6 +31,96 @@ function modeOf(n: number): LiveItem['mode'] {
   return 'scroll';
 }
 
+function laneBlocked(
+  items: LiveItem[],
+  candidate: number,
+  rowH: number,
+  mode: LiveItem['mode'],
+  w: number,
+  baseSpeed: number,
+): boolean {
+  return items.some(it => {
+    if (Math.abs(it.y - candidate) >= rowH) return false;
+    if (mode !== 'scroll' || it.mode !== 'scroll') return true;
+    const gap = w + 8 - (it.x + it.w);
+    const remaining = Math.max(0, it.x + it.w + 20);
+    return gap < 16 || (baseSpeed > it.baseSpeed && gap - (baseSpeed - it.baseSpeed) * remaining / it.baseSpeed < 16);
+  });
+}
+
+function occupiedScrollRows(items: LiveItem[], rowCount: number, rowH: number): number[] {
+  const rows: number[] = [];
+  for (let row = 0; row < rowCount; row++) {
+    const y = 8 + row * rowH;
+    if (items.some(it => it.mode === 'scroll' && Math.abs(it.y - y) < rowH)) rows.push(row);
+  }
+  return rows;
+}
+
+function minDistToOccupied(row: number, occupied: number[]): number {
+  let dist = Number.POSITIVE_INFINITY;
+  for (const other of occupied) dist = Math.min(dist, Math.abs(row - other));
+  return dist;
+}
+
+function laneEntryGap(items: LiveItem[], candidate: number, rowH: number, w: number): number {
+  let gap = Number.POSITIVE_INFINITY;
+  let any = false;
+  for (const it of items) {
+    if (Math.abs(it.y - candidate) >= rowH) continue;
+    any = true;
+    gap = Math.min(gap, w + 8 - (it.x + it.w));
+  }
+  return any ? gap : Number.POSITIVE_INFINITY;
+}
+
+/** Spread scrolling comments: farthest empty lane, otherwise the lane with the largest entry gap. */
+function pickScrollRow(
+  items: LiveItem[],
+  rowCount: number,
+  rowH: number,
+  w: number,
+  baseSpeed: number,
+  noticeActive: boolean,
+): number | undefined {
+  const occupied = occupiedScrollRows(items, rowCount, rowH);
+  const emptyFree: number[] = [];
+  const busyFree: number[] = [];
+  for (let row = 0; row < rowCount; row++) {
+    const candidate = 8 + row * rowH;
+    if (noticeActive && Math.abs(candidate - 8) < rowH) continue;
+    if (laneBlocked(items, candidate, rowH, 'scroll', w, baseSpeed)) continue;
+    if (occupied.includes(row)) busyFree.push(row);
+    else emptyFree.push(row);
+  }
+  const pool = emptyFree.length ? emptyFree : busyFree;
+  if (!pool.length) return undefined;
+  const center = (rowCount - 1) / 2;
+  if (emptyFree.length) {
+    let best = pool[0];
+    let bestScore = Number.NEGATIVE_INFINITY;
+    for (const row of pool) {
+      const dist = occupied.length ? minDistToOccupied(row, occupied) : 0;
+      const score = occupied.length ? dist * 1000 - Math.abs(row - center) : -Math.abs(row - center);
+      if (score > bestScore) {
+        bestScore = score;
+        best = row;
+      }
+    }
+    return best;
+  }
+  let best = pool[0];
+  let bestGap = Number.NEGATIVE_INFINITY;
+  for (const row of pool) {
+    const gap = laneEntryGap(items, 8 + row * rowH, rowH, w);
+    if (gap > bestGap) {
+      bestGap = gap;
+      best = row;
+    }
+  }
+  return best;
+}
+
 export function DanmakuOverlay({
   comments,
   currentTime,
@@ -93,7 +183,6 @@ export function DanmakuOverlay({
     let raf = 0;
     let lastTs = performance.now();
     let nextSpawnMs = 0;
-    let nextScrollRow = 0;
     const recent = new Map<string, number>();
     let layout = '';
     let wasEnabled = false;
@@ -125,7 +214,6 @@ export function DanmakuOverlay({
       cursorRef.current = lo;
       itemsRef.current = [];
       nextSpawnMs = 0;
-      nextScrollRow = 0;
       recent.clear();
       lastTimeRef.current = nowSec;
       resetRef.current = false;
@@ -157,21 +245,17 @@ export function DanmakuOverlay({
         const baseSpeed = Math.max(30, w / 7);
         const rowCount = mode === 'scroll' ? rows : Math.min(4, allRows);
         let y: number | undefined;
-        for (let offset = 0; offset < rowCount; offset++) {
-          const row = mode === 'scroll' ? (nextScrollRow + offset) % rowCount : offset;
-          const candidate = mode === 'bottom' ? h - 8 - (row + 1) * rowH : 8 + row * rowH;
-          if (noticeRef.current && Math.abs(candidate - 8) < rowH) continue;
-          const blocked = itemsRef.current.some(it => {
-            if (Math.abs(it.y - candidate) >= rowH) return false;
-            if (mode !== 'scroll' || it.mode !== 'scroll') return true;
-            const gap = w + 8 - (it.x + it.w);
-            const remaining = Math.max(0, it.x + it.w + 20);
-            return gap < 16 || (baseSpeed > it.baseSpeed && gap - (baseSpeed - it.baseSpeed) * remaining / it.baseSpeed < 16);
-          });
-          if (!blocked) {
-            y = candidate;
-            if (mode === 'scroll') nextScrollRow = (row + 1) % rowCount;
-            break;
+        if (mode === 'scroll') {
+          const row = pickScrollRow(itemsRef.current, rowCount, rowH, w, baseSpeed, Boolean(noticeRef.current));
+          if (row !== undefined) y = 8 + row * rowH;
+        } else {
+          for (let row = 0; row < rowCount; row++) {
+            const candidate = mode === 'bottom' ? h - 8 - (row + 1) * rowH : 8 + row * rowH;
+            if (noticeRef.current && Math.abs(candidate - 8) < rowH) continue;
+            if (!laneBlocked(itemsRef.current, candidate, rowH, mode, w, baseSpeed)) {
+              y = candidate;
+              break;
+            }
           }
         }
         if (rowCount === 0) { cursorRef.current++; continue; }

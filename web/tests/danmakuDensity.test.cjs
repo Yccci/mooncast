@@ -57,11 +57,13 @@ test('defaults and density presets remain compatible with old settings',()=>{
   assert.equal(style.DANMAKU_DENSITIES.map(p=>p.max).join(','),'5,12,20,40,Infinity');
   assert.equal(style.DANMAKU_DENSITIES.map(p=>p.rate).join(','),'1,3,5,10,Infinity');
 });
-test('medium spreads bursts over time, rotates lanes and keeps the live cap',()=>{
+test('medium spreads bursts over time, spreads lanes and keeps the live cap',()=>{
   const list=[];
   for(let s=0;s<20;s++) for(let i=0;i<12;i++) list.push(item(s,'c'+s+'-'+i));
   const frame=player(list);
-  const seen=new Set(), times=[];
+  const seen=new Set(), times=[], spawnRows=[];
+  const rowH=28;
+  let snapshot=[];
   for(let ms=0;ms<=18000;ms+=25){
     const drawn=frame(ms/1000,ms);
     assert.ok(drawn.length<=12);
@@ -69,13 +71,22 @@ test('medium spreads bursts over time, rotates lanes and keeps the live cap',()=
     assert.ok(fresh.length<=1,'never emit a batch');
     for(const x of fresh){
       seen.add(x.t); times.push(ms);
+      spawnRows.push(Math.round((x.y-8)/rowH));
       const source=Number(x.t.split('-')[0].slice(1));
       assert.ok(ms/1000-source<=1.5,'stale queued comment');
     }
+    if(ms===8000) snapshot=drawn;
   }
   assert.ok(times.length>15,'sustained comments should remain continuous');
   assert.ok(times.slice(1).every((t,i)=>t-times[i]>=625),'minimum spacing');
   assert.ok(times.slice(1).every((t,i)=>t-times[i]<=1300),'avoid fill-and-drain waves');
+  const adjacent=spawnRows.slice(1).filter((row,i)=>Math.abs(row-spawnRows[i])===1).length;
+  assert.ok(adjacent < spawnRows.length/2,'do not walk adjacent lanes like a ladder');
+  assert.ok(new Set(spawnRows).size>=8,'comments should occupy many lanes');
+  const ys=snapshot.map(x=>x.y);
+  assert.ok(ys.length>=8,'enough live comments to judge spread');
+  assert.ok(Math.max(...ys)-Math.min(...ys)>=rowH*6,'live comments should cover the display area');
+  assert.ok(new Set(ys).size>=6,'live comments should sit on separate lanes');
 });
 test('unlimited is still paced and prevents overlapping lanes and repeated text',()=>{
   const frame=player([item(0,'same'),item(0,'same'),item(0,'other'),item(0,'top',5)],4);
