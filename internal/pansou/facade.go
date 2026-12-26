@@ -470,6 +470,7 @@ func (f *Facade) setCachedPool(poolKey string, p *cachedSearchPool) {
 
 // SearchQuarkPaged 支持 10 分钟净化候选池缓存与游标分页按需验活。
 func (f *Facade) SearchQuarkPaged(ctx context.Context, keyword string, forceRefresh bool, verifyLinks bool, cursor, limit int) (*SearchOutput, error) {
+	reportSearchProgress(ctx, SearchProgress{Stage:"search"})
 	if limit <= 0 {
 		limit = 20
 	}
@@ -530,7 +531,9 @@ func (f *Facade) SearchQuarkPaged(ctx context.Context, keyword string, forceRefr
 	st.Total = len(pool.items)
 	st.FilteredNoise = pool.filteredNoise
 
+	reportSearchProgress(ctx, SearchProgress{Stage:"check", Total:len(pool.items)})
 	if cursor >= len(pool.items) {
+		reportSearchProgress(ctx, SearchProgress{Stage:"organize", Total:len(pool.items)})
 		return &SearchOutput{
 			Items:      []SearchItem{},
 			Stats:      st,
@@ -575,6 +578,7 @@ func (f *Facade) SearchQuarkPaged(ctx context.Context, keyword string, forceRefr
 		}, nil
 	}
 
+	reportSearchProgress(ctx, SearchProgress{Stage:"organize", Total:len(pool.items)})
 	end := cursor + limit
 	if end > len(pool.items) {
 		end = len(pool.items)

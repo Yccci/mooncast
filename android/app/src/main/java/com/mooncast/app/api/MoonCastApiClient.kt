@@ -257,8 +257,63 @@ class MoonCastApiClient(
                 "GET",
                 "/api/v1/search?kw=${encode(kw)}&refresh=${if (refresh) 1 else 0}&cursor=$cursor&limit=$limit"
             ) as? JSONObject ?: JSONObject()
+            parseSearchItems(obj)
+        }
+
+    // Old servers ignore progress=1 and return ordinary JSON; no second search is needed.
+    suspend fun searchWithProgress(
+        kw: String,
+        limit: Int = 60,
+        refresh: Boolean = false,
+        onProgress: (String, Int, Int, Int, Int) -> Unit
+    ): List<SearchItem> = withContext(Dispatchers.IO) {
+        suspendCancellableCoroutine<List<SearchItem>> { continuation ->
+            continuation.resumeWith(runCatching {
+                val base = baseUrl().trimEnd('/')
+                if (base.isBlank()) throw ApiException(0, "no_server", "尚未配置月映服务器地址")
+                val path = "/api/v1/search?kw=${encode(kw)}&refresh=${if (refresh) 1 else 0}&limit=$limit&progress=1"
+                val builder = Request.Builder().url("$base$path").get()
+                authHeadersMap().forEach { (k,v) -> builder.header(k,v) }
+                val call = httpClient.newBuilder().readTimeout(90, TimeUnit.SECONDS).build().newCall(builder.build())
+                continuation.invokeOnCancellation { call.cancel() }
+                call.execute().use { resp ->
+                    val body = resp.body ?: throw ApiException(resp.code, "empty_response", "搜索响应为空")
+                    fun decodeResult(status: Int, envelope: JSONObject): List<SearchItem> {
+                        if (status !in 200..299) throw ApiException(status,
+                            envelope.optString("err_code", envelope.optString("error", "http_error")),
+                            envelope.optString("message", "请求失败 ($status)"))
+                        return parseSearchItems(envelope.optJSONObject("data") ?: envelope)
+                    }
+                    if (!resp.isSuccessful || !resp.header("Content-Type").orEmpty().contains("application/x-ndjson")) {
+                        decodeResult(resp.code, JSONObject(body.string()))
+                    } else {
+                        val source = body.source()
+                        var result: List<SearchItem>? = null
+                        while (!source.exhausted()) {
+                            val line = source.readUtf8Line() ?: break
+                            if (line.isBlank()) continue
+                            val event = JSONObject(line)
+                            when (event.optString("type")) {
+                                "progress" -> event.optJSONObject("progress")?.let { p ->
+                                    onProgress(p.optString("stage"), p.optInt("total"), p.optInt("checked"),
+                                        p.optInt("valid"), p.optInt("invalid"))
+                                }
+                                "result" -> {
+                                    result = decodeResult(event.optInt("status", 200), event.getJSONObject("response"))
+                                    break
+                                }
+                            }
+                        }
+                        result ?: throw ApiException(0, "search_interrupted", "搜索连接中断，请重试")
+                    }
+                }
+            })
+        }
+    }
+
+    private fun parseSearchItems(obj: JSONObject): List<SearchItem> {
             val arr = obj.optJSONArray("items") ?: JSONArray()
-            buildList {
+            return buildList {
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val tagsArr = o.optJSONArray("tags") ?: JSONArray()

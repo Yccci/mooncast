@@ -68,6 +68,10 @@ class TvSearchActivity : AppCompatActivity() {
     private lateinit var resultCount: TextView
     private lateinit var chips: HorizontalGridView
     private lateinit var statusLine: TextView
+    private lateinit var progressRow: View
+    private lateinit var progressSteps: List<TextView>
+    private lateinit var progressBar: android.widget.ProgressBar
+    private var searchPhase = 0
     private lateinit var completionRow: View
     private lateinit var completionChip: TextView
     private lateinit var results: VerticalGridView
@@ -168,6 +172,9 @@ class TvSearchActivity : AppCompatActivity() {
         resultCount = findViewById(R.id.search_result_count)
         chips = findViewById(R.id.search_source_chips)
         statusLine = findViewById(R.id.search_status_line)
+        progressRow = findViewById(R.id.search_progress_row)
+        progressSteps = listOf(findViewById(R.id.search_step_search), findViewById(R.id.search_step_check), findViewById(R.id.search_step_organize))
+        progressBar = findViewById(R.id.search_stage_progress)
         completionRow = findViewById(R.id.search_completion_row)
         completionChip = findViewById(R.id.search_completion_chip)
         results = findViewById(R.id.search_results)
@@ -548,7 +555,8 @@ class TvSearchActivity : AppCompatActivity() {
         completionRow.visibility = View.GONE
         resultTitle.text = getString(R.string.tv_search_result_of, kw)
         resultCount.text = getString(R.string.tv_search_counting)
-        statusLine.text = getString(R.string.tv_search_status_searching)
+        progressRow.visibility = View.VISIBLE
+        updateSearchPhase(0)
         hideToast()
 
         searchJob = lifecycleScope.launch {
@@ -563,9 +571,24 @@ class TvSearchActivity : AppCompatActivity() {
             services.prefs.addSearchHistory(effective)
             effectiveKeyword = effective
             val result = runCatching {
-                services.api.search(effective, limit = 60, refresh = force)
+                services.api.searchWithProgress(effective, limit = 60, refresh = force) { stage, total, checked, valid, invalid ->
+                    runOnUiThread {
+                        if (gen != generation || !searching || isDestroyed) return@runOnUiThread
+                        when (stage) {
+                            "search" -> updateSearchPhase(0)
+                            "check" -> updateSearchPhase(1, total, checked, valid, invalid)
+                            "organize" -> updateSearchPhase(2, total, checked, valid, invalid)
+                        }
+                    }
+                }
             }
-            if (gen != generation) return@launch
+            if (gen != generation || result.exceptionOrNull() is CancellationException) return@launch
+            if (result.isSuccess) {
+                updateSearchPhase(2)
+                delay(180)
+                if (gen != generation) return@launch
+            }
+            progressRow.visibility = View.GONE
             searching = false
             refreshButton.text = "刷新结果"
             result.onFailure { err ->
@@ -614,6 +637,31 @@ class TvSearchActivity : AppCompatActivity() {
             hit = TvTitleIndex.suggest(q, 1).firstOrNull()
         }
         return hit
+    }
+
+    private fun updateSearchPhase(stage: Int, total: Int = 0, checked: Int = 0, valid: Int = 0, invalid: Int = 0) {
+        searchPhase = stage
+        val labels = listOf("搜索", "检查", "整理")
+        val active = android.graphics.Color.rgb(96, 165, 250)
+        val done = android.graphics.Color.rgb(52, 211, 153)
+        val muted = androidx.core.content.ContextCompat.getColor(this, R.color.tv_search_muted)
+        progressSteps.forEachIndexed { index, view ->
+            view.text = when {
+                index < stage -> "✓ ${labels[index]}"
+                index == stage -> "● ${labels[index]}"
+                else -> "${index + 1}  ${labels[index]}"
+            }
+            view.setTextColor(when { index < stage -> done; index == stage -> active; else -> muted })
+            view.alpha = if (index <= stage) 1f else 0.6f
+        }
+        statusLine.text = when (stage) {
+            0 -> "正在搜索各资源来源…"
+            1 -> if (total > 0) "正在验活 · 候选 $total · 已检查 $checked · 有效 $valid · 过滤 $invalid"
+                 else "正在检查分享链接…"
+            else -> "正在整理搜索结果…"
+        }
+        // Stage completion, not a fabricated percentage of upstream requests.
+        progressBar.progress = stage
     }
 
     private fun buildSourceChips(list: List<SearchItem>) {

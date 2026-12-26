@@ -707,7 +707,15 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		defer release()
 	}
 
-	out, err := h.pansou.SearchQuarkPaged(r.Context(), kw, refresh, verify, cursor, limit)
+	ctx := r.Context()
+	if r.URL.Query().Get("progress") == "1" {
+		if stream, ok := newSearchProgressStream(w); ok {
+			defer stream.finish()
+			w = stream
+			ctx = pansou.WithSearchProgress(ctx, stream.progress)
+		}
+	}
+	out, err := h.pansou.SearchQuarkPaged(ctx, kw, refresh, verify, cursor, limit)
 	if err != nil {
 		if errors.Is(err, pansou.ErrSearchBusy) {
 			h.logSecurityBlock(r, "search_rate_limited", "全站搜片并发过载触发限流", "kw="+kw)

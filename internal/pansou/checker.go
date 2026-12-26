@@ -689,11 +689,13 @@ func (c *QuarkLinkChecker) VerifyBatch(ctx context.Context, pool []SearchItem, s
 			}
 		}
 
+		reportSearchProgress(ctx, SearchProgress{Stage:"check", Total:len(pool), Checked:cursor-startCursor, Valid:verifiedCount, Invalid:invalidCount})
 		if timedOutMidWindow || checkCtx.Err() != nil || c.isRateLimited(time.Now()) {
 			break
 		}
 	}
 
+	reportSearchProgress(ctx, SearchProgress{Stage:"organize", Total:len(pool), Checked:cursor-startCursor, Valid:verifiedCount, Invalid:invalidCount})
 	sortVerifiedSearchItems(batch)
 	batch = demoteCloneDuplicates(batch)
 	return batch, cursor, verifiedCount, invalidCount
