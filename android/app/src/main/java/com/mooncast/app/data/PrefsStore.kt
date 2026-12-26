@@ -228,6 +228,19 @@ class PrefsStore(context: Context) {
         }
     }
 
+    fun subtitleMemoryKey(mediaKey: String, videoFid: String): String =
+        "mooncast.sub.${mediaKey.trim()}.${videoFid.trim()}"
+
+    fun getSubtitleMemory(mediaKey: String, videoFid: String): String {
+        if (videoFid.isBlank()) return ""
+        return plainPrefs.getString(subtitleMemoryKey(mediaKey, videoFid), "").orEmpty()
+    }
+
+    fun setSubtitleMemory(mediaKey: String, videoFid: String, value: String) {
+        if (videoFid.isBlank() || value.isBlank()) return
+        plainPrefs.edit().putString(subtitleMemoryKey(mediaKey, videoFid), value).apply()
+    }
+
     fun getScopedAudioPreference(mediaKey: String): String =
         if (mediaKey.isBlank()) "" else plainPrefs.getString("$KEY_MEDIA_AUDIO_PREFIX$mediaKey", "").orEmpty()
 

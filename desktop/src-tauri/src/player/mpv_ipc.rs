@@ -201,6 +201,7 @@ impl MpvIpcClient {
             (5, "volume"),
             (6, "eof-reached"),
             (7, "media-title"),
+            (8, "sid"),
         ];
         for (obs_id, prop) in props {
             self.command(json!(["observe_property", obs_id, prop]))
@@ -247,8 +248,34 @@ impl MpvIpcClient {
     }
 
     pub async fn add_external_subtitle(&self, url: &str) -> Result<(), String> {
-        self.command(json!(["sub-add", url, "select"])).await?;
+        self.add_external_subtitle_with_flag(url, "select", None).await
+    }
+
+    pub async fn add_external_subtitle_auto(&self, url: &str, title: Option<&str>) -> Result<(), String> {
+        self.add_external_subtitle_with_flag(url, "auto", title).await
+    }
+
+    async fn add_external_subtitle_with_flag(
+        &self,
+        url: &str,
+        flag: &str,
+        title: Option<&str>,
+    ) -> Result<(), String> {
+        let mut cmd = vec![json!("sub-add"), json!(url), json!(flag)];
+        if let Some(name) = title.map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.push(json!(name));
+        }
+        self.command(json!(cmd)).await?;
         Ok(())
+    }
+
+    pub async fn disable_subtitles(&self) -> Result<(), String> {
+        self.command(json!(["set_property", "sid", "no"])).await?;
+        Ok(())
+    }
+
+    pub async fn get_property(&self, name: &str) -> Result<Value, String> {
+        self.command(json!(["get_property", name])).await
     }
 
     pub async fn set_speed(&self, speed: f64) -> Result<(), String> {

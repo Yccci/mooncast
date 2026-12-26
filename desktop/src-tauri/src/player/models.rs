@@ -67,6 +67,10 @@ pub struct PlayerLaunchArgs {
     pub server_origin: String,
     #[serde(default)]
     pub auth_token: Option<String>,
+    #[serde(default)]
+    pub preferred_subtitle_fid: Option<String>,
+    #[serde(default)]
+    pub preferred_subtitle_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

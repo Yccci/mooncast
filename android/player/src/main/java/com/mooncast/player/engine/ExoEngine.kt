@@ -923,7 +923,6 @@ class ExoEngine(
         return MediaItem.SubtitleConfiguration.Builder(uri)
             .setMimeType(mime)
             .setLabel(title)
-            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
     }
 

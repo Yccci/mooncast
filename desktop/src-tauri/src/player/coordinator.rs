@@ -19,6 +19,9 @@ use crate::player::models::{
     PlaybackState, PlayerClosedPayload, PlayerEpisodeArg, PlayerLaunchArgs, QualityOption, TrackInfo,
 };
 use crate::player::mpv_ipc::{MpvEvent, MpvIpcClient};
+use crate::player::subtitle_pick::{
+    matches_track, pick_best_subtitle, PickOptions, SubtitleCandidate,
+};
 use crate::player::mpv_process::{MpvLaunchOptions, MpvProcessManager};
 use crate::player::redirect_resolver::StreamRedirectResolver;
 use crate::ui::{DanmakuOverlayWindow, MainWindowController, SubtitleSearchWindow};
@@ -67,6 +70,7 @@ struct EpisodeSwitchCtx {
     prewarm_cache: Arc<Mutex<Option<PrewarmedEpisode>>>,
     settled_episode: Arc<Mutex<SettledEpisode>>,
     danmaku: Arc<RwLock<DanmakuLoadResult>>,
+    subtitle_persist_armed: Arc<AtomicBool>,
 }
 
 struct ActiveSession {
@@ -248,11 +252,17 @@ impl PlaybackSessionCoordinator {
         };
         let _ = ipc.observe_properties().await;
 
-        for sub in &args.subtitles {
-            if !sub.url.trim().is_empty() {
-                let _ = ipc.add_external_subtitle(&sub.url).await;
-            }
-        }
+        attach_sidecar_subtitles(&ipc, &args.subtitles).await;
+        apply_picked_subtitle(
+            &ipc,
+            &self.api,
+            &self.prefs,
+            &args,
+            &fid,
+            &effective_file_name,
+            true,
+        )
+        .await;
 
         let decoder_label = match snap.decoder_mode {
             DecoderMode::Hardware => "硬件解码".to_string(),
@@ -332,6 +342,7 @@ impl PlaybackSessionCoordinator {
             prewarm_cache,
             settled_episode,
             danmaku: danmaku_store.clone(),
+            subtitle_persist_armed: Arc::new(AtomicBool::new(true)),
         };
 
         let closed_by_us = Arc::new(AtomicBool::new(false));
@@ -395,6 +406,20 @@ impl PlaybackSessionCoordinator {
                                 let (audio, subs) = parse_track_list(&data);
                                 st.audio_tracks = audio;
                                 st.subtitle_tracks = subs;
+                            }
+                            "sid" => {
+                                drop(st);
+                                if switch_ctx_ev.subtitle_persist_armed.load(Ordering::Acquire) {
+                                    persist_sid_change(
+                                        &api_ev,
+                                        &prefs_ev,
+                                        &switch_ctx_ev.args,
+                                        &state_ev,
+                                        &data,
+                                    )
+                                    .await;
+                                }
+                                continue;
                             }
                             _ => {}
                         }
@@ -978,7 +1003,32 @@ impl PlaybackSessionCoordinator {
                 let _ = ipc_toast.send_script_message("mc-sync", &payload).await;
             });
             err
-        })
+        })?;
+        let (args, fid, file_name) = {
+            let guard = self.active.lock().await;
+            let Some(sess) = guard.as_ref() else {
+                return Ok(());
+            };
+            let st = sess.state.read().await;
+            (
+                sess.args.clone(),
+                st.current_fid.clone(),
+                st.file_name.clone(),
+            )
+        };
+        if let Some(armed) = {
+            let guard = self.active.lock().await;
+            guard.as_ref().map(|s| s.switch_ctx.subtitle_persist_armed.clone())
+        } {
+            armed.store(false, Ordering::Release);
+            attach_sidecar_subtitles(&ipc, &args.subtitles).await;
+            apply_picked_subtitle(
+                &ipc, &self.api, &self.prefs, &args, &fid, &file_name, false,
+            )
+            .await;
+            armed.store(true, Ordering::Release);
+        }
+        Ok(())
     }
 
     pub async fn toggle_pause(&self) -> Result<bool, String> {
@@ -1010,8 +1060,58 @@ impl PlaybackSessionCoordinator {
     }
 
     pub async fn select_subtitle_track(&self, id: i64) -> Result<(), String> {
-        let (ipc, _state_arc) = self.require_active_ipc().await?;
-        ipc.set_subtitle_track(id).await
+        let (ipc, state_arc) = self.require_active_ipc().await?;
+        let args = {
+            let guard = self.active.lock().await;
+            guard.as_ref().map(|s| s.args.clone())
+        };
+        let video_fid = state_arc.read().await.current_fid.clone();
+        if id <= 0 {
+            ipc.disable_subtitles().await?;
+            if let Some(args) = args.as_ref() {
+                persist_subtitle_memory(&self.api, &self.prefs, args, &video_fid, true, "off", "off")
+                    .await;
+            }
+            return Ok(());
+        }
+        ipc.set_subtitle_track(id).await?;
+        let title = {
+            let st = state_arc.read().await;
+            st.subtitle_tracks
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.title.clone())
+                .unwrap_or_default()
+        };
+        if let Some(args) = args.as_ref() {
+            let matched = args.subtitles.iter().find(|s| {
+                s.file_name == title
+                    || matches_track(
+                        &title,
+                        &SubtitleCandidate {
+                            id: s.fid.clone(),
+                            label: s.file_name.clone(),
+                            fid: s.fid.clone(),
+                            share_fid: String::new(),
+                        },
+                    )
+            });
+            let sub_fid = matched.map(|s| s.fid.as_str()).unwrap_or("");
+            let sub_name = matched
+                .map(|s| s.file_name.as_str())
+                .unwrap_or(title.as_str());
+            persist_subtitle_memory(
+                &self.api,
+                &self.prefs,
+                args,
+                &video_fid,
+                false,
+                sub_fid,
+                sub_name,
+            )
+            .await;
+        }
+        Ok(())
     }
 
     pub async fn add_external_subtitle(&self, url: &str) -> Result<(), String> {
@@ -1850,6 +1950,25 @@ async fn perform_episode_switch(
         return Err(err);
     }
 
+    ctx.subtitle_persist_armed.store(false, Ordering::Release);
+    attach_sidecar_subtitles(&ctx.ipc, &ctx.args.subtitles).await;
+    let switch_file_name = if !file_name.trim().is_empty() {
+        file_name.clone()
+    } else {
+        ep.file_name.clone().unwrap_or_else(|| ep.name.clone())
+    };
+    apply_picked_subtitle(
+        &ctx.ipc,
+        &ctx.api,
+        &ctx.prefs,
+        &ctx.args,
+        &final_fid,
+        &switch_file_name,
+        false,
+    )
+    .await;
+    ctx.subtitle_persist_armed.store(true, Ordering::Release);
+
     let old_stream_id = {
         let mut guard = ctx.stream_id.lock().await;
         let old = guard.clone();
@@ -2054,6 +2173,311 @@ async fn apply_quality_switch(
     let _ = ipc.send_script_message("mc-sync", &payload).await;
     diag.info("player", &format!("quality switched to {quality_id}"));
     Ok(())
+}
+
+async fn attach_sidecar_subtitles(ipc: &MpvIpcClient, subtitles: &[crate::player::models::CloudSubtitle]) {
+    for sub in subtitles {
+        if sub.url.trim().is_empty() {
+            continue;
+        }
+        let title = if sub.file_name.trim().is_empty() {
+            None
+        } else {
+            Some(sub.file_name.as_str())
+        };
+        let _ = ipc.add_external_subtitle_auto(&sub.url, title).await;
+    }
+    if !subtitles.is_empty() {
+        let _ = ipc.disable_subtitles().await;
+    }
+}
+
+fn candidates_from_args(args: &PlayerLaunchArgs) -> Vec<SubtitleCandidate> {
+    args.subtitles
+        .iter()
+        .map(|s| SubtitleCandidate {
+            id: if s.fid.trim().is_empty() {
+                s.file_name.clone()
+            } else {
+                s.fid.clone()
+            },
+            label: if s.file_name.trim().is_empty() {
+                s.fid.clone()
+            } else {
+                s.file_name.clone()
+            },
+            fid: s.fid.clone(),
+            share_fid: String::new(),
+        })
+        .collect()
+}
+
+async fn load_subtitle_memory(
+    api: &MoonCastApiClient,
+    prefs: &PrefsStore,
+    args: &PlayerLaunchArgs,
+    video_fid: &str,
+    allow_launch_preference: bool,
+) -> (bool, bool, Option<String>, Option<String>) {
+    if allow_launch_preference {
+        let pref_fid = args
+            .preferred_subtitle_fid
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let pref_name = args
+            .preferred_subtitle_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        if pref_fid.is_some() || pref_name.is_some() {
+            return (false, false, pref_fid, pref_name);
+        }
+    }
+
+    let mut off = false;
+    let mut from_saved = false;
+    let mut preferred_fid = None;
+    let mut preferred_name = None;
+    let key = crate::config::subtitle_memory_key(&args.media_key, video_fid);
+    if let Some(mem) = prefs.snapshot().subtitle_memory.get(&key) {
+        if mem.off || mem.subtitle_fid == "off" || mem.subtitle_name == "off" {
+            off = true;
+            from_saved = true;
+        } else if !mem.subtitle_fid.trim().is_empty() || !mem.subtitle_name.trim().is_empty() {
+            preferred_fid = Some(mem.subtitle_fid.clone()).filter(|s| !s.trim().is_empty());
+            preferred_name = Some(mem.subtitle_name.clone()).filter(|s| !s.trim().is_empty());
+            from_saved = true;
+        }
+    }
+
+    let token = args
+        .auth_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            let snap = prefs.snapshot();
+            if snap.auth_token.trim().is_empty() {
+                None
+            } else {
+                Some(snap.auth_token)
+            }
+        });
+    if token.is_some() && !args.media_key.trim().is_empty() {
+        if let Ok(binding) = api
+            .get_subtitle_binding(
+                &args.media_key,
+                video_fid,
+                Some(&args.server_origin),
+                token.as_deref(),
+            )
+            .await
+        {
+            let fid = binding
+                .get("subtitle_fid")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let name = binding
+                .get("subtitle_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if fid == "off" || name == "off" {
+                return (true, true, None, None);
+            }
+            if !fid.is_empty() || !name.is_empty() {
+                return (
+                    false,
+                    true,
+                    if fid.is_empty() { None } else { Some(fid) },
+                    if name.is_empty() { None } else { Some(name) },
+                );
+            }
+        }
+    }
+
+    (off, from_saved, preferred_fid, preferred_name)
+}
+
+async fn persist_subtitle_memory(
+    api: &MoonCastApiClient,
+    prefs: &PrefsStore,
+    args: &PlayerLaunchArgs,
+    video_fid: &str,
+    off: bool,
+    subtitle_fid: &str,
+    subtitle_name: &str,
+) {
+    if video_fid.trim().is_empty() {
+        return;
+    }
+    let key = crate::config::subtitle_memory_key(&args.media_key, video_fid);
+    let mem = crate::config::SubtitleMemory {
+        off,
+        subtitle_fid: if off {
+            "off".to_string()
+        } else {
+            subtitle_fid.to_string()
+        },
+        subtitle_name: if off {
+            "off".to_string()
+        } else {
+            subtitle_name.to_string()
+        },
+    };
+    let _ = prefs.update(|p| {
+        p.subtitle_memory.insert(key, mem);
+    });
+
+    let token = args
+        .auth_token
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or(None);
+    let snap_token = prefs.snapshot().auth_token;
+    let token = token.or_else(|| {
+        if snap_token.trim().is_empty() {
+            None
+        } else {
+            Some(snap_token.as_str())
+        }
+    });
+    if token.is_some() && !args.media_key.trim().is_empty() {
+        let _ = api
+            .save_subtitle_binding(
+                &args.media_key,
+                video_fid,
+                if off { "off" } else { subtitle_fid },
+                if off { "off" } else { subtitle_name },
+                if off { "off" } else { "quark" },
+                Some(&args.server_origin),
+                token,
+            )
+            .await;
+    }
+}
+
+async fn persist_sid_change(
+    api: &MoonCastApiClient,
+    prefs: &PrefsStore,
+    args: &PlayerLaunchArgs,
+    state: &Arc<RwLock<PlaybackState>>,
+    data: &Value,
+) {
+    let video_fid = state.read().await.current_fid.clone();
+    let sid = data
+        .as_i64()
+        .or_else(|| data.as_u64().map(|v| v as i64))
+        .or_else(|| data.as_str().and_then(|s| s.parse::<i64>().ok()));
+    let off = match sid {
+        Some(id) if id > 0 => false,
+        _ => data.as_bool() != Some(true) && data.as_str() != Some("auto"),
+    };
+    if off {
+        persist_subtitle_memory(api, prefs, args, &video_fid, true, "off", "off").await;
+        return;
+    }
+    let Some(id) = sid.filter(|id| *id > 0) else {
+        return;
+    };
+    let title = state
+        .read()
+        .await
+        .subtitle_tracks
+        .iter()
+        .find(|t| t.id == id)
+        .map(|t| t.title.clone())
+        .unwrap_or_default();
+    let matched = args.subtitles.iter().find(|s| {
+        s.file_name == title
+            || matches_track(
+                &title,
+                &SubtitleCandidate {
+                    id: s.fid.clone(),
+                    label: s.file_name.clone(),
+                    fid: s.fid.clone(),
+                    share_fid: String::new(),
+                },
+            )
+    });
+    persist_subtitle_memory(
+        api,
+        prefs,
+        args,
+        &video_fid,
+        false,
+        matched.map(|s| s.fid.as_str()).unwrap_or(""),
+        matched
+            .map(|s| s.file_name.as_str())
+            .unwrap_or(title.as_str()),
+    )
+    .await;
+}
+
+async fn apply_picked_subtitle(
+    ipc: &MpvIpcClient,
+    api: &MoonCastApiClient,
+    prefs: &PrefsStore,
+    args: &PlayerLaunchArgs,
+    video_fid: &str,
+    file_name: &str,
+    allow_launch_preference: bool,
+) {
+    if args.subtitles.is_empty() {
+        return;
+    }
+    let (off, from_saved, preferred_fid, preferred_name) =
+        load_subtitle_memory(api, prefs, args, video_fid, allow_launch_preference).await;
+    if off {
+        let _ = ipc.disable_subtitles().await;
+        return;
+    }
+
+    let candidates = candidates_from_args(args);
+    let picked = pick_best_subtitle(
+        &candidates,
+        file_name,
+        &PickOptions {
+            preferred_fid,
+            preferred_name,
+            is_single_movie: Some(args.episodes.len() <= 1),
+        },
+    );
+
+    let track_list = ipc.get_property("track-list").await.ok();
+    let tracks = track_list
+        .as_ref()
+        .map(parse_track_list)
+        .map(|(_, subs)| subs)
+        .unwrap_or_default();
+
+    if let Some(picked) = picked {
+        if let Some(track) = tracks.iter().find(|t| {
+            matches_track(&t.title, picked)
+                || matches_track(&t.lang, picked)
+                || (!picked.fid.is_empty() && t.title.contains(&picked.fid))
+        }) {
+            let _ = ipc.set_subtitle_track(track.id).await;
+        } else if let Some(track) = tracks.iter().find(|t| t.title == picked.label) {
+            let _ = ipc.set_subtitle_track(track.id).await;
+        }
+        if !from_saved {
+            persist_subtitle_memory(api, prefs, args, video_fid, false, &picked.fid, &picked.label)
+                .await;
+        }
+    } else {
+        let _ = ipc.disable_subtitles().await;
+        if !from_saved {
+            persist_subtitle_memory(api, prefs, args, video_fid, true, "off", "off").await;
+        }
+    }
 }
 
 fn parse_track_list(val: &Value) -> (Vec<TrackInfo>, Vec<TrackInfo>) {

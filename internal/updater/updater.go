@@ -16,7 +16,7 @@ import (
 
 var (
 	BuildNotes   string
-	Version      = "2.0.5"
+	Version      = "2.0.6"
 	Commit       = "local"
 	BuildNumber  = "0"
 	validVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-beta(\.[0-9]+)?)?$`)

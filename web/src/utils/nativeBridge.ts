@@ -42,6 +42,8 @@ export interface NativePlayerPayload {
   sharePwd?: string;
   serverOrigin: string;
   authToken?: string;
+  preferredSubtitleFid?: string;
+  preferredSubtitleName?: string;
 }
 
 export interface NativeCallbackHandlers {

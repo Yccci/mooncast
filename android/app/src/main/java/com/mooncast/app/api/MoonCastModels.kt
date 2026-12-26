@@ -225,8 +225,18 @@ data class PlayerLaunchArgs(
     val episodes: List<PlayerEpisodeArg> = emptyList(),
     val subtitles: List<CloudSubtitle> = emptyList(),
     val shareUrl: String = "",
-    val sharePwd: String = ""
+    val sharePwd: String = "",
+    val preferredSubtitleFid: String = "",
+    val preferredSubtitleName: String = ""
 ) : Serializable
+
+data class SubtitleBinding(
+    val mediaKey: String = "",
+    val videoFid: String = "",
+    val subtitleFid: String = "",
+    val subtitleName: String = "",
+    val source: String = ""
+)
 
 data class PreparePreviewResult(
     val sessionId: String,
