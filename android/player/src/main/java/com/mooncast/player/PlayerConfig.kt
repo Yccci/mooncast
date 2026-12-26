@@ -71,7 +71,8 @@ data class PlayerConfig(
     val bufferForPlaybackMs: Int = PLAYBACK_BUFFER_MS,
     val bufferForPlaybackAfterRebufferMs: Int = REBUFFER_MS,
     val dolbyVisionPolicy: DolbyVisionPolicy = DolbyVisionPolicy.AUTO,
-    val colorToneMode: ColorToneMode = ColorToneMode.BRIGHT
+    val colorToneMode: ColorToneMode = ColorToneMode.BRIGHT,
+    val tvPlayback: Boolean = false
 ) {
     companion object {
         const val MIN_BUFFER_MS = 8_000

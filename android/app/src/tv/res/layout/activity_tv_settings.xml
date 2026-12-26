@@ -173,6 +173,13 @@
                             android:text="@string/tv_hdmi_off" />
 
                         <Button
+                            android:id="@+id/settings_rate_match"
+                            style="@style/Tv.SectionAction"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="@dimen/tv_card_spacing" />
+
+                        <Button
                             android:id="@+id/settings_audio_preference"
                             style="@style/Tv.SectionAction"
                             android:layout_width="match_parent"

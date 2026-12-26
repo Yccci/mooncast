@@ -98,6 +98,16 @@ class TvSettingsActivity : AppCompatActivity() {
         exoBtn.setOnClickListener { setKernel(PlayerKernel.EXO) }
         mpvBtn.setOnClickListener { setKernel(PlayerKernel.MPV) }
         hdmiBtn.setOnClickListener { toggleHdmi() }
+        val rateBtn = findViewById<Button>(R.id.settings_rate_match)
+        fun bindRate() {
+            rateBtn.text = "自动匹配刷新率：" + if (services.prefs.tvMatchFrameRate) "开" else "关"
+        }
+        bindRate()
+        rateBtn.setOnClickListener {
+            services.prefs.tvMatchFrameRate = !services.prefs.tvMatchFrameRate
+            bindRate()
+            if (services.prefs.tvMatchFrameRate) tvToast("仅匹配同分辨率模式，切换时电视可能短暂黑屏")
+        }
         val audioBtn = findViewById<Button>(R.id.settings_audio_preference)
         fun bindAudio() {
             audioBtn.text = "音轨偏好：" + com.mooncast.player.track.AudioTrackPolicy.optionLabel(services.prefs.preferredAudioKeyword)
@@ -137,7 +147,7 @@ class TvSettingsActivity : AppCompatActivity() {
         categories = listOf(R.id.section_account, R.id.section_engine, R.id.section_advanced,
             R.id.section_version, R.id.section_exit).map { findViewById<Button>(it) }
         options = listOf(listOf(lanBtn, syncBtn), listOf(exoBtn, mpvBtn),
-            listOf(hdmiBtn, audioBtn, threadsBtn, colorToneBtn), listOf(checkUpdateBtn, autoUpdateBtn),
+            listOf(hdmiBtn, rateBtn, audioBtn, threadsBtn, colorToneBtn), listOf(checkUpdateBtn, autoUpdateBtn),
             listOf(logoutBtn))
         bindSections(savedInstanceState?.getInt("section") ?: 0)
         categories[section].requestFocus()

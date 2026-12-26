@@ -10,6 +10,10 @@
 package com.mooncast.player.engine
 
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import com.mooncast.player.PlaybackFault
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
@@ -60,6 +64,14 @@ internal fun splitMpvHeaders(headers: Map<String, String>): Pair<String?, String
     }
     return userAgent to fields.joinToString(",")
 }
+
+internal fun spdifFormats(encodings: Set<Int>): String = listOf(
+    AudioFormat.ENCODING_AC3 to "ac3",
+    AudioFormat.ENCODING_E_AC3 to "eac3",
+    AudioFormat.ENCODING_DTS to "dts",
+    AudioFormat.ENCODING_DTS_HD to "dts-hd",
+    AudioFormat.ENCODING_DOLBY_TRUEHD to "truehd"
+).filter { it.first in encodings }.joinToString(",") { it.second }
 
 /** HLS / 云端转码流不应走杜比视界软解路径。 */
 internal fun isTranscodeStream(url: String, streamMode: String): Boolean {
@@ -126,6 +138,7 @@ class MpvEngine(
     private var cacheBufferingPct: Int = 100
     private var currentFileSize: Long = 0L
     private var activeDvSoftDecode: Boolean = false
+    @Volatile private var fileSerial = 0L
 
     override val kernel: PlayerKernel = PlayerKernel.MPV
     override val isAvailable: Boolean
@@ -151,6 +164,7 @@ class MpvEngine(
             }
         } catch (t: Throwable) {
             Log.e(TAG, "libmpv unavailable, caller should fall back to ExoEngine", t)
+            runCatching { mpv?.destroy() }
             availableInternal = false
             mpv = null
         }
@@ -256,11 +270,22 @@ class MpvEngine(
     }
 
     private fun applyPassthrough(instance: MPVLib) {
-        if (hdmiPassthrough) {
-            instance.setPropertyString("audio-spdif", "ac3,eac3,dts,dts-hd,truehd")
-        } else {
-            instance.setPropertyString("audio-spdif", "")
+        val formats = when {
+            !hdmiPassthrough -> ""
+            !config.tvPlayback -> "ac3,eac3,dts,dts-hd,truehd"
+            else -> runCatching {
+                val outputs = appContext.getSystemService(AudioManager::class.java)
+                    .getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                val hdmi = outputs.filter {
+                    it.type == AudioDeviceInfo.TYPE_HDMI || it.type == AudioDeviceInfo.TYPE_HDMI_ARC ||
+                        it.type == AudioDeviceInfo.TYPE_HDMI_EARC
+                }
+                // Connected devices are not necessarily the active route. Fail closed on ambiguous capabilities.
+                val common = hdmi.map { it.encodings.toSet() }.reduceOrNull { a, b -> a intersect b }.orEmpty()
+                spdifFormats(common)
+            }.getOrDefault("")
         }
+        instance.setPropertyString("audio-spdif", formats)
     }
 
     override fun attachView(container: ViewGroup) {
@@ -338,6 +363,7 @@ class MpvEngine(
         currentFileName = fileName
         currentContainer = containerHint.ifBlank { guessContainer(fileName, url) }
         currentStreamMode = streamMode
+        frameRate = 0f
         currentFileSize = fileSize.coerceAtLeast(0L)
         trackManager.mediaKey = fileName.ifBlank { title }.ifBlank { url }
         externalSubs.clear()
@@ -360,8 +386,8 @@ class MpvEngine(
         val url = currentUrl
         if (url.isBlank()) return
         try {
-            val isDv = !isTranscodeStream(url, currentStreamMode) &&
-                DolbyVisionCapability.looksLikeDolbyVision(currentFileName, currentTitle)
+            val isDv = needsDvMapping()
+            if (config.tvPlayback) applyPassthrough(instance)
             activeDvSoftDecode = isDv && decodeMode == DecodeMode.HARDWARE
             instance.setPropertyString("hwdec", hwdecValue(isDv))
             if (isDv) {
@@ -416,6 +442,20 @@ class MpvEngine(
 
     override fun seekBy(deltaMs: Long) {
         seekTo(positionMs + deltaMs)
+    }
+
+    override fun setAudioDelayMs(delayMs: Int) {
+        mpv?.setPropertyDouble("audio-delay", delayMs.coerceIn(-500, 500) / 1000.0)
+    }
+
+    override fun playbackDiagnostics(): List<String> = buildList {
+        val instance = mpv ?: return@buildList
+        instance.getPropertyDouble("audio-delay")?.let { add("声音延迟：${Math.round(it * 1000)} ms") }
+        instance.getPropertyString("video-params/gamma")?.let { add("视频传递函数：$it") }
+        instance.getPropertyInt("frame-drop-count")?.let { add("视频输出丢帧：$it") }
+        instance.getPropertyString("audio-out-params/format")?.let { add("音频输出：$it") }
+        instance.getPropertyString("audio-out-params/hr-channels")?.let { add("输出声道：$it") }
+        add("已缓冲：${cacheDurationSec.toInt()} 秒")
     }
 
     override fun setSpeed(speed: Float) {
@@ -502,12 +542,18 @@ class MpvEngine(
         mpv?.let { applyPassthrough(it) }
     }
 
+    private var detectedDv = false
+    override fun setDetectedDolbyVision(detected: Boolean) { detectedDv = detected }
+
+    private fun needsDvMapping() = detectedDv || (!isTranscodeStream(currentUrl, currentStreamMode) &&
+        DolbyVisionCapability.looksLikeDolbyVision(currentFileName, currentTitle))
+
     override fun setDecodeMode(mode: DecodeMode) {
         if (decodeMode == mode) return
         decodeMode = mode
         val pos = getCurrentPositionMs()
         val selected = tracks.filter { it.selected }
-        val isDv = DolbyVisionCapability.looksLikeDolbyVision(currentFileName, currentTitle)
+        val isDv = needsDvMapping()
         activeDvSoftDecode = isDv && decodeMode == DecodeMode.HARDWARE
         mpv?.setPropertyString("hwdec", hwdecValue(isDv))
         seekTo(pos)
@@ -543,6 +589,8 @@ class MpvEngine(
     override fun getBufferPercent(): Int = cacheBufferingPct.coerceIn(0, 100)
 
     override fun isPlaying(): Boolean = isAvailable && !paused && !eofReached && !buffering
+    override fun expectsProgress(): Boolean = isAvailable && surfaceReady && !pendingLoad &&
+        !paused && !eofReached && currentUrl.isNotBlank()
 
     override fun getMediaInfo(): MediaInfoSnapshot = snapshot()
 
@@ -564,16 +612,14 @@ class MpvEngine(
     override fun release() {
         if (!disposed.compareAndSet(false, true)) return
         listener = null
-        detachView()
+        if (surfaceView != null) detachView()
         val instance = mpv
         mpv = null
         availableInternal = false
-        runCatching {
-            observer?.let { instance?.removeObserver(it) }
-            observer = null
-            instance?.command(arrayOf("quit"))
-            instance?.destroy()
-        }
+        runCatching { observer?.let { instance?.removeObserver(it) } }
+        observer = null
+        runCatching { instance?.command(arrayOf("quit")) }
+        runCatching { instance?.destroy() }.onFailure { Log.e(TAG, "MPV destroy failed", it) }
         runCatching {
             File(appContext.cacheDir, "mpv-cache").listFiles()?.forEach { it.deleteRecursively() }
         }
@@ -612,7 +658,10 @@ class MpvEngine(
                 when (property) {
                     "time-pos" -> positionMs = (value * 1000.0).toLong().coerceAtLeast(0L)
                     "duration" -> durationMs = (value * 1000.0).toLong().coerceAtLeast(0L)
-                    "container-fps" -> if (value > 0) frameRate = value.toFloat()
+                "container-fps" -> if (value > 0) {
+                    frameRate = value.toFloat()
+                    postMain { emitMediaInfo() }
+                }
                     "demuxer-cache-duration" -> if (value >= 0.0) cacheDurationSec = value
                 }
             }
@@ -665,19 +714,36 @@ class MpvEngine(
                         refreshTracks()
                         refreshMediaInfo()
                     }
-                    MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART,
+                MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> postMain {
+                    buffering = false
+                    emitState()
+                    refreshTracks()
+                    refreshMediaInfo()
+                }
                     MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG,
                     MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG -> postMain {
                         refreshTracks()
                         refreshMediaInfo()
                     }
                     MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+                    fileSerial++
                         eofReached = false
                         buffering = true
                         postMain { emitState() }
                     }
                     MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
-                        // 1.0.0 仍可能经 event() 派发 END_FILE；是否播完以 eof-reached 为准。
+                    // libmpv 1.0.0 does not expose the END_FILE reason. Replacement also emits END_FILE.
+                    val serial = fileSerial
+                    if (config.tvPlayback) mainHandler.postDelayed({
+                        val instance = mpv ?: return@postDelayed
+                        if (disposed.get() || serial != fileSerial || eofReached || pendingLoad) return@postDelayed
+                        if (instance.getPropertyString("idle-active") == "yes") {
+                            buffering = false
+                            paused = true
+                            emitState()
+                            listener?.onPlayerError("MPV 播放异常中断", PlaybackFault.SOURCE)
+                        }
+                    }, 900L)
                     }
                     MPVLib.MpvEvent.MPV_EVENT_SHUTDOWN -> Log.w(TAG, "mpv shutdown")
                 }

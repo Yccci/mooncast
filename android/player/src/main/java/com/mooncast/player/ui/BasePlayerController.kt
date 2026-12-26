@@ -49,6 +49,8 @@ abstract class BasePlayerController(
         fun onSubtitleSearch() {}
         fun onDanmakuToggle() {}
         fun onDanmakuSettings() {}
+        fun onAudioDelay() {}
+        fun tvDiagnostics(): List<String> = emptyList()
         fun onPrev() {}
         fun onNext() {}
     }
@@ -535,7 +537,7 @@ abstract class BasePlayerController(
     }
 
     protected fun showMediaInfo() {
-        MediaInfoSheet.show(activity, engine?.getMediaInfo() ?: return)
+        MediaInfoSheet.show(activity, engine?.getMediaInfo() ?: return, callbacks?.tvDiagnostics().orEmpty())
     }
 
     protected fun showSubtitleTools() {

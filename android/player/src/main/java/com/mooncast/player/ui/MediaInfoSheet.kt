@@ -14,11 +14,12 @@ import java.util.Locale
 
 object MediaInfoSheet {
 
-    fun show(activity: Activity, info: MediaInfoSnapshot) {
+    fun show(activity: Activity, info: MediaInfoSnapshot, details: List<String> = emptyList()) {
         val view = LayoutInflater.from(activity).inflate(R.layout.sheet_media_info, null)
         view.findViewById<TextView>(R.id.txt_info_title).text =
             info.title.ifBlank { info.fileName }.ifBlank { activity.getString(R.string.player_media_info_title) }
-        view.findViewById<TextView>(R.id.txt_info_body).text = buildBody(activity, info)
+        view.findViewById<TextView>(R.id.txt_info_body).text =
+            (listOf(buildBody(activity, info)) + details).joinToString("\n")
         activity.showPlayerCard(view)
     }
 

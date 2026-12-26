@@ -24,6 +24,7 @@
         <TextView android:id="@+id/btn_refresh" style="@style/TvPlayerActionText" android:text="@string/player_refresh" />
         <TextView android:id="@+id/btn_loop" style="@style/TvPlayerActionText" android:text="@string/player_loop" />
         <TextView android:id="@+id/btn_video" style="@style/TvPlayerActionText" android:text="@string/player_video" />
+        <TextView android:id="@+id/tv_audio_delay" style="@style/TvPlayerActionText" android:text="音画同步" />
         <TextView android:id="@+id/tv_danmaku_settings" style="@style/TvPlayerActionText" android:text="弹幕设置" />
       </LinearLayout>
     </HorizontalScrollView>

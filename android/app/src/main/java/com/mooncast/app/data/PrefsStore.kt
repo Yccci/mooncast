@@ -145,6 +145,14 @@ class PrefsStore(context: Context) {
         get() = plainPrefs.getLong(KEY_SUB_OFFSET, 0L)
         set(value) = plainPrefs.edit().putLong(KEY_SUB_OFFSET, value).apply()
 
+    var tvAudioDelayMs: Int
+        get() = plainPrefs.getInt("tv_audio_delay_ms", 0).coerceIn(-500, 500)
+        set(value) = plainPrefs.edit().putInt("tv_audio_delay_ms", value.coerceIn(-500, 500)).apply()
+
+    var tvMatchFrameRate: Boolean
+        get() = plainPrefs.getBoolean("tv_match_frame_rate", false)
+        set(value) = plainPrefs.edit().putBoolean("tv_match_frame_rate", value).apply()
+
     var hdmiPassthrough: Boolean
         get() = plainPrefs.getBoolean(KEY_HDMI_PASSTHROUGH, false)
         set(value) = plainPrefs.edit().putBoolean(KEY_HDMI_PASSTHROUGH, value).apply()

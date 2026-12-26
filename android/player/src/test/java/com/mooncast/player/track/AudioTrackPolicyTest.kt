@@ -6,6 +6,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class AudioTrackPolicyTest {
+    @Test fun stereoOutputPreservesLanguageAndManualSelection() {
+        val surround = audio("multi", "eng", "truehd", 8)
+        val stereo = audio("two", "eng", "aac")
+        val tracks = listOf(surround, stereo, audio("dub", "chi", "aac"))
+        assertEquals(stereo, AudioTrackPolicy.choose(tracks, "", "", "英语", stereoOutput = true))
+        assertEquals(surround, AudioTrackPolicy.choose(tracks, AudioTrackPolicy.remember(surround),
+            "", "英语", stereoOutput = true))
+    }
+
     private fun audio(id: String, lang: String, codec: String, channels: Int = 2,
         name: String = "", default: Boolean = false, supported: Boolean = true,
         selected: Boolean = false) = TrackItem(id, TrackKind.AUDIO, 0, 0, name,

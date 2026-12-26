@@ -85,25 +85,30 @@ object AudioTrackPolicy {
             ?: best(candidates.filter { !auxiliary(it) && parts[0].isNotBlank() && language(it) == parts[0] })
     }
 
-    fun choose(tracks: List<TrackItem>, memory: String, scopedLanguage: String, global: String): TrackItem? {
+    fun choose(tracks: List<TrackItem>, memory: String, scopedLanguage: String, global: String,
+               stereoOutput: Boolean = false): TrackItem? {
         val playable = tracks.filter { it.kind == TrackKind.AUDIO && it.supported }
         if (playable.isEmpty()) return null
         matchRemembered(playable, memory)?.let { return it }
         val normal = playable.filterNot(::auxiliary).ifEmpty { playable }
+        fun forOutput(candidates: List<TrackItem>): TrackItem? {
+            if (stereoOutput) best(candidates.filter { it.channels == 2 })?.let { return it }
+            return best(candidates)
+        }
         fun preferred(keyword: String): TrackItem? {
             if (keyword.isBlank() || keyword == ORIGINAL) return null
-            return best(normal.filter { language(it) == canonical(keyword) })
+            return forOutput(normal.filter { language(it) == canonical(keyword) })
         }
         preferred(scopedLanguage)?.let { return it }
         preferred(global)?.let { return it }
         val explicitOriginal = normal.filter(::original)
-        if (explicitOriginal.isNotEmpty()) return best(explicitOriginal)
+        if (explicitOriginal.isNotEmpty()) return forOutput(explicitOriginal)
         val originalPool = if (global == ORIGINAL) normal.filterNot(::dubbed).ifEmpty { normal } else normal
         val anchor = originalPool.firstOrNull { it.isDefault }
             ?: originalPool.firstOrNull { it.selected }
             ?: originalPool.first()
         val lang = language(anchor)
         if (lang.isBlank()) return anchor
-        return best(originalPool.filter { language(it) == lang }) ?: anchor
+        return forOutput(originalPool.filter { language(it) == lang }) ?: anchor
     }
 }

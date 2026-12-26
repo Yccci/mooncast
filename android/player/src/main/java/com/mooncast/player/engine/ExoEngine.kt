@@ -37,11 +37,17 @@ import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.video.VideoRendererEventListener
+import androidx.media3.exoplayer.ExoPlaybackException
+import com.mooncast.player.PlaybackFault
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioCapabilities
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -120,6 +126,24 @@ class ExoEngine(
     private var videoCodec: String = ""
     private var audioCodec: String = ""
     private var frameRate: Float = 0f
+    @Volatile private var audioDelayMs = 0
+    private var droppedFrames = 0L
+    private var dynamicRange = ""
+    @Volatile private var audioOutput = ""
+
+    override fun setAudioDelayMs(delayMs: Int) { audioDelayMs = delayMs.coerceIn(-500, 500) }
+
+    override fun playbackDiagnostics(): List<String> = buildList {
+        add("声音延迟：$audioDelayMs ms")
+        if (dynamicRange.isNotBlank()) add("动态范围：$dynamicRange")
+        add("丢帧（已上报）：$droppedFrames")
+        add("音频输出：${audioOutput.ifBlank { "尚未确认" }}")
+        add("已缓冲：${(exoPlayer?.totalBufferedDuration ?: 0) / 1000} 秒")
+    }
+
+    override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+        this.droppedFrames += droppedFrames
+    }
     private var bitrate: Long = 0L
     private var videoDecoder: String = ""
     private var audioDecoder: String = ""
@@ -283,6 +307,7 @@ class ExoEngine(
                     requiresSecureDecoder,
                     requiresTunnelingDecoder
                 )
+                if (config.tvPlayback && !mimeType.startsWith("video/")) return@MediaCodecSelector all
                 val sw = all.filter { it.softwareOnly || !it.hardwareAccelerated }
                 sw.ifEmpty { all }
             }
@@ -297,19 +322,41 @@ class ExoEngine(
                 hw + rest
             }
         }
-        val extensionMode = if (!passthrough || mode == DecodeMode.SOFTWARE) {
+        val extensionMode = if (!passthrough || (!config.tvPlayback && mode == DecodeMode.SOFTWARE)) {
             DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
         } else {
             // Explicit HDMI passthrough: retain platform renderer priority.
             DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
         return object : DefaultRenderersFactory(appContext) {
+            override fun buildVideoRenderers(
+                context: Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean, eventHandler: Handler, eventListener: VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long, out: ArrayList<Renderer>
+            ) {
+                val first = out.size
+                super.buildVideoRenderers(context, extensionRendererMode, mediaCodecSelector,
+                    enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out)
+                if (!config.tvPlayback) return
+                for (i in first until out.size) {
+                    // Audio remains the master clock. Positive delay advances the picture relative to audio.
+                    out[i] = object : ForwardingRenderer(out[i]) {
+                        override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+                            super.render(positionUs + audioDelayMs * 1000L, elapsedRealtimeUs)
+                        }
+                    }
+                }
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
                 enableAudioOutputPlaybackParams: Boolean
             ): AudioSink {
-                val builder = DefaultAudioSink.Builder(context)
+                // Media3 1.5.1 的 Context 构造器会重新探测 HDMI，覆盖固定 PCM 能力。
+                @Suppress("DEPRECATION")
+                val builder = (if (config.tvPlayback && !passthrough) DefaultAudioSink.Builder()
+                    else DefaultAudioSink.Builder(context))
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams)
                 if (!passthrough) {
@@ -317,7 +364,16 @@ class ExoEngine(
                     @Suppress("DEPRECATION")
                     builder.setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                 }
-                return builder.build()
+                val sink = builder.build()
+                if (!config.tvPlayback) return sink
+                return object : androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
+                    override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+                        super.configure(inputFormat, specifiedBufferSize, outputChannels)
+                        audioOutput = if (inputFormat.sampleMimeType == MimeTypes.AUDIO_RAW) "PCM"
+                            else inputFormat.sampleMimeType.orEmpty()
+                        if (inputFormat.channelCount > 0) audioOutput += " · ${inputFormat.channelCount} 声道"
+                    }
+                }
             }
         }.apply {
             setExtensionRendererMode(extensionMode)
@@ -329,7 +385,7 @@ class ExoEngine(
     private fun rebuildKeepingPosition() {
         if (released || rebuilding) return
         rebuilding = true
-        val pos = getCurrentPositionMs().coerceAtLeast(pendingResumeMs)
+        val pos = if (exoPlayer != null) getCurrentPositionMs() else pendingResumeMs
         val play = isPlaying() || pendingPlayWhenReady
         val selected = tracks.filter { it.selected }
         val url = currentUrl
@@ -412,6 +468,10 @@ class ExoEngine(
         currentTitle = title
         currentFileName = fileName
         dvFallbackTriggered = false
+        droppedFrames = 0
+        frameRate = 0f
+        dynamicRange = ""
+        audioOutput = ""
         currentContainer = containerHint.ifBlank { guessContainer(fileName, url) }
         currentStreamMode = streamMode
         currentFileSize = fileSize.coerceAtLeast(0L)
@@ -645,6 +705,13 @@ class ExoEngine(
     }
 
     override fun onTracksChanged(tracks: Tracks) {
+        if (config.tvPlayback && config.dolbyVisionPolicy == DolbyVisionPolicy.AUTO &&
+            !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) {
+            val videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+            if (videoGroups.isNotEmpty() && videoGroups.all { group ->
+                    (0 until group.length).all { group.getTrackFormat(it).sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION }
+                }) maybeRequestMpvFallbackForDv()
+        }
         val list = trackManager.collectFromTracks(tracks)
         this.tracks = list
         captureFormatInfo()
@@ -668,8 +735,21 @@ class ExoEngine(
             }
         }
         Log.e(TAG, "ExoPlayer error: $message", error)
-        maybeRequestMpvFallbackForDv()
-        listener?.onPlayerError(message)
+        val renderer = error as? ExoPlaybackException
+        val mime = renderer?.rendererFormat?.sampleMimeType
+        val fault = when (error.errorCode) {
+            in 2000..2999, in 3000..3999 -> PlaybackFault.SOURCE
+            in 5000..5999 -> PlaybackFault.AUDIO
+            in 4000..4999 -> when {
+                mime?.startsWith("audio/") == true || renderer?.rendererName?.contains("Audio") == true ->
+                    PlaybackFault.AUDIO
+                mime?.startsWith("video/") == true || renderer?.rendererName?.contains("Video") == true ->
+                    PlaybackFault.VIDEO
+                else -> PlaybackFault.OTHER
+            }
+            else -> PlaybackFault.OTHER
+        }
+        listener?.onPlayerError(message, fault)
     }
 
     override fun onVideoInputFormatChanged(
@@ -677,9 +757,23 @@ class ExoEngine(
         format: Format,
         decoderReuseEvaluation: DecoderReuseEvaluation?
     ) {
-        if (format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) {
+        if (format.frameRate > 0) frameRate = format.frameRate
+        val dv = format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION
+        dynamicRange = when {
+            dv -> "Dolby Vision"
+            format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084 -> "HDR · PQ"
+            format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_HLG -> "HDR · HLG"
+            format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_SDR -> "SDR"
+            else -> ""
+        }
+        emitMediaInfo()
+        if (dv && config.dolbyVisionPolicy == DolbyVisionPolicy.AUTO) {
             val caps = DolbyVisionCapability.detect(appContext)
-            if (!caps.supportsTrueDolbyVision) {
+            val native = caps.supportsTrueDolbyVision && (!config.tvPlayback || runCatching {
+                MediaCodecUtil.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false)
+                    .any { it.hardwareAccelerated && it.isFormatSupported(format) }
+            }.getOrDefault(true))
+            if (!native) {
                 maybeRequestMpvFallbackForDv()
             }
         }
@@ -687,9 +781,12 @@ class ExoEngine(
 
     private fun maybeRequestMpvFallbackForDv() {
         if (dvFallbackTriggered) return
-        if (!DolbyVisionCapability.looksLikeDolbyVision(currentFileName, currentTitle)) return
+        // 来自已识别的 Dolby Vision 轨道，无需依赖文件名。
+        val source = currentUrl
         dvFallbackTriggered = true
-        mainHandler.post { onRequestMpvFallback?.invoke() }
+        mainHandler.post {
+            if (!released && source == currentUrl && dvFallbackTriggered) onRequestMpvFallback?.invoke()
+        }
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {

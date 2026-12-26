@@ -49,10 +49,13 @@ data class MediaInfoSnapshot(
     val fileSize: Long = 0L
 )
 
+enum class PlaybackFault { SOURCE, VIDEO, AUDIO, OTHER }
+
 interface PlayerEngineListener {
     fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean)
     fun onTracksChanged(tracks: List<TrackItem>)
     fun onPlayerError(message: String)
+    fun onPlayerError(message: String, fault: PlaybackFault) = onPlayerError(message)
     fun onPlaybackEnded()
     fun onVideoSizeChanged(size: VideoSizeInfo)
     fun onMediaInfo(info: MediaInfoSnapshot)
@@ -77,6 +80,9 @@ interface PlayerEngine {
 
     fun attachView(container: ViewGroup)
     fun detachView()
+    fun setDetectedDolbyVision(detected: Boolean) = Unit
+    fun setAudioDelayMs(delayMs: Int)
+    fun playbackDiagnostics(): List<String>
     fun load(
         url: String,
         headers: Map<String, String> = emptyMap(),
@@ -106,6 +112,7 @@ interface PlayerEngine {
     fun getBufferedPositionMs(): Long = 0L
     fun getBufferPercent(): Int = 100
     fun isPlaying(): Boolean
+    fun expectsProgress(): Boolean = isPlaying()
     fun getMediaInfo(): MediaInfoSnapshot
     fun getTracks(): List<TrackItem>
     fun getSpeed(): Float

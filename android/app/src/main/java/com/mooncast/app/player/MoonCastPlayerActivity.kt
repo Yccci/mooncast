@@ -46,6 +46,9 @@ import com.mooncast.player.PlayerConfig
 import com.mooncast.player.PlayerEngine
 import com.mooncast.player.PlayerEngineListener
 import com.mooncast.player.PlayerKernel
+import com.mooncast.player.PlaybackFault
+import com.mooncast.player.PlaybackRecovery
+import com.mooncast.player.PlaybackRecovery.Step
 import com.mooncast.player.TrackItem
 import com.mooncast.player.TrackKind
 import com.mooncast.player.VideoSizeInfo
@@ -98,6 +101,58 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     private var engine: PlayerEngine? = null
     private var engineSwitching = false
+    private var recovery = PlaybackRecovery()
+    private var pcmFallback = false
+    private var detectedDv = false
+    private var initialDisplayMode: Int? = null
+    private var lastFps = 0f
+    private var lastRecovery = ""
+    private val stallCheck = PlaybackProgressCheck()
+    private val monitorMpv = object : Runnable {
+        override fun run() {
+            val player = engine
+            if (player == null || player.kernel != PlayerKernel.MPV || !playerStarted ||
+                !player.expectsProgress() || currentStreamUrl.isBlank()) {
+                stallCheck.reset()
+            } else if (stallCheck.stalled(android.os.SystemClock.elapsedRealtime(), player.getCurrentPositionMs())) {
+                player.listener?.onPlayerError("播放长时间未推进，请检查网络或手动选择画质", PlaybackFault.SOURCE)
+                return
+            }
+            uiHandler.postDelayed(this, 3000L)
+        }
+    }
+
+    private fun resetMonitor() {
+        uiHandler.removeCallbacks(monitorMpv)
+        stallCheck.reset()
+        if (BuildConfig.IS_TV && playerStarted && engine?.kernel == PlayerKernel.MPV)
+            uiHandler.postDelayed(monitorMpv, 3000L)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun matchDisplay(fps: Float) {
+        if (!BuildConfig.IS_TV || !playerStarted || !prefs.tvMatchFrameRate ||
+            fps <= 0 || fps == lastFps || !fps.isFinite()) return
+        lastFps = fps
+        val display = windowManager.defaultDisplay
+        val current = display.mode
+        val modes = display.supportedModes.filter {
+            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+        }
+        val rate = TvPlaybackPolicy.matchRate(fps, current.refreshRate, modes.map { it.refreshRate }) ?: return
+        val target = modes.firstOrNull { it.refreshRate == rate } ?: return
+        val params = window.attributes
+        if (initialDisplayMode == null) initialDisplayMode = params.preferredDisplayModeId
+        params.preferredDisplayModeId = target.modeId
+        window.attributes = params
+    }
+
+    private fun restoreDisplay() {
+        lastFps = 0f
+        val previous = initialDisplayMode ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = previous }
+        initialDisplayMode = null
+    }
     private var hud: BasePlayerController? = null
     private var tvHud: TvVodController? = null
     private val caster by lazy { DlnaCastHelper(this) }
@@ -156,12 +211,16 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     override fun onStart() {
         super.onStart()
         playerStarted = true
+        resetMonitor()
+        if (BuildConfig.IS_TV) engine?.getMediaInfo()?.let { matchDisplay(it.frameRate) }
         tvHud?.setHostStarted(true)
         syncDanmakuTick()
     }
 
     override fun onStop() {
         playerStarted = false
+        resetMonitor()
+        restoreDisplay()
         uiHandler.removeCallbacks(danmakuTick)
         tvHud?.cancelKeySeek()
         tvHud?.setHostStarted(false)
@@ -280,7 +339,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         decodeMode = prefs.decodeMode,
         aspectMode = prefs.aspectMode,
         speed = prefs.playbackSpeed,
-        hdmiPassthrough = prefs.hdmiPassthrough,
+        hdmiPassthrough = prefs.hdmiPassthrough && !pcmFallback,
+        tvPlayback = BuildConfig.IS_TV,
         subtitleTextSizeSp = prefs.subtitleTextSizeSp,
         subtitleOffsetMs = prefs.subtitleOffsetMs,
         dolbyVisionPolicy = prefs.dolbyVisionPolicy,
@@ -315,16 +375,15 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             engine = null
             engineSwitching = true
             val config = currentConfig(target)
-            // TV 端 mpv 的 destroy/create 都会阻塞数秒，离开主线程避免遥控按键触发 ANR。
-            Thread({
-                runCatching { old?.release() }
+            releaseTvEngine(old)
+            tvEngineWorker.execute {
                 val created: PlayerEngine? = if (target == PlayerKernel.MPV) {
                     runCatching { createMpvEngine(this, config) }.getOrNull()?.takeIf { it.isAvailable }
                 } else {
                     null
                 }
                 runOnUiThread { finishTvEngineInit(target, config, created, pos, looping) }
-            }, "engine-switch").start()
+            }
             return
         }
 
@@ -352,6 +411,21 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         bindCreatedEngine(created, pos, looping)
     }
 
+    private fun releaseTvEngine(old: PlayerEngine?) {
+        if (old == null) return
+        old.listener = null
+        old.onRequestMpvFallback = null
+        if (old.kernel == PlayerKernel.EXO) {
+            old.release()
+        } else {
+            // Only native MPV teardown may run off the UI thread. Queue it before the next create.
+            old.detachView()
+            tvEngineWorker.execute {
+                runCatching { old.release() }.onFailure { DiagnosticLog.e("play", "MPV release failed", it) }
+            }
+        }
+    }
+
     private fun finishTvEngineInit(
         target: PlayerKernel,
         config: PlayerConfig,
@@ -361,7 +435,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     ) {
         engineSwitching = false
         if (isFinishing || isDestroyed) {
-            prepared?.release()
+            releaseTvEngine(prepared)
             return
         }
         val created: PlayerEngine = prepared ?: run {
@@ -375,7 +449,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     private fun bindCreatedEngine(created: PlayerEngine, pos: Long, looping: Boolean) {
         created.onRequestMpvFallback = {
-            if (!BuildConfig.IS_LEGACY_TV && !dvAutoSwitched && prefs.dolbyVisionPolicy == DolbyVisionPolicy.AUTO) {
+            if (created === engine && !BuildConfig.IS_LEGACY_TV && !dvAutoSwitched && prefs.dolbyVisionPolicy == DolbyVisionPolicy.AUTO) {
+                detectedDv = true
                 dvAutoSwitched = true
                 Toast.makeText(
                     this,
@@ -390,8 +465,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         created.setAspect(prefs.aspectMode)
         created.setDecodeMode(prefs.decodeMode)
         created.setSubtitleOffsetMs(prefs.subtitleOffsetMs)
+        if (BuildConfig.IS_TV) created.setAudioDelayMs(prefs.tvAudioDelayMs)
         created.setSubtitleTextSizeSp(prefs.subtitleTextSizeSp)
-        created.setHdmiPassthrough(prefs.hdmiPassthrough)
+        created.setHdmiPassthrough(prefs.hdmiPassthrough && !pcmFallback)
         created.setLooping(looping)
         engine = created
         appliedAutoAudioPref = false
@@ -434,7 +510,29 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 maybeApplyAudioPreference(tracks)
             }
 
+            override fun onPlayerError(message: String, fault: PlaybackFault) {
+                if (!BuildConfig.IS_TV) return onPlayerError(message)
+                // Leave Media3 event dispatch before rebuilding or releasing the player.
+                val generation = streamLoadGen
+                uiHandler.post {
+                    if (engine !== created || isDestroyed || isFinishing || generation != streamLoadGen) return@post
+                    if (!recoverTvPlayback(created, fault)) {
+                        DiagnosticLog.w("play", "TV recovery exhausted: $fault")
+                        val reason = when (fault) {
+                            PlaybackFault.VIDEO -> "当前画质无法解码"
+                            PlaybackFault.AUDIO -> "当前音轨无法输出"
+                            else -> "当前片源播放失败"
+                        }
+                        val hint = if (playInfo?.transcodes.orEmpty().isNotEmpty())
+                            "$reason，已保留画质。可在「画质」中手动选择" else "$reason，请重试"
+                        hudListener?.onPlayerError(hint)
+                        Toast.makeText(this@MoonCastPlayerActivity, hint, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+
             override fun onPlayerError(message: String) {
+                if (BuildConfig.IS_TV) return onPlayerError(message, PlaybackFault.OTHER)
                 hudListener?.onPlayerError(message)
                 DiagnosticLog.e("play", "player error q=$currentQualityKey ${DiagnosticLog.redact(currentStreamUrl)} $message")
                 val decoderFailure = isDecoderFailure(message)
@@ -501,6 +599,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
 
             override fun onMediaInfo(info: MediaInfoSnapshot) {
+                if (created === engine) matchDisplay(info.frameRate)
                 hudListener?.onMediaInfo(info)
             }
 
@@ -708,6 +807,11 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             currentEpisodeName = targetEpName
         }
         currentFid = plan.initialCurrentFid
+        resumeAfterQualityChoice = false
+        lastRecovery = ""
+        detectedDv = false
+        recovery = PlaybackRecovery()
+        dvAutoSwitched = false
         pendingSelectTrack = null
         appliedAutoAudioPref = false
         retriedCurrentStream = false
@@ -854,7 +958,19 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     info.original?.stream302Url?.takeIf { it.isNotBlank() }
                         ?: info.original?.url.orEmpty()
                 }
-                val fallbackTc = info.transcodes.firstOrNull()?.let { pickTranscodeUrl(it) }.orEmpty()
+                if (BuildConfig.IS_TV && origUrl.isBlank()) {
+                engine?.pause()
+                currentStreamUrl = ""
+                currentQualityKey = ""
+                if (info.transcodes.any { pickTranscodeUrl(it).isNotBlank() }) {
+                    Toast.makeText(this@MoonCastPlayerActivity, "暂无原画，请手动选择画质", Toast.LENGTH_LONG).show()
+                    showQualityPicker()
+                } else {
+                    Toast.makeText(this@MoonCastPlayerActivity, "暂无可播放的片源", Toast.LENGTH_LONG).show()
+                }
+                return@onSuccess
+            }
+            val fallbackTc = info.transcodes.firstOrNull()?.let { pickTranscodeUrl(it) }.orEmpty()
                 val prefQuality = if (!BuildConfig.IS_TV) prefs.defaultQuality else "original"
                 val preferredTc = if (prefQuality == "4k" || prefQuality == "1080p") {
                     val needle = if (prefQuality == "4k") "4k" else "1080"
@@ -967,6 +1083,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 DiagnosticLog.i("play", "local proxy $playUrl threads=$proxyThreads")
             }
             val targetEngine = engine
+            targetEngine?.setDetectedDolbyVision(detectedDv && currentQualityKey == "original")
             targetEngine?.load(
                 url = playUrl,
                 headers = playHeaders,
@@ -977,10 +1094,19 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 }.orEmpty(),
                 externalSubtitles = externalSubs.toList(),
                 containerHint = playInfo?.container.orEmpty(),
-                streamMode = qualityDisplayLabel(),
+                streamMode = if (BuildConfig.IS_TV && currentQualityKey != "original") {
+                    qualityDisplayLabel().let { if ("转码" in it) it else "转码 $it" }
+                } else qualityDisplayLabel(),
                 fileSize = playInfo?.fileSize ?: 0L
             )
-            if (targetEngine != null) danmakuStreamStarted = true
+            if (targetEngine != null) {
+                danmakuStreamStarted = true
+                if (resumeAfterQualityChoice) {
+                    resumeAfterQualityChoice = false
+                    targetEngine.play()
+                }
+                resetMonitor()
+            }
         }
     }
 
@@ -1046,6 +1172,23 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         return launchArgs.mediaKey
     }
 
+    private fun stereoOutputOnly(): Boolean {
+        if (!BuildConfig.IS_TV) return false
+        return runCatching {
+            val outputs = getSystemService(android.media.AudioManager::class.java)
+                .getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            outputs.isNotEmpty() && outputs.all { device ->
+                val maxChannels = device.channelCounts.maxOrNull() ?: return@all false
+                maxChannels in 1..2 && device.type in setOf(
+                    android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                )
+            }
+        }.getOrDefault(false)
+    }
+
     private fun maybeApplyAudioPreference(tracks: List<TrackItem>) {
         if (appliedAutoAudioPref || pendingSelectTrack?.kind == TrackKind.AUDIO) return
         if (tracks.none { it.kind == TrackKind.AUDIO && it.supported }) return
@@ -1054,7 +1197,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             tracks,
             prefs.getAudioTrackMemory(audioMemoryKey()),
             prefs.getScopedAudioPreference(launchArgs.mediaKey),
-            prefs.preferredAudioKeyword
+            prefs.preferredAudioKeyword,
+            stereoOutput = stereoOutputOnly()
         )
         if (target != null && !target.selected) engine?.selectTrack(target)
     }
@@ -1087,9 +1231,55 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         loadEpisodeAt(index, 0L, isExplicitSwitch = true)
     }
 
+    private fun recoverTvPlayback(player: PlayerEngine, fault: PlaybackFault): Boolean {
+        if (currentStreamUrl.isBlank()) return false
+        val step = recovery.next(
+            fault, player.kernel, BuildConfig.IS_LEGACY_TV, player.getDecodeMode() == DecodeMode.HARDWARE,
+            prefs.hdmiPassthrough && !pcmFallback
+        )
+        DiagnosticLog.w("play", "TV ${player.kernel} fault=$fault recovery=$step")
+        lastRecovery = when (step) {
+            Step.RETRY_SOURCE -> "原地址重试"
+            Step.PCM -> "改用 PCM"
+            Step.MPV -> "切换 MPV"
+            Step.SOFTWARE -> "尝试软解"
+            Step.STOP -> "停止重试，画质保持不变"
+        }
+        val pos = player.getCurrentPositionMs()
+        val hint = when (step) {
+            Step.STOP -> return false
+            Step.RETRY_SOURCE -> {
+                loadCurrentStream(pos)
+                return true
+            }
+            Step.PCM -> {
+                pcmFallback = true
+                player.setHdmiPassthrough(false)
+                if (player.kernel == PlayerKernel.MPV) loadCurrentStream(pos)
+                "音频输出异常，改用 PCM"
+            }
+            Step.MPV -> {
+                dvAutoSwitched = true
+                initEngine(PlayerKernel.MPV)
+                "解码不兼容，切换至 MPV"
+            }
+            Step.SOFTWARE -> {
+                player.setDecodeMode(DecodeMode.SOFTWARE)
+                if (player.kernel == PlayerKernel.MPV) loadCurrentStream(pos)
+                "视频解码异常，尝试软件解码"
+            }
+        }
+        Toast.makeText(this, hint, Toast.LENGTH_SHORT).show()
+        return true
+    }
+
+    private var resumeAfterQualityChoice = false
     private fun switchQuality(url: String, qualityKey: String) {
         if (url.isBlank()) return
-        val pos = engine?.getCurrentPositionMs() ?: 0L
+        recovery = PlaybackRecovery()
+        lastRecovery = ""
+        resumeAfterQualityChoice = BuildConfig.IS_TV && currentStreamUrl.isBlank()
+        val pos = if (resumeAfterQualityChoice) pendingSeekMs else engine?.getCurrentPositionMs() ?: 0L
         applyStreamSource(url, qualityKey)
         retriedCurrentStream = false
         DiagnosticLog.i("play", "switch quality $qualityKey")
@@ -1299,6 +1489,43 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         ).show()
     }
 
+    override fun onAudioDelay() {
+        if (!BuildConfig.IS_TV) return
+        val initial = prefs.tvAudioDelayMs
+        val offsets = (-500..500 step 50).toList()
+        val labels = offsets.map {
+            when {
+                it < 0 -> "声音提前 ${-it} ms"
+                it > 0 -> "声音延后 $it ms"
+                else -> "同步 · 0 ms"
+            }
+        }.toTypedArray()
+        var selected = initial
+        MaterialAlertDialogBuilder(this)
+            .setTitle("音画同步 · 选择后试听")
+            .setSingleChoiceItems(labels, offsets.indexOf(initial)) { _, index ->
+                selected = offsets[index]
+                engine?.setAudioDelayMs(selected)
+            }
+            .setNeutralButton("重置") { _, _ -> prefs.tvAudioDelayMs = 0 }
+            .setPositiveButton("保存") { _, _ -> prefs.tvAudioDelayMs = selected }
+            .setNegativeButton("取消", null)
+            .setOnDismissListener { engine?.setAudioDelayMs(prefs.tvAudioDelayMs) }
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun tvDiagnostics(): List<String> {
+        if (!BuildConfig.IS_TV) return emptyList()
+        val player = engine ?: return emptyList()
+        return buildList {
+            addAll(player.playbackDiagnostics())
+            val rate = windowManager.defaultDisplay.refreshRate
+            add("屏幕刷新率：%.2f Hz".format(rate))
+            if (lastRecovery.isNotBlank()) add("最近恢复操作：$lastRecovery")
+        }
+    }
+
     override fun onDanmakuSettings() {
         showDanmakuSettings()
     }
@@ -1421,6 +1648,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     override fun onEpisode() = showEpisodePicker()
 
     override fun onRefresh() {
+        recovery = PlaybackRecovery()
         decoderFallbackToMpvTried = false
         decoderFallbackToSoftTried = false
         retriedCurrentStream = false
@@ -1727,7 +1955,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         heartbeatJob?.cancel()
         hud?.release()
         engine?.listener = null
-        engine?.release()
+        if (BuildConfig.IS_TV) releaseTvEngine(engine) else engine?.release()
         engine = null
         LocalMultiThreadProxy.onSpeed = null
         LocalMultiThreadProxy.clear()
@@ -1735,6 +1963,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     companion object {
+        private val tvEngineWorker = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+            Thread(task, "tv-mpv")
+        }
         const val EXTRA_ARGS = "mooncast_player_args"
         const val EXTRA_FID = "mooncast_fid"
         const val EXTRA_TITLE = "mooncast_title"

@@ -42,6 +42,7 @@ class TvVodController(
     private val settingsRow: View = root.findViewById(R.id.tv_settings_row)
     private val btnSettings: TextView = root.findViewById(R.id.tv_player_settings)
     private val btnInfo: TextView = root.findViewById(R.id.tv_player_info)
+    private val btnDelay: TextView = root.findViewById(R.id.tv_audio_delay)
     private val btnDanmakuSettings: TextView = root.findViewById(R.id.tv_danmaku_settings)
     private val btnRefresh: TextView = root.findViewById(R.id.btn_refresh)
     private val btnQuality: TextView = root.findViewById(R.id.btn_quality)
@@ -71,7 +72,7 @@ class TvVodController(
     }
     private val advancedViews: List<View> by lazy {
         listOfNotNull(btnKernel?.takeIf { BuildConfig.HAS_MPV }, btnDecode, btnAspect,
-            btnRefresh, btnLoop, btnVideo, btnDanmakuSettings)
+            btnRefresh, btnLoop, btnVideo, btnDelay, btnDanmakuSettings)
     }
     private val actionViews: List<View> by lazy { primaryViews + advancedViews }
 
@@ -355,6 +356,7 @@ class TvVodController(
         btnNext?.setOnClickListener { callbacks?.onNext() }
         btnSettings.setOnClickListener { toggleSettings() }
         btnInfo.setOnClickListener { showMediaInfo() }
+        btnDelay.setOnClickListener { callbacks?.onAudioDelay() }
         btnDanmakuSettings.setOnClickListener { callbacks?.onDanmakuSettings() }
         btnKernel?.setOnClickListener { engine?.kernel?.let { callbacks?.onKernelToggle(it) } }
         btnDecode?.setOnClickListener { toggleDecode() }
