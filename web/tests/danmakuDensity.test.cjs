@@ -57,23 +57,35 @@ test('defaults and density presets remain compatible with old settings',()=>{
   assert.equal(style.DANMAKU_DENSITIES.map(p=>p.max).join(','),'5,12,20,40,Infinity');
   assert.equal(style.DANMAKU_DENSITIES.map(p=>p.rate).join(','),'1,3,5,10,Infinity');
 });
-test('medium caps one-second bursts, assigns separate rows, and caps live items',()=>{
+test('medium spreads bursts over time, rotates lanes and keeps the live cap',()=>{
   const list=[];
-  for(let s=0;s<6;s++) for(let i=0;i<12;i++) list.push(item(s,'c'+s+'-'+i));
+  for(let s=0;s<20;s++) for(let i=0;i<12;i++) list.push(item(s,'c'+s+'-'+i));
   const frame=player(list);
-  const first=frame(0,0);
-  assert.equal(first.length,3);
-  assert.equal(new Set(first.map(x=>x.y)).size,3);
-  assert.equal(frame(1,1001).length,6);
-  assert.equal(frame(2,2002).length,9);
-  assert.equal(frame(3,3003).length,12);
-  assert.equal(frame(4,4004).length,12);
+  const seen=new Set(), times=[];
+  for(let ms=0;ms<=18000;ms+=25){
+    const drawn=frame(ms/1000,ms);
+    assert.ok(drawn.length<=12);
+    const fresh=drawn.filter(x=>!seen.has(x.t));
+    assert.ok(fresh.length<=1,'never emit a batch');
+    for(const x of fresh){
+      seen.add(x.t); times.push(ms);
+      const source=Number(x.t.split('-')[0].slice(1));
+      assert.ok(ms/1000-source<=1.5,'stale queued comment');
+    }
+  }
+  assert.ok(times.length>15,'sustained comments should remain continuous');
+  assert.ok(times.slice(1).every((t,i)=>t-times[i]>=625),'minimum spacing');
+  assert.ok(times.slice(1).every((t,i)=>t-times[i]<=1300),'avoid fill-and-drain waves');
 });
-test('unlimited still prevents overlapping lanes and short-term repeated text',()=>{
+test('unlimited is still paced and prevents overlapping lanes and repeated text',()=>{
   const frame=player([item(0,'same'),item(0,'same'),item(0,'other'),item(0,'top',5)],4);
-  const first=frame(0,0);
-  assert.equal(first.length,3);
-  assert.equal(new Set(first.map(x=>x.y)).size,3);
+  assert.equal(frame(0,0).length,1);
+  assert.equal(frame(.025,25).length,1);
+  assert.equal(frame(.05,50).length,2);
+  const final=frame(.1,100);
+  assert.equal(final.length,3);
+  assert.equal(new Set(final.map(x=>x.y)).size,3);
+  assert.equal(final.filter(x=>x.t==='same').length,1);
 });
 test('seeking clears old active comments and does not replay skipped comments',()=>{
   const frame=player([item(0,'old'),item(3,'skipped'),item(50,'new')]);

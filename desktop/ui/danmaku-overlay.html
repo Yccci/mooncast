@@ -26,7 +26,8 @@
     let opacity = 0.9;
     let density = 1;
     const caps = [5,12,20,40,Infinity], rates = [1,3,5,10,Infinity];
-    let accepted = [];
+    let nextSpawnMs = 0;
+    let nextScrollRow = 0;
     const recent = new Map();
     let resetPending = true;
     let layout = '';
@@ -61,7 +62,8 @@
       }
       cursor = lo;
       live = [];
-      accepted = [];
+      nextSpawnMs = 0;
+      nextScrollRow = 0;
       recent.clear();
       lastTime = now;
       resetPending = false;
@@ -73,19 +75,23 @@
       const rows = Math.max(0, Math.floor((h * area - 8) / rowH));
       const allRows = Math.max(0, Math.floor((h - 16) / rowH));
       const ts = performance.now();
-      accepted = accepted.filter(t => t > ts - 1000);
+      const interval = Number.isFinite(rates[density]) ? Math.max(1000 / rates[density], 7500 / caps[density]) : 50;
+      while (cursor < comments.length && comments[cursor].time < now - 1.5) cursor++;
+      if (ts < nextSpawnMs || live.length >= caps[density]) return;
       for (const [key,time] of recent) if (time < now - 3) recent.delete(key);
       ctx.font = 'bold ' + px + 'px "PingFang SC","Microsoft YaHei",sans-serif';
-      while (cursor < comments.length && comments[cursor].time <= now) {
-        const c = comments[cursor++];
-        if (c.time < lastTime - 0.2 || live.length >= caps[density] || accepted.length >= rates[density]) continue;
+      let attempts = 0;
+      while (cursor < comments.length && comments[cursor].time <= now && attempts++ < 64) {
+        const c = comments[cursor];
+        if (!c.text.trim()) { cursor++; continue; }
         const key = c.text.trim().replace(/\s+/g,' ');
-        if (recent.has(key)) continue;
+        if (recent.has(key)) { cursor++; continue; }
         const tw = ctx.measureText(c.text).width + 8;
-        const baseSpeed = 100 + Math.min(160, tw * 0.12);
+        const baseSpeed = Math.max(30, w / 7);
         const rowCount = scroll(c.mode) ? rows : Math.min(4, allRows);
         let y;
-        for (let row = 0; row < rowCount; row++) {
+        for (let offset = 0; offset < rowCount; offset++) {
+          const row = scroll(c.mode) ? (nextScrollRow + offset) % rowCount : offset;
           const candidate = c.mode === 4 ? h - 8 - (row + 1) * rowH : 8 + row * rowH;
           const blocked = live.some(it => {
             if (Math.abs(it.y - candidate) >= rowH) return false;
@@ -94,13 +100,20 @@
             const remaining = Math.max(0, it.x + it.w + 20);
             return gap < 16 || (baseSpeed > it.baseSpeed && gap - (baseSpeed - it.baseSpeed) * remaining / it.baseSpeed < 16);
           });
-          if (!blocked) { y = candidate; break; }
+          if (!blocked) {
+            y = candidate;
+            if (scroll(c.mode)) nextScrollRow = (row + 1) % rowCount;
+            break;
+          }
         }
-        if (y === undefined) continue;
+        if (rowCount === 0) { cursor++; continue; }
+        if (y === undefined) return;
+        cursor++;
         live.push({text:c.text, color:colorCss(c.color), mode:c.mode,
           x:scroll(c.mode) ? w + 8 : (w - tw) / 2, y, w:tw, baseSpeed, remaining:4.2});
-        if (Number.isFinite(rates[density])) accepted.push(ts);
+        nextSpawnMs = ts + interval;
         recent.set(key, now);
+        return;
       }
     }
 

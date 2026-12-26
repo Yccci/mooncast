@@ -92,7 +92,8 @@ export function DanmakuOverlay({
     if (!ctx) return;
     let raf = 0;
     let lastTs = performance.now();
-    let accepted: number[] = [];
+    let nextSpawnMs = 0;
+    let nextScrollRow = 0;
     const recent = new Map<string, number>();
     let layout = '';
     let wasEnabled = false;
@@ -123,13 +124,14 @@ export function DanmakuOverlay({
       }
       cursorRef.current = lo;
       itemsRef.current = [];
-      accepted = [];
+      nextSpawnMs = 0;
+      nextScrollRow = 0;
       recent.clear();
       lastTimeRef.current = nowSec;
       resetRef.current = false;
     };
 
-    const spawn = (nowSec: number, lastSec: number, ts: number) => {
+    const spawn = (nowSec: number, ts: number) => {
       const list = sortedRef.current;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
@@ -139,20 +141,24 @@ export function DanmakuOverlay({
       const rowH = fontPx + 8;
       const rows = Math.max(0, Math.floor((h * st.area - 8) / rowH));
       const allRows = Math.max(0, Math.floor((h - 16) / rowH));
-      accepted = accepted.filter(t => t > ts - 1000);
+      const interval = Number.isFinite(preset.rate) ? Math.max(1000 / preset.rate, 7500 / preset.max) : 50;
+      while (cursorRef.current < list.length && list[cursorRef.current].time < nowSec - 1.5) cursorRef.current++;
+      if (ts < nextSpawnMs || itemsRef.current.length >= preset.max) return;
       for (const [key, time] of recent) if (time < nowSec - 3) recent.delete(key);
       ctx.font = `bold ${fontPx}px "PingFang SC","Microsoft YaHei",sans-serif`;
-      while (cursorRef.current < list.length && list[cursorRef.current].time <= nowSec) {
-        const c = list[cursorRef.current++];
-        if (c.time < lastSec - 0.15 || itemsRef.current.length >= preset.max || accepted.length >= preset.rate) continue;
+      let attempts = 0;
+      while (cursorRef.current < list.length && list[cursorRef.current].time <= nowSec && attempts++ < 64) {
+        const c = list[cursorRef.current];
+        if (!c.text.trim()) { cursorRef.current++; continue; }
         const key = c.text.trim().replace(/\s+/g, ' ');
-        if (recent.has(key)) continue;
+        if (recent.has(key)) { cursorRef.current++; continue; }
         const textW = Math.ceil(ctx.measureText(c.text).width) + 8;
         const mode = modeOf(c.mode);
-        const baseSpeed = 90 + Math.min(140, textW * 0.12);
+        const baseSpeed = Math.max(30, w / 7);
         const rowCount = mode === 'scroll' ? rows : Math.min(4, allRows);
         let y: number | undefined;
-        for (let row = 0; row < rowCount; row++) {
+        for (let offset = 0; offset < rowCount; offset++) {
+          const row = mode === 'scroll' ? (nextScrollRow + offset) % rowCount : offset;
           const candidate = mode === 'bottom' ? h - 8 - (row + 1) * rowH : 8 + row * rowH;
           if (noticeRef.current && Math.abs(candidate - 8) < rowH) continue;
           const blocked = itemsRef.current.some(it => {
@@ -162,13 +168,20 @@ export function DanmakuOverlay({
             const remaining = Math.max(0, it.x + it.w + 20);
             return gap < 16 || (baseSpeed > it.baseSpeed && gap - (baseSpeed - it.baseSpeed) * remaining / it.baseSpeed < 16);
           });
-          if (!blocked) { y = candidate; break; }
+          if (!blocked) {
+            y = candidate;
+            if (mode === 'scroll') nextScrollRow = (row + 1) % rowCount;
+            break;
+          }
         }
-        if (y === undefined) continue;
+        if (rowCount === 0) { cursorRef.current++; continue; }
+        if (y === undefined) return;
+        cursorRef.current++;
         itemsRef.current.push({text:c.text, color:colorToCss(c.color), mode,
           x:mode === 'scroll' ? w + 8 : (w - textW) / 2, y, w:textW, baseSpeed, remaining:4.2});
-        if (Number.isFinite(preset.rate)) accepted.push(ts);
+        nextSpawnMs = ts + interval;
         recent.set(key, nowSec);
+        return;
       }
     };
 
@@ -214,7 +227,7 @@ export function DanmakuOverlay({
         }
         const activeNotice = noticeRef.current;
         if (!activeNotice || (activeNotice.x !== null && activeNotice.x < w - 12)) {
-          spawn(nowSec, lastTimeRef.current, ts);
+          spawn(nowSec, ts);
         } else {
           const list = sortedRef.current;
           while (cursorRef.current < list.length && list[cursorRef.current].time <= nowSec) cursorRef.current++;

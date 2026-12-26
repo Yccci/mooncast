@@ -60,7 +60,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var openingText: String? = null
     private var openingX = Float.NaN
     private var openingWidth = 0f
-    private val accepted = ArrayDeque<Long>()
+    private var nextSpawnMs = 0L
+    private var nextScrollRow = 0
     private val recent = HashMap<String, Double>()
     private val densityMax = intArrayOf(5, 12, 20, 40, Int.MAX_VALUE)
     private val densityRate = intArrayOf(1, 3, 5, 10, Int.MAX_VALUE)
@@ -160,7 +161,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
         cursor = lo
         live.clear()
-        accepted.clear()
+        nextSpawnMs = 0L
+        nextScrollRow = 0
         recent.clear()
         lastTime = now
         resetPending = false
@@ -234,18 +236,26 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val allRows = max(0, ((height - 16f) / rowH).toInt())
         val cap = densityMax[style.density]
         val rate = densityRate[style.density]
-        while (accepted.isNotEmpty() && accepted.first() <= nowMs - 1000L) accepted.removeFirst()
+        // Smooth pacing: both the per-second rate and the live cap constrain the interval.
+        // The cursor is also a bounded-time pending queue; never replay a large backlog.
+        val intervalMs = if (rate == Int.MAX_VALUE) 50L else
+            max((1000.0 / rate).toLong(), (7500.0 / cap).toLong())
+        while (cursor < comments.size && comments[cursor].time < playbackTime - 1.5) cursor++
+        if (nowMs < nextSpawnMs || live.size >= cap) return
         recent.entries.removeAll { it.value < playbackTime - 3.0 }
-        while (cursor < comments.size && comments[cursor].time <= playbackTime) {
-            val c = comments[cursor++]
-            if (c.time < lastTime - 0.2 || live.size >= cap || accepted.size >= rate) continue
+        var attempts = 0
+        while (cursor < comments.size && comments[cursor].time <= playbackTime && attempts++ < 64) {
+            val c = comments[cursor]
+            if (c.text.isBlank()) { cursor++; continue }
             val key = c.text.trim().replace(Regex("\\s+"), " ")
-            if (recent.containsKey(key)) continue
+            if (recent.containsKey(key)) { cursor++; continue }
             val textW = textPaint.measureText(c.text) + 8f
-            val speed = 180f + min(240f, textW * 0.15f)
+            // Constant screen-relative speed prevents a synchronized wave of long-lived tracks on 4K.
+            val speed = max(60f, width / 7f)
             val count = if (scroll(c.mode)) rows else min(4, allRows)
             var y: Float? = null
-            for (row in 0 until count) {
+            for (offset in 0 until count) {
+                val row = if (scroll(c.mode)) (nextScrollRow + offset) % count else offset
                 val candidate = if (c.mode == 4) height - 8f - (row + 1) * rowH else 8f + row * rowH
                 if (openingText != null && abs(candidate - 8f) < rowH) continue
                 val blocked = live.any { item ->
@@ -257,14 +267,21 @@ class DanmakuOverlayView @JvmOverloads constructor(
                         gap < 16f || (speed > item.baseSpeed && gap - (speed - item.baseSpeed) * remaining / item.baseSpeed < 16f)
                     }
                 }
-                if (!blocked) { y = candidate; break }
+                if (!blocked) {
+                    y = candidate
+                    if (scroll(c.mode)) nextScrollRow = (row + 1) % count
+                    break
+                }
             }
-            val targetY = y ?: continue
+            if (count == 0) { cursor++; continue }
+            val targetY = y ?: return
+            cursor++
             live.add(Live(c.text, rgb(c.color), c.mode,
                 if (scroll(c.mode)) width + 8f else (width - textW) / 2f,
                 targetY, textW, speed, 4.2f))
-            if (rate != Int.MAX_VALUE) accepted.addLast(nowMs)
+            nextSpawnMs = nowMs + intervalMs
             recent[key] = playbackTime
+            return
         }
     }
 
