@@ -121,7 +121,7 @@ type tierConfig struct {
 }
 
 var defaultTierConfigs = map[rateTier]tierConfig{
-	tierHome:   {ratePerSec: 2.0, burst: 5},   // 首页豆瓣榜单/分类（防狂刷首页）
+	tierHome:   {ratePerSec: 3.0, burst: 16},  // 首页豆瓣榜单/分类（防狂刷首页）
 	tierSearch: {ratePerSec: 0.5, burst: 3},   // 搜片接口（慢阻塞重IO，单IP独立计数）
 	tierAuth:   {ratePerSec: 0.5, burst: 5},   // 登录/注册/验证码敏感接口
 	tierHeavy:  {ratePerSec: 2.0, burst: 6},   // 分享解析/刮削/开房/追更执行

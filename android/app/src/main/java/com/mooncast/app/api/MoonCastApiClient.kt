@@ -15,7 +15,12 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-class ApiException(val statusCode: Int, val errCode: String, message: String) : Exception(message)
+class ApiException(
+    val statusCode: Int,
+    val errCode: String,
+    message: String,
+    val retryAfterSec: Int = 0
+) : Exception(message)
 
 /**
  * 月映 REST 封装。所有接口统一包在 `{"code":0,"data":...}` 中。
@@ -759,7 +764,24 @@ class MoonCastApiClient(
         body: JSONObject? = null,
         timeoutSeconds: Long? = null
     ): Any? {
-        return requestJsonWithCookies(method, path, body, timeoutSeconds).first
+        return try {
+            requestJsonWithCookies(method, path, body, timeoutSeconds).first
+        } catch (e: ApiException) {
+            val retryAfter = shortDoubanRetryAfter(method, path, e) ?: throw e
+            Thread.sleep(retryAfter * 1000L)
+            requestJsonWithCookies(method, path, body, timeoutSeconds).first
+        }
+    }
+
+    private fun shortDoubanRetryAfter(method: String, path: String, error: ApiException): Int? {
+        if (!method.equals("GET", ignoreCase = true) || error.statusCode != 429) return null
+        val clean = path.substringBefore('?')
+        if (clean != "/api/v1/douban/home" && clean != "/api/v1/douban/category") return null
+        val retryAfter = if (error.retryAfterSec > 0) error.retryAfterSec else 0
+        val message = error.message.orEmpty()
+        if (retryAfter !in 1..2) return null
+        if (message.contains("临时限制") || message.contains("60 秒")) return null
+        return retryAfter
     }
 
     private fun requestJsonWithCookies(
@@ -816,8 +838,11 @@ class MoonCastApiClient(
                 val errCode = nonBlankJsonString(parsed, "errCode") ?: fallbackCode
                 val msg = nonBlankJsonString(parsed, "message")
                     ?: "请求失败 (${resp.code})"
+                val retryAfter = parsed?.optInt("retry_after", 0)?.takeIf { it > 0 }
+                    ?: resp.header("Retry-After")?.trim()?.toIntOrNull()
+                    ?: 0
                 DiagnosticLog.e("api", "$method ${DiagnosticLog.redact(path)} fail $errCode $msg")
-                throw ApiException(resp.code, errCode, msg)
+                throw ApiException(resp.code, errCode, msg, retryAfter)
             }
             val dataVal = parsed?.opt("data")
             return (dataVal ?: parsed) to setCookies

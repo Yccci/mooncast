@@ -5,14 +5,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import com.mooncast.app.api.ApiException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -40,7 +39,8 @@ object TvTitleIndex {
         "tv_domestic", "tv_american", "tv_japanese", "tv_korean", "tv_documentary"
     )
     private const val QUICK_PAGES = 2
-    private const val MAX_PARALLEL = 3
+    /** 与首页档 3 次/秒对齐，两次分类请求至少隔这么久。 */
+    private const val MIN_CATEGORY_GAP_MS = 350L
     /** 补全时从第 3 页接着翻，避免重复抓预热已经拿到的两页。 */
     private val DEEP_EXTRA_PAGES = 3..4
 
@@ -65,6 +65,7 @@ object TvTitleIndex {
 
     private var primeJob: Job? = null
     private var expandJob: Job? = null
+    @Volatile private var lastCategoryAtMs = 0L
 
     val isPrimed: Boolean get() = primed
     val isDeep: Boolean get() = deep
@@ -174,7 +175,7 @@ object TvTitleIndex {
                 .getOrDefault(emptyList())
                 .filter { it.isNotBlank() }
                 .ifEmpty { QUICK_TABS + DEEP_TABS }
-            // 12 个榜单 × 2 页 ≈ 500 条片名；并发压到 3，别把服务端限流触发出来
+            // 全榜多页补全仍保留；逐条拉取并间隔 350ms，避免把首页档打满。
             val more = fetchItems(services, allTabs, DEEP_EXTRA_PAGES) +
                 fetchItems(services, allTabs.filterNot { it in QUICK_TABS }, 1..2)
             mergeItems(more)
@@ -187,18 +188,50 @@ object TvTitleIndex {
         services: TvServices,
         tabs: List<String>,
         pages: IntRange
-    ): List<com.mooncast.app.api.DoubanItem> = coroutineScope {
-        val gate = Semaphore(MAX_PARALLEL)
-        tabs.flatMap { tab ->
-            pages.map { page ->
-                async {
-                    gate.withPermit {
-                        runCatching { services.api.doubanCategory(tab, page) }
-                            .getOrDefault(emptyList())
-                    }
-                }
+    ): List<com.mooncast.app.api.DoubanItem> {
+        val out = ArrayList<com.mooncast.app.api.DoubanItem>()
+        for (tab in tabs) {
+            for (page in pages) {
+                out += fetchCategoryPage(services, tab, page)
             }
-        }.awaitAll().flatten()
+        }
+        return out
+    }
+
+    private suspend fun paceCategoryCall() {
+        val last = lastCategoryAtMs
+        if (last > 0L) {
+            val wait = last + MIN_CATEGORY_GAP_MS - System.currentTimeMillis()
+            if (wait > 0L) delay(wait)
+        }
+    }
+
+    private suspend fun fetchCategoryPage(
+        services: TvServices,
+        tab: String,
+        page: Int
+    ): List<com.mooncast.app.api.DoubanItem> {
+        paceCategoryCall()
+        lastCategoryAtMs = System.currentTimeMillis()
+        return try {
+            services.api.doubanCategory(tab, page)
+        } catch (first: Exception) {
+            val retryAfter = shortCategoryRetryAfter(first) ?: return emptyList()
+            delay(retryAfter * 1000L)
+            paceCategoryCall()
+            lastCategoryAtMs = System.currentTimeMillis()
+            runCatching { services.api.doubanCategory(tab, page) }.getOrDefault(emptyList())
+        }
+    }
+
+    private fun shortCategoryRetryAfter(error: Exception): Int? {
+        val api = error as? ApiException ?: return null
+        if (api.statusCode != 429) return null
+        val retryAfter = if (api.retryAfterSec > 0) api.retryAfterSec else 0
+        val message = api.message.orEmpty()
+        if (retryAfter !in 1..2) return null
+        if (message.contains("临时限制") || message.contains("60 秒")) return null
+        return retryAfter
     }
 
     private suspend fun fetchPersonal(services: TvServices): List<String> = coroutineScope {
