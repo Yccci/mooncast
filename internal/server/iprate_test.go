@@ -92,9 +92,13 @@ func TestIPRateLimiterTiersSearchIsolationAndAutoBan(t *testing.T) {
 	rel3()
 	relOther()
 
-	// 3. 首页 /api/v1/douban/home 突发桶 5，第 6 次（哪怕伪造左侧 XFF）触发 429
-	for i := 0; i < 5; i++ {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/douban/home", nil)
+	// 3. 首页 /api/v1/douban/home 与 /category 共用突发桶 16，第 17 次（哪怕伪造左侧 XFF）触发 429
+	for i := 0; i < 16; i++ {
+		path := "/api/v1/douban/home"
+		if i%2 == 1 {
+			path = "/api/v1/douban/category"
+		}
+		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.RemoteAddr = "127.0.0.1:10001"
 		req.Header.Set("X-Forwarded-For", "116.162.0.150")
 		rec := httptest.NewRecorder()
@@ -103,13 +107,13 @@ func TestIPRateLimiterTiersSearchIsolationAndAutoBan(t *testing.T) {
 			t.Fatalf("home burst #%d expected 200, got %d", i+1, rec.Code)
 		}
 	}
-	req6 := httptest.NewRequest(http.MethodGet, "/api/v1/douban/home", nil)
-	req6.RemoteAddr = "127.0.0.1:10002"
-	req6.Header.Set("X-Forwarded-For", "9.9.9.9, 116.162.0.150")
-	rec6 := httptest.NewRecorder()
-	handler.ServeHTTP(rec6, req6)
-	if rec6.Code != http.StatusTooManyRequests {
-		t.Fatalf("home request #6 expected 429, got %d", rec6.Code)
+	req17 := httptest.NewRequest(http.MethodGet, "/api/v1/douban/category", nil)
+	req17.RemoteAddr = "127.0.0.1:10002"
+	req17.Header.Set("X-Forwarded-For", "9.9.9.9, 116.162.0.150")
+	rec17 := httptest.NewRecorder()
+	handler.ServeHTTP(rec17, req17)
+	if rec17.Code != http.StatusTooManyRequests {
+		t.Fatalf("home request #17 expected 429, got %d", rec17.Code)
 	}
 
 	// 4. 播放解析接口 /api/v1/play/fid 较宽松（突发桶 30）

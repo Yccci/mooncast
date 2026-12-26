@@ -58,16 +58,46 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
+function isDoubanListPath(path: string): boolean {
+  return path === '/api/v1/douban/home' || path.startsWith('/api/v1/douban/category?') || path === '/api/v1/douban/category';
+}
+
+function shortDoubanRetryAfter(path: string, method: string, status: number, json: any, retryAfterHeader: string | null): number | null {
+  if (method !== 'GET' || !isDoubanListPath(path) || status !== 429) return null;
+  const fromJson = Number(json?.retry_after);
+  const fromHeader = Number(retryAfterHeader);
+  const retryAfter = Number.isFinite(fromJson) && fromJson > 0
+    ? fromJson
+    : Number.isFinite(fromHeader) && fromHeader > 0
+      ? fromHeader
+      : 0;
+  const message = String(json?.message || '');
+  if (retryAfter < 1 || retryAfter > 2) return null;
+  if (message.includes('临时限制') || message.includes('60 秒')) return null;
+  return retryAfter;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: 'include',
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-  });
-  const json = await res.json().catch(() => null);
+  const method = (init?.method || 'GET').toUpperCase();
+  const send = async () => {
+    const res = await fetch(path, {
+      credentials: 'include',
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers || {}),
+      },
+    });
+    const json = await res.json().catch(() => null);
+    return { res, json };
+  };
+
+  let { res, json } = await send();
+  const retryAfter = shortDoubanRetryAfter(path, method, res.status, json, res.headers.get('Retry-After'));
+  if (retryAfter != null) {
+    await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000));
+    ({ res, json } = await send());
+  }
   return decodeResponse<T>(path, res.status, json);
 }
 
