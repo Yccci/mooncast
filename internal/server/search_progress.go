@@ -8,7 +8,7 @@ import (
 	"mooncast/internal/pansou"
 )
 
-// Only the opt-in TV request streams. The ordinary JSON endpoint is unchanged.
+// Only opt-in clients stream. The ordinary JSON endpoint is unchanged.
 // Errors after streaming starts carry their original HTTP status in the final event.
 type searchProgressStream struct {
 	http.ResponseWriter

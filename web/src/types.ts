@@ -184,6 +184,14 @@ export interface SearchStats {
   filtered_noise?: number;
 }
 
+export interface SearchProgress {
+  stage: 'search' | 'check' | 'organize';
+  total: number;
+  checked: number;
+  valid: number;
+  invalid: number;
+}
+
 export interface SearchOutput {
   items: SearchItem[];
   stats: SearchStats;

@@ -16,7 +16,7 @@ import {
 import { api, ApiError, formatBytes } from '../api';
 import { useViewport } from '../hooks/useViewport';
 import { copyToClipboard } from '../utils/clipboard';
-import type { NavTab, PrepareResponse, SearchItem, SearchStats, ShareFileItem, UserMe } from '../types';
+import type { NavTab, PrepareResponse, SearchItem, SearchProgress, SearchStats, ShareFileItem, UserMe } from '../types';
 import { MacButton } from './MacControls';
 import { PanTypeBadge } from './PanTypeBadge';
 import { ShareFileBrowser, type ShareFolderContext } from './ShareFileBrowser';
@@ -413,7 +413,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [query, setQuery] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
   const [searching, setSearching] = useState(false);
-  const [searchStage, setSearchStage] = useState<0 | 1 | 2>(0);
+  const [searchProgress, setSearchProgress] = useState<SearchProgress | null>(null);
+  const searchStage = searchProgress?.stage === 'organize' ? 2 : searchProgress?.stage === 'check' ? 1 : 0;
+  const progressText = SEARCH_STAGE_STEPS[searchStage].text;
+  const progressDetail = searchProgress && searchProgress.stage !== 'search'
+    ? `候选 ${searchProgress.total} · 已检查 ${searchProgress.checked} · 有效 ${searchProgress.valid} · 过滤 ${searchProgress.invalid}`
+    : '';
   const [autoFilling, setAutoFilling] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -610,6 +615,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       abortCtrlRef.current = null;
     }
     loadingMoreLockRef.current = false;
+    setSearchProgress(null);
     setAutoFilling(false);
     setLoadingMore(false);
   }, []);
@@ -671,19 +677,11 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     };
   }, [cancelActiveSearch]);
 
-  useEffect(() => {
-    if (!searching || items.length > 0) {
-      setSearchStage(0);
-      return;
+  const reportProgress = useCallback((seq: number, ctrl: AbortController) => (progress: SearchProgress) => {
+    if (seq === searchSeqRef.current && !ctrl.signal.aborted && abortCtrlRef.current === ctrl) {
+      setSearchProgress(progress);
     }
-    setSearchStage(0);
-    const t1 = window.setTimeout(() => setSearchStage(1), 1400);
-    const t2 = window.setTimeout(() => setSearchStage(2), 2800);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [searching, items.length]);
+  }, []);
 
   useEffect(() => {
     if (focusSearchSignal > 0 && typeof window !== 'undefined' && window.innerWidth >= 768) {
@@ -734,11 +732,13 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
         const ctrl = new AbortController();
         abortCtrlRef.current = ctrl;
+        setSearchProgress(null);
         try {
           const res = await api.search(kw, false, {
             cursor,
             limit: SEARCH_PAGE_LIMIT,
             signal: ctrl.signal,
+            onProgress: reportProgress(seq, ctrl),
           });
           if (seq !== searchSeqRef.current || ctrl.signal.aborted) return;
 
@@ -768,7 +768,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         }
       }, AUTO_FILL_DELAY_MS);
     },
-    []
+    [reportProgress]
   );
 
   const guestSearchBlocked = !user.authenticated && user.guest_search_enabled === false;
@@ -815,6 +815,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           cursor: 0,
           limit: SEARCH_PAGE_LIMIT,
           signal: ctrl.signal,
+          onProgress: reportProgress(seq, ctrl),
         });
         if (seq !== searchSeqRef.current || ctrl.signal.aborted) return;
 
@@ -849,7 +850,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         }
       }
     },
-    [cancelActiveSearch, guestSearchBlocked, onNotify, onOpenAuth, recordHistory, scheduleAutoFill]
+    [cancelActiveSearch, guestSearchBlocked, onNotify, onOpenAuth, recordHistory, scheduleAutoFill, reportProgress]
   );
 
   const loadMore = useCallback(async () => {
@@ -863,12 +864,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     abortCtrlRef.current = ctrl;
     loadingMoreLockRef.current = true;
     setLoadingMore(true);
+    setSearchProgress(null);
 
     try {
       const res = await api.search(kw, false, {
         cursor,
         limit: SEARCH_PAGE_LIMIT,
         signal: ctrl.signal,
+        onProgress: reportProgress(seq, ctrl),
       });
       if (seq !== searchSeqRef.current || ctrl.signal.aborted) return;
 
@@ -895,7 +898,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         setLoadingMore(false);
       }
     }
-  }, [autoFilling, hasMore, onNotify, searching]);
+  }, [autoFilling, hasMore, onNotify, searching, reportProgress]);
 
   useEffect(() => {
     if (
@@ -1271,7 +1274,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </span>
                   {autoFilling && (
                     <span className="hidden sm:inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
-                      <Loader2 className="w-3 h-3 animate-spin" /> 搜索中…
+                      <Loader2 className="w-3 h-3 animate-spin" /> {progressText}
                     </span>
                   )}
                   <MacButton size="sm" onClick={() => runSearch(query, true)} disabled={searching}>
@@ -1285,7 +1288,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
                 <div className="flex sm:hidden w-full items-center gap-2 px-2 text-[12px] text-[var(--text-secondary)]" aria-live="polite">
                   <span>{items.length} 个片源</span>
-                  {autoFilling && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> 搜索中…</span>}
+                  {autoFilling && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> {progressText}</span>}
                 </div>
               </div>
 
@@ -1349,9 +1352,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               </AnimatePresence>
             </div>
 
-            {searching && items.length === 0 && (
+            {(searching || autoFilling) && items.length === 0 && (
               <div className="space-y-3">
-                <div className="bento-card rounded-2xl p-4 sm:px-5 sm:py-4 space-y-3">
+                <div className="bento-card rounded-2xl p-4 sm:px-5 sm:py-4 space-y-3" role="status" aria-live="polite">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="relative flex h-2.5 w-2.5 shrink-0">
@@ -1360,7 +1363,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       </span>
                       <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
                       <span className="text-[13px] sm:text-[13.5px] font-medium text-[var(--text-primary)] truncate">
-                        {SEARCH_STAGE_STEPS[searchStage].text}
+                        {progressText}
                       </span>
                     </div>
 
@@ -1395,10 +1398,11 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="relative h-1.5 w-full rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                  {progressDetail && <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">{progressDetail}</p>}
+                  <div className="relative h-1.5 w-full rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] overflow-hidden" aria-label="已完成阶段">
                     <div
                       className="absolute inset-y-0 left-0 rounded-full bg-[#2563EB]/25 transition-[width] duration-700 ease-out"
-                      style={{ width: searchStage === 0 ? '34%' : searchStage === 1 ? '68%' : '92%' }}
+                      style={{ width: `${searchStage * 100 / 3}%` }}
                     />
                     <div className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-gradient-to-r from-transparent via-[#3B82F6] to-sky-400 search-flow-bar" />
                   </div>
@@ -1428,13 +1432,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
-
-            {!searching && autoFilling && items.length === 0 && (
-              <div className="bento-card rounded-3xl py-16 flex flex-col items-center justify-center gap-2.5 text-[14px] text-[var(--text-secondary)]">
-                <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
-                <span>正在搜索更多片源…</span>
               </div>
             )}
 
@@ -1513,12 +1510,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 {autoFilling ? (
                   <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full subtle-chip border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)]">
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />
-                    <span>正在搜索更多片源…</span>
+                    <span>{progressText}{progressDetail ? ` · ${progressDetail}` : ''}</span>
                   </div>
                 ) : loadingMore ? (
                   <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full subtle-chip border border-[var(--border-hairline)] text-[12.5px] text-[var(--text-secondary)] shadow-sm">
                     <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
-                    <span>加载中…</span>
+                    <span>{progressText}{progressDetail ? ` · ${progressDetail}` : ''}</span>
                   </div>
                 ) : hasMore ? (
                   <MacButton variant="secondary" size="sm" onClick={() => loadMore()}>

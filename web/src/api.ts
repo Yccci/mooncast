@@ -26,6 +26,7 @@ import type {
   QuarkProfile,
   QuarkTVStatus,
   SearchOutput,
+  SearchProgress,
   SettingsResponse,
   SkipMark,
   SubtitleBinding,
@@ -38,6 +39,7 @@ import type {
   UserMe,
   WatchHistoryItem,
 } from './types';
+import { readSearchProgressResponse } from './utils/searchProgress';
 
 export class ApiError extends Error {
   status: number;
@@ -66,15 +68,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   const json = await res.json().catch(() => null);
-  if (!res.ok) {
-    if (res.status === 401 && onUnauthorized && !path.includes('/auth/login') && !path.includes('/auth/register')) {
+  return decodeResponse<T>(path, res.status, json);
+}
+
+function decodeResponse<T>(path: string, status: number, json: any): T {
+  if (status < 200 || status >= 300) {
+    if (status === 401 && onUnauthorized && !path.includes('/auth/login') && !path.includes('/auth/register')) {
       onUnauthorized();
     }
     const errCode =
-      json?.err_code || json?.errCode || (res.status === 410 ? 'share_invalid' : undefined);
+      json?.err_code || json?.errCode || json?.error || (status === 410 ? 'share_invalid' : undefined);
     const fallbackMsg =
-      res.status === 410 ? '该夸克分享链接已失效或被取消' : `请求失败 (${res.status})`;
-    throw new ApiError(res.status, json?.message || fallbackMsg, errCode, json ?? undefined);
+      status === 410 ? '该夸克分享链接已失效或被取消' : `请求失败 (${status})`;
+    throw new ApiError(status, json?.message || fallbackMsg, errCode, json ?? undefined);
   }
   return (json?.data ?? json) as T;
 }
@@ -144,14 +150,21 @@ export const api = {
   search: (
     kw: string,
     refresh = false,
-    opts?: { cursor?: number; limit?: number; signal?: AbortSignal }
+    opts?: { cursor?: number; limit?: number; signal?: AbortSignal; onProgress?: (progress: SearchProgress) => void }
   ) => {
     const cursor = opts?.cursor ?? 0;
     const limit = opts?.limit ?? 20;
-    return request<SearchOutput>(
-      `/api/v1/search?kw=${encodeURIComponent(kw)}&refresh=${refresh ? '1' : '0'}&cursor=${cursor}&limit=${limit}`,
-      opts?.signal ? { signal: opts.signal } : undefined
-    );
+    const path = `/api/v1/search?kw=${encodeURIComponent(kw)}&refresh=${refresh ? '1' : '0'}&cursor=${cursor}&limit=${limit}`;
+    if (!opts?.onProgress) return request<SearchOutput>(path, { signal: opts?.signal });
+    return (async () => {
+      const res = await fetch(path + '&progress=1', {
+        credentials: 'include',
+        headers: { Accept: 'application/x-ndjson, application/json' },
+        signal: opts.signal,
+      });
+      const result = await readSearchProgressResponse(res, opts.onProgress!, opts.signal);
+      return decodeResponse<SearchOutput>(path, result.status, result.response);
+    })();
   },
 
   inspectShare: (share_url: string, share_pwd = '') =>
