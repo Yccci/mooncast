@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 pub const FALLBACK_SUB_URL: &str =
     "https://gitee.com/yueguang145/mooncast-endpoints/raw/master/endpoints.json";
@@ -87,6 +88,19 @@ pub struct DesktopPrefs {
     pub last_update_check_ms: i64,
     pub ignored_version_code: i64,
     pub local_log_enabled: bool,
+    pub subtitle_memory: HashMap<String, SubtitleMemory>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct SubtitleMemory {
+    pub off: bool,
+    pub subtitle_fid: String,
+    pub subtitle_name: String,
+}
+
+pub fn subtitle_memory_key(media_key: &str, video_fid: &str) -> String {
+    format!("{}::{}", media_key.trim(), video_fid.trim())
 }
 
 impl Default for DesktopPrefs {
@@ -114,6 +128,7 @@ impl Default for DesktopPrefs {
             last_update_check_ms: 0,
             ignored_version_code: 0,
             local_log_enabled: true,
+            subtitle_memory: HashMap::new(),
         }
     }
 }

@@ -256,6 +256,37 @@ class MoonCastApiClient(
         parseCloudSubtitles(arr)
     }
 
+    suspend fun getSubtitleBinding(mediaKey: String, videoFid: String): SubtitleBinding? =
+        withContext(Dispatchers.IO) {
+            if (mediaKey.isBlank() || prefs.authToken.isBlank()) return@withContext null
+            val path = "/api/v1/subtitle-binding?media_key=${encode(mediaKey)}&video_fid=${encode(videoFid)}"
+            val obj = requestJson("GET", path) as? JSONObject ?: return@withContext null
+            SubtitleBinding(
+                mediaKey = obj.optString("media_key", mediaKey),
+                videoFid = obj.optString("video_fid", videoFid),
+                subtitleFid = obj.optString("subtitle_fid", ""),
+                subtitleName = obj.optString("subtitle_name", ""),
+                source = obj.optString("source", "")
+            )
+        }
+
+    suspend fun saveSubtitleBinding(
+        mediaKey: String,
+        videoFid: String,
+        subtitleFid: String,
+        subtitleName: String,
+        source: String
+    ) = withContext(Dispatchers.IO) {
+        if (mediaKey.isBlank() || videoFid.isBlank() || prefs.authToken.isBlank()) return@withContext
+        val body = JSONObject()
+            .put("media_key", mediaKey)
+            .put("video_fid", videoFid)
+            .put("subtitle_fid", subtitleFid)
+            .put("subtitle_name", subtitleName)
+            .put("source", source)
+        runCatching { requestJson("PUT", "/api/v1/subtitle-binding", body) }
+    }
+
     suspend fun search(kw: String, cursor: Int = 0, limit: Int = 20, refresh: Boolean = false): List<SearchItem> =
         withContext(Dispatchers.IO) {
             val obj = requestJson(

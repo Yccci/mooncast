@@ -160,6 +160,8 @@ function buildNativePlayerPayload(input: TheaterInput): NativePlayerPayload {
       (input.mediaKey.startsWith('share:') ? input.mediaKey.slice(6) : undefined),
     sharePwd: input.session?.share_pwd || input.sharePwd || undefined,
     serverOrigin: window.location.origin,
+    preferredSubtitleFid: input.preferredSubtitleFid,
+    preferredSubtitleName: input.preferredSubtitleName,
   };
 }
 

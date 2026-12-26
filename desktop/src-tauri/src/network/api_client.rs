@@ -443,6 +443,58 @@ impl MoonCastApiClient {
         Ok(())
     }
 
+    pub async fn get_subtitle_binding(
+        &self,
+        media_key: &str,
+        video_fid: &str,
+        override_origin: Option<&str>,
+        override_token: Option<&str>,
+    ) -> Result<Value, String> {
+        let base = self.effective_base_url(override_origin);
+        if base.is_empty() {
+            return Err("未配置月映服务器地址".to_string());
+        }
+        let path = format!(
+            "/api/v1/subtitle-binding?media_key={}&video_fid={}",
+            encode_uri_component(media_key),
+            encode_uri_component(video_fid)
+        );
+        self.request_json("GET", &base, &path, None, override_token)
+            .await
+    }
+
+    pub async fn save_subtitle_binding(
+        &self,
+        media_key: &str,
+        video_fid: &str,
+        subtitle_fid: &str,
+        subtitle_name: &str,
+        source: &str,
+        override_origin: Option<&str>,
+        override_token: Option<&str>,
+    ) -> Result<(), String> {
+        let base = self.effective_base_url(override_origin);
+        if base.is_empty() {
+            return Err("未配置月映服务器地址".to_string());
+        }
+        let body = json!({
+            "media_key": media_key,
+            "video_fid": video_fid,
+            "subtitle_fid": subtitle_fid,
+            "subtitle_name": subtitle_name,
+            "source": source,
+        });
+        self.request_json(
+            "PUT",
+            &base,
+            "/api/v1/subtitle-binding",
+            Some(body),
+            override_token,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn search_online_subtitles(
         &self,
         kw: &str,

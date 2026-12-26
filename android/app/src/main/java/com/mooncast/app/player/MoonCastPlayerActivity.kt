@@ -171,8 +171,15 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var decoderFallbackToSoftTried = false
     private var pendingSeekMs: Long = 0L
     private var appliedAutoAudioPref = false
+    private var appliedAutoSubPref = false
+    private var subtitleBindingLoaded = false
+    private var subtitleMemoryOff = false
+    private var subtitleFromSavedMemory = false
+    private var subtitlePreferredFid: String? = null
+    private var subtitlePreferredName: String? = null
     private var pendingSelectTrack: TrackItem? = null
 
+    private val cloudSubs = mutableListOf<CloudSubtitle>()
     private val externalSubs = mutableListOf<ExternalSubSource>()
     private var currentTracks: List<TrackItem> = emptyList()
 
@@ -277,7 +284,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         currentEpisodeName = episodeList.getOrNull(currentIndex)?.episodeName
             ?: episodeList.getOrNull(currentIndex)?.title.orEmpty()
         pendingSeekMs = (launchArgs.resumeSec * 1000.0).toLong().coerceAtLeast(0L)
-        externalSubs += launchArgs.subtitles.map { subToExternal(it) }
+        cloudSubs += launchArgs.subtitles
+        externalSubs += cloudSubs.map { subToExternal(it) }
 
         setContentView(R.layout.activity_mooncast_player)
         videoContainer = findViewById(R.id.video_container)
@@ -471,6 +479,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         created.setLooping(looping)
         engine = created
         appliedAutoAudioPref = false
+        appliedAutoSubPref = false
         applyWindowColorMode(created.kernel)
         hud?.bind(created, this)
         wrapEngineListener(created)
@@ -508,6 +517,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     }
                 }
                 maybeApplyAudioPreference(tracks)
+                maybeApplySubtitlePreference(tracks)
             }
 
             override fun onPlayerError(message: String, fault: PlaybackFault) {
@@ -814,6 +824,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         dvAutoSwitched = false
         pendingSelectTrack = null
         appliedAutoAudioPref = false
+        appliedAutoSubPref = false
+        subtitleBindingLoaded = false
         retriedCurrentStream = false
         decoderFallbackToMpvTried = false
         decoderFallbackToSoftTried = false
@@ -900,10 +912,20 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                             )
                         }
                     }
-                    prep.subtitles.forEach { sub ->
-                        val extSub = subToExternal(sub)
-                        if (externalSubs.none { it.url == extSub.url }) {
-                            externalSubs += extSub
+                    if (isExplicitSwitch && prep.subtitles.isNotEmpty()) {
+                        cloudSubs.clear()
+                        cloudSubs.addAll(prep.subtitles)
+                        externalSubs.clear()
+                        externalSubs.addAll(cloudSubs.map { subToExternal(it) })
+                    } else {
+                        prep.subtitles.forEach { sub ->
+                            val extSub = subToExternal(sub)
+                            if (cloudSubs.none { it.fid == sub.fid && it.url == sub.url } &&
+                                externalSubs.none { it.url == extSub.url }
+                            ) {
+                                cloudSubs += sub
+                                externalSubs += extSub
+                            }
                         }
                     }
                     info = prep.play
@@ -927,7 +949,12 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     runCatching { api.getLibrarySubtitles(launchArgs.mediaItemId) }
                         .onFailure { if (it is CancellationException) throw it }
                         .getOrNull()
-                        ?.forEach { externalSubs += subToExternal(it) }
+                        ?.forEach { sub ->
+                            if (cloudSubs.none { it.fid == sub.fid && it.fileName == sub.fileName }) {
+                                cloudSubs += sub
+                            }
+                            externalSubs += subToExternal(sub)
+                        }
                 }
                 resolvedInfo
             }
@@ -1034,6 +1061,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         streamLoadJob?.cancel()
         val gen = ++streamLoadGen
         streamLoadJob = lifecycleScope.launch {
+            appliedAutoSubPref = false
+            loadSubtitleMemory()
             if (url.contains("/api/v1/stream/original/", ignoreCase = true)) {
                 DiagnosticLog.e("play", "blocked NAS original proxy ${DiagnosticLog.redact(url)}")
                 Toast.makeText(this@MoonCastPlayerActivity, "原画禁止走 NAS 代理", Toast.LENGTH_LONG).show()
@@ -1204,9 +1233,175 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     override fun onManualTrackSelected(track: TrackItem) {
+        if (track.kind == TrackKind.TEXT) {
+            appliedAutoSubPref = true
+            persistSubtitleChoice(track)
+            return
+        }
         if (track.kind != TrackKind.AUDIO) return
         appliedAutoAudioPref = true
         prefs.setAudioTrackMemory(audioMemoryKey(), AudioTrackPolicy.remember(track))
+    }
+
+    private fun subtitleVideoFid(): String =
+        currentFid.ifBlank { playInfo?.fileId.orEmpty() }.ifBlank { launchArgs.fid }
+
+    private fun subtitleVideoFileName(): String =
+        playInfo?.fileName?.ifBlank { null }
+            ?: episodeList.getOrNull(currentIndex)?.fileName
+            ?: currentEpisodeName
+
+    private suspend fun loadSubtitleMemory() {
+        subtitleMemoryOff = false
+        subtitleFromSavedMemory = false
+        subtitlePreferredFid = null
+        subtitlePreferredName = null
+        val videoFid = subtitleVideoFid()
+        val mediaKey = launchArgs.mediaKey
+        val initialVideo = videoFid == launchArgs.fid || currentIndex == launchArgs.currentIndex
+        if (initialVideo && (launchArgs.preferredSubtitleFid.isNotBlank() || launchArgs.preferredSubtitleName.isNotBlank())) {
+            subtitlePreferredFid = launchArgs.preferredSubtitleFid.takeIf { it.isNotBlank() }
+            subtitlePreferredName = launchArgs.preferredSubtitleName.takeIf { it.isNotBlank() }
+            subtitleBindingLoaded = true
+            return
+        }
+
+        val raw = prefs.getSubtitleMemory(mediaKey, videoFid)
+        if (raw == "off") {
+            subtitleMemoryOff = true
+            subtitleFromSavedMemory = true
+        } else if (raw.isNotBlank()) {
+            runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { obj ->
+                val fid = obj.optString("subtitle_fid", "")
+                val name = obj.optString("subtitle_name", "")
+                if (fid == "off" || name == "off") {
+                    subtitleMemoryOff = true
+                    subtitleFromSavedMemory = true
+                } else {
+                    subtitlePreferredFid = fid.takeIf { it.isNotBlank() }
+                    subtitlePreferredName = name.takeIf { it.isNotBlank() }
+                    subtitleFromSavedMemory = subtitlePreferredFid != null || subtitlePreferredName != null
+                }
+            }
+        }
+
+        if (prefs.authToken.isNotBlank() && mediaKey.isNotBlank()) {
+            val binding = runCatching { api.getSubtitleBinding(mediaKey, videoFid) }.getOrNull()
+            if (binding != null) {
+                if (binding.subtitleFid == "off" || binding.subtitleName == "off") {
+                    subtitleMemoryOff = true
+                    subtitleFromSavedMemory = true
+                    subtitlePreferredFid = null
+                    subtitlePreferredName = null
+                } else if (binding.subtitleFid.isNotBlank() || binding.subtitleName.isNotBlank()) {
+                    subtitleMemoryOff = false
+                    subtitleFromSavedMemory = true
+                    subtitlePreferredFid = binding.subtitleFid.takeIf { it.isNotBlank() }
+                    subtitlePreferredName = binding.subtitleName.takeIf { it.isNotBlank() }
+                }
+            }
+        }
+        subtitleBindingLoaded = true
+        maybeApplySubtitlePreference(currentTracks)
+    }
+
+    private fun persistSubtitleChoice(track: TrackItem?) {
+        val videoFid = subtitleVideoFid()
+        val mediaKey = launchArgs.mediaKey
+        if (videoFid.isBlank()) return
+        val off = track == null || track.id == com.mooncast.player.track.TrackManager.OFF_TRACK_ID
+        val matched = if (off) null else cloudSubs.firstOrNull { sub ->
+            SubtitlePicker.matchesTrack(track?.displayName.orEmpty(), candidateOf(sub)) ||
+                SubtitlePicker.matchesTrack(track?.rawLabel.orEmpty(), candidateOf(sub))
+        }
+        val subFid = if (off) "off" else matched?.fid?.ifBlank { track?.displayName.orEmpty() }.orEmpty()
+        val subName = if (off) "off" else matched?.fileName?.ifBlank { track?.displayName.orEmpty() }.orEmpty()
+        val stored = if (off) "off" else org.json.JSONObject()
+            .put("subtitle_fid", subFid)
+            .put("subtitle_name", subName)
+            .put("source", "quark")
+            .toString()
+        prefs.setSubtitleMemory(mediaKey, videoFid, stored)
+        if (prefs.authToken.isNotBlank() && mediaKey.isNotBlank()) {
+            lifecycleScope.launch {
+                api.saveSubtitleBinding(mediaKey, videoFid, subFid, subName, if (off) "off" else "quark")
+            }
+        }
+    }
+
+    private fun persistPickedSubtitle(picked: CloudSubtitle?) {
+        val videoFid = subtitleVideoFid()
+        val mediaKey = launchArgs.mediaKey
+        if (videoFid.isBlank()) return
+        val off = picked == null
+        val subFid = if (off) "off" else picked?.fid.orEmpty()
+        val subName = if (off) "off" else picked?.fileName.orEmpty()
+        val stored = if (off) "off" else org.json.JSONObject()
+            .put("subtitle_fid", subFid)
+            .put("subtitle_name", subName)
+            .put("source", "quark")
+            .toString()
+        prefs.setSubtitleMemory(mediaKey, videoFid, stored)
+        if (prefs.authToken.isNotBlank() && mediaKey.isNotBlank()) {
+            lifecycleScope.launch {
+                api.saveSubtitleBinding(mediaKey, videoFid, subFid, subName, if (off) "off" else "quark")
+            }
+        }
+    }
+
+    private fun candidateOf(sub: CloudSubtitle) = SubtitlePicker.Candidate(
+        id = sub.fid.ifBlank { sub.fileName },
+        label = sub.fileName.ifBlank { sub.fid },
+        fid = sub.fid
+    )
+
+    private fun maybeApplySubtitlePreference(tracks: List<TrackItem>) {
+        if (appliedAutoSubPref || !subtitleBindingLoaded) return
+        if (pendingSelectTrack?.kind == TrackKind.TEXT) return
+        if (cloudSubs.isEmpty()) return
+        val textTracks = tracks.filter { it.kind == TrackKind.TEXT }
+        if (textTracks.isEmpty()) return
+        val sidecarTracks = textTracks.filter { track ->
+            cloudSubs.any { sub ->
+                SubtitlePicker.matchesTrack(track.displayName, candidateOf(sub)) ||
+                    SubtitlePicker.matchesTrack(track.rawLabel, candidateOf(sub))
+            }
+        }
+        if (sidecarTracks.isEmpty()) return
+
+        if (subtitleMemoryOff) {
+            appliedAutoSubPref = true
+            engine?.selectTrack(com.mooncast.player.track.TrackManager.offSubtitleTrack(selected = true))
+            return
+        }
+
+        val picked = SubtitlePicker.pickBestSubtitle(
+            cloudSubs.map { candidateOf(it) },
+            subtitleVideoFileName(),
+            SubtitlePicker.Options(
+                preferredFid = subtitlePreferredFid,
+                preferredName = subtitlePreferredName,
+                isSingleMovie = episodeList.size <= 1
+            )
+        )
+        if (picked == null) {
+            appliedAutoSubPref = true
+            engine?.selectTrack(com.mooncast.player.track.TrackManager.offSubtitleTrack(selected = true))
+            if (!subtitleFromSavedMemory) persistPickedSubtitle(null)
+            return
+        }
+        val match = sidecarTracks.firstOrNull { track ->
+            SubtitlePicker.matchesTrack(track.displayName, picked) ||
+                SubtitlePicker.matchesTrack(track.rawLabel, picked)
+        } ?: return
+        appliedAutoSubPref = true
+        if (!match.selected) {
+            engine?.selectTrack(match)
+        }
+        if (!subtitleFromSavedMemory) {
+            cloudSubs.firstOrNull { it.fid == picked.fid && it.fileName == picked.label }
+                ?.let { persistPickedSubtitle(it) }
+        }
     }
 
     private fun persistPlayerPrefs() {
@@ -1799,6 +1994,17 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }.onSuccess { extSub ->
                 externalSubs += extSub
                 engine?.addExternalSubtitle(extSub)
+                persistSubtitleChoice(
+                    TrackItem(
+                        id = extSub.title,
+                        kind = TrackKind.TEXT,
+                        groupIndex = -1,
+                        trackIndex = -1,
+                        displayName = extSub.title,
+                        rawLabel = extSub.title,
+                        selected = true
+                    )
+                )
                 Toast.makeText(
                     this@MoonCastPlayerActivity,
                     "已挂载外挂字幕：${extSub.title}",

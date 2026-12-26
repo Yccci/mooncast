@@ -4,6 +4,7 @@ pub mod models;
 pub mod mpv_ipc;
 pub mod mpv_process;
 pub mod redirect_resolver;
+pub mod subtitle_pick;
 
 pub use coordinator::PlaybackSessionCoordinator;
 pub use local_proxy::{LocalMultiThreadProxy, ProxyTarget};

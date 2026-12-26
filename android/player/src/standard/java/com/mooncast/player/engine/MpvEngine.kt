@@ -403,7 +403,7 @@ class MpvEngine(
             paused = false
             externalSubs.forEach { addSubInternal(it, autoSelect = false) }
             if (externalSubs.isNotEmpty()) {
-                addSubInternal(externalSubs.last(), autoSelect = true)
+                instance.setPropertyString("sid", "no")
             }
             applyRuntimeOptions(instance)
         } catch (t: Throwable) {
