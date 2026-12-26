@@ -1,7 +1,6 @@
 package com.mooncast.app.tv.widget
 
 import android.animation.ValueAnimator
-import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
@@ -17,9 +16,8 @@ import android.view.ViewTreeObserver
 import android.widget.ImageView
 import com.mooncast.app.R
 
-/** 使用已经解码的封面局部给页面上沿着色。低内存设备、快速滚动时跳过。 */
+/** 使用已经解码的封面局部给页面上沿着色。快速滚动时等待焦点停稳。 */
 class TvWallBackdrop(context: Context, attrs: AttributeSet?) : View(context, attrs) {
-    private val enabledOnDevice = context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == false
     private val wash = Paint(Paint.FILTER_BITMAP_FLAG)
     private val veil = Paint()
     private val transform = Matrix()
@@ -48,7 +46,7 @@ class TvWallBackdrop(context: Context, attrs: AttributeSet?) : View(context, att
     private fun schedule() {
         removeCallbacks(resolve)
         retries = 0
-        if (enabledOnDevice && isShown && windowVisibility == VISIBLE) postDelayed(resolve, 240L)
+        if (isShown && windowVisibility == VISIBLE) postDelayed(resolve, 240L)
     }
 
     private fun fadeTo(next: Bitmap?) {
@@ -105,10 +103,8 @@ class TvWallBackdrop(context: Context, attrs: AttributeSet?) : View(context, att
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (enabledOnDevice) {
-            viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
-            schedule()
-        }
+        viewTreeObserver.addOnGlobalFocusChangeListener(focusListener)
+        schedule()
     }
 
     private fun resetBackdrop() {
@@ -126,7 +122,7 @@ class TvWallBackdrop(context: Context, attrs: AttributeSet?) : View(context, att
     }
 
     override fun onDetachedFromWindow() {
-        if (enabledOnDevice && viewTreeObserver.isAlive) {
+        if (viewTreeObserver.isAlive) {
             viewTreeObserver.removeOnGlobalFocusChangeListener(focusListener)
         }
         resetBackdrop()
