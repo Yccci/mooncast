@@ -1,5 +1,6 @@
 package com.mooncast.app.tv.adapter
 
+import coil.dispose
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -37,8 +38,7 @@ class TvPosterAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context).inflate(layoutRes, parent, false)
-        // 海报只做轻微放大：网格本身开了裁剪，倍数一大描边就会被行/列边缘切掉。
-        // 焦点主要靠白玉描边渐显 + 标题提亮表示（和 MarcoMovie 的海报卡一个逻辑）。
+        // 缩放限制在卡片内边距附近，避免遮挡相邻海报。
         (view as? TvFocusCard)?.let {
             it.focusScaleX = POSTER_FOCUS_SCALE
             it.focusScaleY = POSTER_FOCUS_SCALE
@@ -48,7 +48,25 @@ class TvPosterAdapter(
         val holder = Holder(view)
         // 封面圆角：低版本没有 XML 的 clipToOutline 属性，统一在代码里开启
         holder.image.clipToOutline = true
+        val discovery = layoutRes == R.layout.item_tv_discovery_poster
+        val lift = META_LIFT_DP * view.resources.displayMetrics.density
+        (view as? TvFocusCard)?.onFocusProgress = { p ->
+            holder.title.setTextColor(TvColor.lerp(TITLE_IDLE, TITLE_FOCUSED, p))
+            holder.meta.alpha = if (discovery) p else 0.86f + 0.14f * p
+            holder.meta.translationY = lift * (1f - p)
+            holder.badge.alpha = 0.9f + 0.1f * p
+        }
+        view.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
+        }
         return holder
+    }
+
+    override fun onViewRecycled(holder: Holder) {
+        holder.image.dispose()
+        holder.image.setImageDrawable(null)
+        super.onViewRecycled(holder)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -66,24 +84,16 @@ class TvPosterAdapter(
             holder.rating.visibility = View.VISIBLE
             holder.rating.text = ratingPrefix + rating
         }
-        val badge = item.badge.trim()
+        val badge = item.badge.trim().takeUnless { it == item.subtitle || it == item.title }.orEmpty()
         if (badge.isBlank()) {
             holder.badge.visibility = View.GONE
         } else {
             holder.badge.visibility = View.VISIBLE
             holder.badge.text = badge
         }
-        // 焦点联动：片名由灰转白、角标提亮、副标题轻轻上浮（MarcoMovie 的海报卡就是这么做的）
-        (holder.itemView as? TvFocusCard)?.onFocusProgress = { p ->
-            holder.title.setTextColor(TvColor.lerp(TITLE_IDLE, TITLE_FOCUSED, p))
-            holder.meta.alpha = if (layoutRes == R.layout.item_tv_discovery_poster) 1f else 0.74f + 0.26f * p
-            holder.badge.alpha = 0.82f + 0.18f * p
-            holder.meta.translationY = if (layoutRes == R.layout.item_tv_discovery_poster) 0f else -META_LIFT_DP * p * holder.meta.resources.displayMetrics.density
-        }
-        holder.itemView.setOnClickListener {
-            val pos = holder.bindingAdapterPosition
-            if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
-        }
+        holder.itemView.contentDescription = listOf(item.title, item.subtitle, badge, rating.takeIf { it.isNotBlank() }?.let { "评分 $it" }.orEmpty())
+            .filter { it.isNotBlank() }.joinToString("，")
+        (holder.itemView as? TvFocusCard)?.refreshFocusProgress()
     }
 
     class Holder(view: View) : RecyclerView.ViewHolder(view) {
@@ -97,7 +107,7 @@ class TvPosterAdapter(
     private companion object {
         /** 海报在网格里只放大 3%：再多就会被网格的裁剪切掉描边 */
         const val POSTER_FOCUS_SCALE = 1.03f
-        const val TITLE_IDLE = 0xFF949FB0.toInt()
+        const val TITLE_IDLE = 0xFFCBD3DF.toInt()
         const val TITLE_FOCUSED = 0xFFF5F5F7.toInt()
         const val META_LIFT_DP = 3f
     }

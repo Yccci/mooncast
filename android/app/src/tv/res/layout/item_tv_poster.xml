@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Marco 风海报卡：无缝封面 + 左上评分角标 + 右上更新角标 + 下方两行文字 -->
+<!-- 左上评分、右下更新信息，避免长角标覆盖评分。 -->
 <com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="@dimen/tv_poster_width"
@@ -46,7 +46,8 @@
                 android:id="@+id/poster_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="end|top"
+                android:layout_gravity="end|bottom"
+                android:maxEms="8"
                 android:layout_margin="@dimen/tv_card_inner_gap"
                 android:background="@drawable/bg_tv_badge_quality"
                 android:ellipsize="end"
@@ -70,6 +71,8 @@
             android:layout_marginTop="@dimen/tv_small_gap"
             android:ellipsize="end"
             android:maxLines="1"
+            android:includeFontPadding="false"
+            android:textStyle="bold"
             android:textColor="@color/tv_text"
             android:textSize="@dimen/tv_card_title_size"
             tools:text="影片标题" />

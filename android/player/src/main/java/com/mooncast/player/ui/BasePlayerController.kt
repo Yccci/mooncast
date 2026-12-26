@@ -102,8 +102,41 @@ abstract class BasePlayerController(
     private var lastSpeedBytesPerSec: Long = 0L
     private var lastForwardSec: Double = 0.0
 
+    protected open val tvControls = false
+    private var foreground = true
+    private var deferredInfo: MediaInfoSnapshot? = null
+    private var lastTvInfo: MediaInfoSnapshot? = null
+    protected fun invalidateProgressTime() {
+        lastPositionSecond = -1L
+    }
+
+    private var lastPositionSecond = -1L
+    private var lastDurationSecond = -1L
+
+    private fun updatesAllowed() = engine != null && (!tvControls || (foreground && hudVisible))
+
+    private fun syncUpdates() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(clockTick)
+        if (!updatesAllowed()) return
+        deferredInfo?.let { applyMediaInfo(it) }
+        deferredInfo = null
+        lastPositionSecond = -1L
+        lastDurationSecond = -1L
+        tick.run()
+        clockTick.run()
+    }
+
+    fun setHostStarted(started: Boolean) {
+        if (!tvControls || foreground == started) return
+        foreground = started
+        syncUpdates()
+        if (started && hudVisible) scheduleHide() else handler.removeCallbacks(hideHud)
+    }
+
     private val tick = object : Runnable {
         override fun run() {
+            if (!updatesAllowed()) return
             refreshProgress()
             handler.postDelayed(this, 500)
         }
@@ -111,7 +144,11 @@ abstract class BasePlayerController(
 
     private val clockTick = object : Runnable {
         override fun run() {
-            txtClock?.text = currentClock()
+            if (!updatesAllowed()) return
+            txtClock?.let { clock ->
+                val time = currentClock()
+                if (clock.text.toString() != time) clock.text = time
+            }
             handler.postDelayed(this, 15_000)
         }
     }
@@ -158,11 +195,20 @@ abstract class BasePlayerController(
         }
 
         override fun onMediaInfo(info: MediaInfoSnapshot) {
+            if (tvControls) {
+                if (info == lastTvInfo) return
+                lastTvInfo = info
+                if (!updatesAllowed()) {
+                    deferredInfo = info
+                    return
+                }
+            }
             applyMediaInfo(info)
         }
 
         override fun onNetworkSpeed(bytesPerSec: Long) {
             lastSpeedBytesPerSec = bytesPerSec
+            if (tvControls && (!foreground || txtNetSpeed?.isVisible != true)) return
             val spd = formatSpeed(bytesPerSec)
             val pct = engine?.getBufferPercent() ?: 100
             txtNetSpeed?.text = if (pct in 1..99) "正在缓冲 $pct% · $spd" else spd
@@ -174,16 +220,15 @@ abstract class BasePlayerController(
         this.engine = engine
         this.callbacks = callbacks
         engine.listener = engineListener
-        txtClock?.text = currentClock()
+        deferredInfo = null
+        lastTvInfo = null
         refreshActionLabels()
-        refreshProgress()
-        handler.removeCallbacks(tick)
-        handler.post(tick)
-        handler.removeCallbacks(clockTick)
-        handler.post(clockTick)
-        runCatching { activity.unregisterReceiver(batteryReceiver) }
-        runCatching {
-            activity.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        syncUpdates()
+        if (!tvControls) {
+            runCatching { activity.unregisterReceiver(batteryReceiver) }
+            runCatching {
+                activity.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            }
         }
         scheduleHide()
     }
@@ -227,17 +272,32 @@ abstract class BasePlayerController(
     fun isLocked(): Boolean = locked
 
     fun setHudVisible(visible: Boolean) {
-        if (locked && visible.not()) {
-            // 锁屏后只留解锁按钮，由子类处理。
-        }
+        val changed = hudVisible != visible
         hudVisible = visible
-        val vis = if (visible && !locked) View.VISIBLE else View.GONE
+        val vis = when {
+            visible && !locked -> View.VISIBLE
+            tvControls -> View.INVISIBLE
+            else -> View.GONE
+        }
         controlTop?.visibility = vis
         controlCenter?.visibility = vis
         controlBottom?.visibility = vis
         controlRight?.visibility = vis
         if (!visible || locked) {
             telemetryCard?.visibility = View.GONE
+        }
+        if (tvControls && changed) {
+            syncUpdates()
+            if (visible) {
+                controlBottom?.let { bar ->
+                    bar.animate().cancel()
+                    bar.translationY = 8f * bar.resources.displayMetrics.density
+                    bar.animate().translationY(0f).setDuration(140L).start()
+                }
+            } else {
+                controlBottom?.animate()?.cancel()
+                handler.removeCallbacks(hideHud)
+            }
         }
         if (visible) scheduleHide()
     }
@@ -248,7 +308,9 @@ abstract class BasePlayerController(
 
     open fun release() {
         handler.removeCallbacksAndMessages(null)
-        runCatching { activity.unregisterReceiver(batteryReceiver) }
+        deferredInfo = null
+        lastTvInfo = null
+        if (!tvControls) runCatching { activity.unregisterReceiver(batteryReceiver) }
         if (engine?.listener === engineListener) {
             engine?.listener = null
         }
@@ -258,7 +320,9 @@ abstract class BasePlayerController(
 
     protected fun scheduleHide() {
         handler.removeCallbacks(hideHud)
-        handler.postDelayed(hideHud, PlayerConfig.HUD_AUTO_HIDE_MS)
+        if (!tvControls || (foreground && hudVisible && !seeking && canAutoHideHud())) {
+            handler.postDelayed(hideHud, PlayerConfig.HUD_AUTO_HIDE_MS)
+        }
     }
 
     protected fun refreshProgress() {
@@ -267,12 +331,22 @@ abstract class BasePlayerController(
         val duration = player.getDurationMs().coerceAtLeast(0L)
         val position = player.getCurrentPositionMs().coerceAtLeast(0L)
         val buffered = player.getBufferedPositionMs().coerceAtLeast(position)
-        txtPosition?.text = formatTime(position)
-        txtDuration?.text = formatTime(duration)
+        if (!tvControls || lastPositionSecond != position / 1000L) {
+            txtPosition?.text = formatTime(position)
+            lastPositionSecond = position / 1000L
+        }
+        if (!tvControls || lastDurationSecond != duration / 1000L) {
+            txtDuration?.text = formatTime(duration)
+            lastDurationSecond = duration / 1000L
+        }
         if (duration > 0) {
             seekBar?.progress = ((position * 1000L) / duration).toInt().coerceIn(0, 1000)
             seekBar?.secondaryProgress = ((buffered * 1000L) / duration).toInt().coerceIn(0, 1000)
+        } else if (tvControls) {
+            seekBar?.progress = 0
+            seekBar?.secondaryProgress = 0
         }
+        if (tvControls) return
         lastForwardSec = ((buffered - position).coerceAtLeast(0L)) / 1000.0
         txtTmBuffer?.text = String.format(Locale.US, "前向缓冲：%.1f s", lastForwardSec)
         val info = player.getMediaInfo()
@@ -323,6 +397,7 @@ abstract class BasePlayerController(
         btnKernel?.text = info.kernel.ifBlank { engine?.kernel?.label }
         btnDecode?.text = info.decodeMode.ifBlank { engine?.getDecodeMode()?.label }
 
+        if (tvControls) return
         updateTelemetryPillText(info)
 
         val containerTag = info.container.ifBlank { "STREAM" }.uppercase(Locale.US)
@@ -385,6 +460,7 @@ abstract class BasePlayerController(
 
     protected fun onSeekStop(progress: Int) {
         seeking = false
+        lastPositionSecond = -1L
         val duration = engine?.getDurationMs() ?: 0L
         engine?.seekTo(duration * progress / 1000L)
         scheduleHide()

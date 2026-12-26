@@ -1,21 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 分类胶囊（Marco 风）：常态深灰实心，选中半透明白，获焦纯白底深字 -->
+<!-- 白色代表遥控焦点，蓝色标记已选项。 -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:state_selected="true">
+        <shape>
+            <solid android:color="#FFFFFFFF" />
+            <stroke android:width="2dp" android:color="#FF74B7FF" />
+            <corners android:radius="999dp" />
+        </shape>
+    </item>
     <item android:state_focused="true">
-        <shape android:shape="rectangle">
-            <solid android:color="@color/tv_white" />
+        <shape>
+            <solid android:color="#FFF4F7FC" />
             <corners android:radius="999dp" />
         </shape>
     </item>
     <item android:state_selected="true">
-        <shape android:shape="rectangle">
-            <solid android:color="#33FFFFFF" />
+        <shape>
+            <solid android:color="#FF214672" />
+            <stroke android:width="1dp" android:color="#FF679FE0" />
             <corners android:radius="999dp" />
         </shape>
     </item>
     <item>
-        <shape android:shape="rectangle">
-            <solid android:color="#E61A1C20" />
+        <shape>
+            <solid android:color="#E619222F" />
             <corners android:radius="999dp" />
         </shape>
     </item>

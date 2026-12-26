@@ -96,7 +96,10 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                 // Stay on the current page. Only Back from its navigation
                 // button exits the main screen.
                 if (tabsReady && !isInsideRail(currentFocus ?: fragmentHost)) {
-                    if (activeTab == TvRail.TAB_HOME) home.focusTop()
+                    if (activeTab == TvRail.TAB_HOME) home.leaveContent()
+                    if (activeTab == TvRail.TAB_LIBRARY) library.leaveContent()
+                    railItems[activeTab].requestFocus()
+                } else if (tabsReady && !railItems[activeTab].hasFocus()) {
                     railItems[activeTab].requestFocus()
                 } else {
                     finish()
@@ -321,17 +324,13 @@ class TvMainActivity : AppCompatActivity(), TvHost {
     /** 导航栏：左右循环切换项，下键进入内容区，中间键选中。 */
     private fun bindRail() {
         railItems.forEachIndexed { index, item ->
-            item.setOnClickListener { selectRail(index) }
+            item.setOnClickListener { activateRail(index) }
             item.setOnFocusChangeListener { v, hasFocus ->
                 v.animate()
                     .scaleX(if (hasFocus) 1.04f else 1f)
                     .scaleY(if (hasFocus) 1.04f else 1f)
                     .setDuration(120L)
                     .start()
-                if (hasFocus && tabsReady && !externalPageOpen && !changingContent && index != activeTab &&
-                    index in listOf(TvRail.TAB_HOME, TvRail.TAB_LIBRARY, TvRail.TAB_HISTORY)) {
-                    selectRail(index)
-                }
             }
             item.setOnKeyListener { _, keyCode, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
@@ -345,11 +344,11 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        enterContent()
+                        if (event.repeatCount == 0) activateRail(index)
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        selectRail(index)
+                        if (event.repeatCount == 0) activateRail(index)
                         true
                     }
                     else -> false
@@ -362,8 +361,12 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         if (!tabsReady || externalPageOpen) return
         val target = TvRail.adjacentTab(index, direction)
         railItems[target].requestFocus()
-        if (target != activeTab) selectRail(target)
-        if (!externalPageOpen) railItems[target].requestFocus()
+    }
+    // 左右只移动焦点。确认或下键才切页，经过搜索和设置时不会启动 Activity。
+    private fun activateRail(index: Int) {
+        if (!tabsReady || externalPageOpen || changingContent) return
+        selectRail(index)
+        if (index == activeTab) enterContent()
     }
 
     private fun selectRail(index: Int) {
@@ -382,9 +385,10 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         railItems.forEachIndexed { i, item -> item.isSelected = i == index }
     }
 
-    /** 把焦点交给内容区的第一个可聚焦项（Hero / 筛选栏 / 历史刷新）。 */
+    /** 优先回到上次离开的内容位置。 */
     private fun enterContent() {
-        if (activeTab == TvRail.TAB_HOME && tabsReady && home.focusTop()) return
+        if (activeTab == TvRail.TAB_HOME && tabsReady && home.enterContent()) return
+        if (activeTab == TvRail.TAB_LIBRARY && tabsReady && library.enterContent()) return
         if (activeTab == TvRail.TAB_HISTORY && tabsReady && history.focusTop()) return
         if (!fragmentHost.requestFocus()) {
             fragmentHost.focusSearch(View.FOCUS_FORWARD)?.requestFocus()
@@ -413,6 +417,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                     val next = focused.focusSearch(View.FOCUS_LEFT)
                     if (next == null || next === focused) {
                         val target = railItems.getOrNull(activeTab) ?: railHome
+                        if (activeTab == TvRail.TAB_HOME) home.leaveContent()
+                        if (activeTab == TvRail.TAB_LIBRARY) library.leaveContent()
                         target.requestFocus()
                         return true
                     }

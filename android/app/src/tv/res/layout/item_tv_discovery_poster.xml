@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Discovery-only poster: readable two-line title and year. -->
+<!-- 左上评分、右下更新信息，避免长角标覆盖评分。 -->
 <com.mooncast.app.tv.widget.TvFocusCard xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="@dimen/tv_home_poster_width"
@@ -46,7 +46,8 @@
                 android:id="@+id/poster_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="end|top"
+                android:layout_gravity="end|bottom"
+                android:maxEms="8"
                 android:layout_margin="@dimen/tv_card_inner_gap"
                 android:background="@drawable/bg_tv_badge_quality"
                 android:ellipsize="end"
@@ -65,7 +66,8 @@
                 android:id="@+id/poster_meta"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_gravity="end|bottom"
+                android:layout_gravity="end|top"
+                android:alpha="0"
                 android:layout_margin="@dimen/tv_card_inner_gap"
                 android:background="@drawable/bg_tv_badge_year"
                 android:paddingStart="@dimen/tv_badge_padding_h"

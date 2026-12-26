@@ -57,14 +57,21 @@ class TvHistoryFragment : Fragment() {
             maxColumns = MAX_COLUMNS,
             clipOverflow = true
         )
-        grid.setHasFixedSize(false)
+        grid.itemAnimator = null
         grid.adapter = adapter
+    }
+
+    override fun onDestroyView() {
+        reloadGeneration++
+        pageLoading = false
+        grid.adapter = null
+        super.onDestroyView()
     }
 
     fun focusTop(): Boolean {
         if (view == null || !::grid.isInitialized) return false
         grid.stopScroll()
-        if (adapter.itemCount > 0) grid.setSelectedPosition(0)
+        if (grid.isShown && grid.selectedPosition in 0 until adapter.itemCount) return grid.requestFocus()
         return refreshButton.requestFocus()
     }
 
@@ -87,7 +94,7 @@ class TvHistoryFragment : Fragment() {
     }
 
     fun reload(force: Boolean = false) {
-        if (!isAdded) return
+        if (!isAdded || view == null) return
         if (!force && hasLoaded && adapter.itemCount > 0) return
         val generation = ++reloadGeneration
         pageLoading = true
@@ -135,7 +142,8 @@ class TvHistoryFragment : Fragment() {
             try {
                 val list = host.services.api.listHistory(50, offset)
                 if (generation != reloadGeneration || view == null) return@launch
-                val added = list.filterNot { entry -> historyItems.any { it.id == entry.id } }
+                val seen = historyItems.mapTo(hashSetOf()) { it.id }
+                val added = list.filter { seen.add(it.id) }
                 historyItems = historyItems + added
                 hasMore = list.size == 50 && added.isNotEmpty()
                 adapter.submit(historyItems)

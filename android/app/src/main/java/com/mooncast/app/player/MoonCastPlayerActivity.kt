@@ -146,13 +146,35 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var danmakuStreamStarted = false
     private var danmakuNoticeIssued = false
     private var danmakuPendingNotice: String? = null
+    private var playerStarted = false
+
+    private fun syncDanmakuTick() {
+        uiHandler.removeCallbacks(danmakuTick)
+        if (playerStarted && prefs.danmakuEnabled && danmakuOverlay != null) uiHandler.post(danmakuTick)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        playerStarted = true
+        tvHud?.setHostStarted(true)
+        syncDanmakuTick()
+    }
+
+    override fun onStop() {
+        playerStarted = false
+        uiHandler.removeCallbacks(danmakuTick)
+        tvHud?.cancelKeySeek()
+        tvHud?.setHostStarted(false)
+        super.onStop()
+    }
+
     private val danmakuTick = object : Runnable {
         override fun run() {
             val overlay = danmakuOverlay ?: return
             val eng = engine
             if (eng != null) {
                 val playing = danmakuStreamStarted && eng.isPlaying()
-                if (playing && prefs.danmakuEnabled && !danmakuNoticeIssued) {
+                if (playing && !danmakuNoticeIssued) {
                     danmakuPendingNotice?.let {
                         danmakuNoticeIssued = true
                         danmakuPendingNotice = null
@@ -204,11 +226,13 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         danmakuOverlay = findViewById(R.id.danmaku_overlay)
         applyDanmakuOverlayPrefs()
 
-        inflateHud()
+        if (!BuildConfig.IS_TV) inflateHud()
         val hintName = episodeList.getOrNull(currentIndex)?.fileName
             ?: playInfo?.fileName.orEmpty()
         val kernel = selectPlaybackKernel(hintName, launchArgs.title)
         initEngine(kernel)
+        // 先启动 TV 内核工作线程，主线程并行构建控制层。
+        if (BuildConfig.IS_TV) inflateHud()
         LocalMultiThreadProxy.onSpeed = { bps ->
             runOnUiThread { engine?.listener?.onNetworkSpeed(bps) }
         }
@@ -216,7 +240,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         backfillShareEpisodesIfNeeded()
         loadEpisodeAt(currentIndex, pendingSeekMs, isExplicitSwitch = false)
         startBackgroundJobs()
-        uiHandler.post(danmakuTick)
     }
 
     private fun enterImmersiveMode() {
@@ -286,6 +309,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             val pos = engine?.getCurrentPositionMs() ?: pendingSeekMs
             val looping = engine?.isLooping() ?: false
             val old = engine
+            // 释放旧内核前先停止 HUD 轮询和待提交的遥控跳转。
+            if (old != null) tvHud?.release()
             old?.listener = null
             engine = null
             engineSwitching = true
@@ -640,6 +665,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         startPositionMs: Long,
         isExplicitSwitch: Boolean = false
     ) {
+        tvHud?.cancelKeySeek()
         val previousIndex = currentIndex
         val previousFid = currentFid
         val ep = episodeList.getOrNull(index)
@@ -1259,6 +1285,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             danmakuPendingNotice = null
         }
         danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
+        syncDanmakuTick()
         hud?.setDanmakuLabel(prefs.danmakuEnabled)
         Toast.makeText(
             this,
@@ -1277,6 +1304,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     private fun applyDanmakuOverlayPrefs() {
+        syncDanmakuTick()
         danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
         danmakuOverlay?.setStyle(
             prefs.danmakuFontScale,

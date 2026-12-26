@@ -46,24 +46,27 @@ object TvRail {
         }
         items.forEachIndexed { index, item ->
             item.isSelected = index == activeIndex
-            item.setOnClickListener { switchTo(index) }
+            item.setOnClickListener { if (index == activeIndex) onEnterContent?.invoke() else switchTo(index) }
             item.setOnKeyListener { _, keyCode, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        switchTo(adjacentTab(index, -1))
+                        items[adjacentTab(index, -1)].requestFocus()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        switchTo(adjacentTab(index, 1))
+                        items[adjacentTab(index, 1)].requestFocus()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        if (index == activeIndex) onEnterContent?.invoke() else switchTo(index)
+                        if (event.repeatCount == 0) item.performClick()
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (onEnterContent == null) false else { onEnterContent(); true }
+                        if (index == activeIndex && onEnterContent == null) false else {
+                            if (event.repeatCount == 0) item.performClick()
+                            true
+                        }
                     }
                     else -> false
                 }

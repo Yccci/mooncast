@@ -28,6 +28,9 @@ class TvLibraryFragment : Fragment() {
     private var filterType = "all"
     private var lastLoadedType: String? = null
     private var reloadGeneration = 0
+    private var request: kotlinx.coroutines.Job? = null
+    private var resumeWall = false
+    private val positions = mutableMapOf<String, Int>()
 
     private val adapter = TvPosterAdapter { card ->
         val media = card.payload as? MediaItem ?: return@TvPosterAdapter
@@ -59,23 +62,29 @@ class TvLibraryFragment : Fragment() {
             // 卡片不再放大，裁剪到网格内即可，避免滚动时盖住上方的筛选栏
             clipOverflow = true
         )
+        grid.itemAnimator = null
         grid.adapter = adapter
         highlightFilter()
     }
 
     fun reload(force: Boolean = false) {
-        if (!isAdded) return
+        if (!isAdded || view == null) return
         if (!force && lastLoadedType == filterType && adapter.itemCount > 0) return
         val generation = ++reloadGeneration
         val requestedType = filterType
+        request?.cancel()
         showStatus("正在加载影库…")
-        viewLifecycleOwner.lifecycleScope.launch {
+        request = viewLifecycleOwner.lifecycleScope.launch {
             runCatching { host.services.api.listLibrary(type = requestedType) }
                 .onSuccess { list ->
                     // 快速切换筛选时，丢弃先发出但后返回的旧请求
                     if (!isAdded || generation != reloadGeneration) return@onSuccess
                     lastLoadedType = requestedType
-                    adapter.submit(list.map { it.toPoster() })
+                    adapter.submitList(list.map { it.toPoster() }) {
+                        if (view != null && generation == reloadGeneration && list.isNotEmpty()) {
+                            grid.setSelectedPosition((positions[requestedType] ?: 0).coerceIn(0, list.lastIndex))
+                        }
+                    }
                     if (list.isEmpty()) {
                         showStatus(getString(R.string.tv_library_empty))
                     } else {
@@ -83,16 +92,45 @@ class TvLibraryFragment : Fragment() {
                     }
                 }
                 .onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
                     if (!isAdded || generation != reloadGeneration) return@onFailure
                     adapter.submit(emptyList())
                     showStatus(err.message ?: getString(R.string.tv_retry))
+                    status.isFocusable = true
                     status.setOnClickListener { reload(force = true) }
                 }
         }
     }
 
+    fun leaveContent() {
+        resumeWall = grid.hasFocus()
+        grid.stopScroll()
+    }
+
+    fun enterContent(): Boolean {
+        if (view == null) return false
+        if (status.isShown && status.isFocusable) return status.requestFocus()
+        if (resumeWall && grid.selectedPosition in 0 until adapter.itemCount) return grid.requestFocus()
+        return listOf(filterAll, filterMovie, filterTv).first { it.isSelected }.requestFocus()
+    }
+
+    override fun onDestroyView() {
+        reloadGeneration++
+        request?.cancel()
+        request = null
+        grid.adapter = null
+        super.onDestroyView()
+    }
+
     private fun setFilter(type: String) {
         if (filterType == type) return
+        if (lastLoadedType == filterType && grid.selectedPosition >= 0) {
+            positions[filterType] = grid.selectedPosition
+        }
+        grid.stopScroll()
+        resumeWall = false
+        adapter.submitList(null)
+        lastLoadedType = null
         filterType = type
         highlightFilter()
         reload(force = true)
@@ -105,6 +143,9 @@ class TvLibraryFragment : Fragment() {
     }
 
     private fun showStatus(msg: String) {
+        status.setOnClickListener(null)
+        status.isClickable = false
+        status.isFocusable = false
         status.visibility = View.VISIBLE
         status.text = msg
     }
@@ -120,7 +161,7 @@ class TvLibraryFragment : Fragment() {
         imageUrl = posterPath,
         subtitle = year.takeIf { it.isNotBlank() }.orEmpty(),
         rating = rating,
-        // 集数移到封面右上角角标，和首页豆瓣卡保持一致
+        // 集数移到封面右下角角标，和首页豆瓣卡保持一致
         badge = if (episodeCount > 1) "全 $episodeCount 集" else "",
         payload = this
     )

@@ -1,5 +1,6 @@
 package com.mooncast.app.tv.adapter
 
+import coil.dispose
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -57,6 +58,12 @@ class TvContinueAdapter(
         val holder = Holder(view)
         holder.image.clipToOutline = true
         return holder
+    }
+
+    override fun onViewRecycled(holder: Holder) {
+        holder.image.dispose()
+        holder.image.setImageDrawable(null)
+        super.onViewRecycled(holder)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {

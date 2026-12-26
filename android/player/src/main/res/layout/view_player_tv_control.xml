@@ -36,7 +36,7 @@
                 android:id="@+id/txt_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:ellipsize="marquee"
+                android:ellipsize="end"
                 android:singleLine="true"
                 android:textColor="@color/moon_white"
                 android:textSize="22sp"
@@ -123,7 +123,9 @@
 
             <TextView
                 android:id="@+id/txt_position"
-                android:layout_width="wrap_content"
+                android:layout_width="80sp"
+                android:gravity="center"
+                android:singleLine="true"
                 android:layout_height="wrap_content"
                 android:fontFeatureSettings="tnum"
                 android:text="@string/player_time_placeholder"
@@ -145,7 +147,9 @@
 
             <TextView
                 android:id="@+id/txt_duration"
-                android:layout_width="wrap_content"
+                android:layout_width="80sp"
+                android:gravity="center"
+                android:singleLine="true"
                 android:layout_height="wrap_content"
                 android:fontFeatureSettings="tnum"
                 android:text="@string/player_time_placeholder"

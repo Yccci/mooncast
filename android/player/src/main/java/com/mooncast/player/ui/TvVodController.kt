@@ -53,7 +53,12 @@ class TvVodController(
     private val txtGesture: TextView = root.findViewById(R.id.txt_gesture)
     private val hideGesture = Runnable { txtGesture.isVisible = false }
 
-    private var keyRepeatStartedAt: Long = 0L
+    override val tvControls: Boolean get() = true
+    private var lastPrimary: View? = null
+    private var danmakuDownAt: Long? = null
+    private val preview = TvSeekPreview()
+    private var pendingKey = KeyEvent.KEYCODE_UNKNOWN
+    private val commitSeek = Runnable { finishKeySeek(true) }
 
     /** 焦点是否停在底部操作条（音轨 / 选集 / 清晰度 …）上。 */
     private var actionFocused: Boolean = false
@@ -68,7 +73,7 @@ class TvVodController(
         listOfNotNull(btnKernel?.takeIf { BuildConfig.HAS_MPV }, btnDecode, btnAspect,
             btnRefresh, btnLoop, btnVideo, btnDanmakuSettings)
     }
-    private val actionViews: List<View> get() = primaryViews + advancedViews
+    private val actionViews: List<View> by lazy { primaryViews + advancedViews }
 
     private fun closeSettings() {
         settingsRow.isVisible = false
@@ -117,9 +122,11 @@ class TvVodController(
 
     /** 记录操作条焦点，焦点在操作条上时不抢遥控器方向键与确认键。 */
     private fun bindActionFocus() {
-        val listener = View.OnFocusChangeListener { _, _ ->
-            actionFocused = actionViews.any { it.isFocused }
-            if (actionFocused) setHudVisible(true)
+        val listener = View.OnFocusChangeListener { view, focused ->
+            if (focused && view in primaryViews) lastPrimary = view
+            actionFocused = focused || actionViews.any { it.isFocused }
+            if (focused && !hudVisible) setHudVisible(true)
+            if (!actionFocused && hudVisible) scheduleHide()
         }
         actionViews.forEach { it.setOnFocusChangeListener(listener) }
     }
@@ -169,8 +176,27 @@ class TvVodController(
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) {
             return false
         }
+        val confirm = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+        if (!confirm && event.action == KeyEvent.ACTION_DOWN) danmakuDownAt = null
+        if (confirm && btnDanmaku?.isFocused == true && hudVisible) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) danmakuDownAt = event.eventTime
+            } else {
+                val start = danmakuDownAt
+                danmakuDownAt = null
+                if (!event.isCanceled && start != null) {
+                    if (event.eventTime - start >= android.view.ViewConfiguration.getLongPressTimeout()) {
+                        btnDanmaku.performLongClick()
+                    } else btnDanmaku.performClick()
+                }
+            }
+            return true
+        }
         if (event.action == KeyEvent.ACTION_UP) {
-            keyRepeatStartedAt = 0L
+            if (event.keyCode == pendingKey && preview.target != null) {
+                finishKeySeek(!event.isCanceled)
+                return true
+            }
             // 操作条上的确认键已在下按时直接触发点击，抬起不再交给焦点项，避免重复触发
             if (hudVisible && actionFocused &&
                 (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
@@ -179,6 +205,11 @@ class TvVodController(
             }
             return false
         }
+        if (preview.target != null && event.keyCode != pendingKey) {
+            finishKeySeek(event.keyCode != KeyEvent.KEYCODE_BACK)
+        }
+        if (event.repeatCount > 0 && (event.keyCode == KeyEvent.KEYCODE_BACK ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_MENU)) return true
         // 焦点在底部操作条上时，方向键交给焦点系统、确认键交给按钮自己，
         // 否则左右会被当成快进快退、确认会被当成播放暂停，操作项永远点不动。
         if (hudVisible && actionFocused) {
@@ -250,7 +281,7 @@ class TvVodController(
             KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_MENU -> {
                 setHudVisible(true)
-                btnPlay?.requestFocus()
+                (lastPrimary?.takeIf { it.isShown && it.isEnabled } ?: btnPlay)?.requestFocus()
                 return true
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
@@ -275,17 +306,47 @@ class TvVodController(
         return false
     }
 
+    // 连按期间只更新预览。松键后一次提交，固件漏发抬键时由超时兜底。
     private fun seekByKey(deltaMs: Long, event: KeyEvent) {
+        val player = engine ?: return
+        val duration = player.getDurationMs()
+        val base = preview.target ?: player.getCurrentPositionMs()
+        val target = preview.advance(base, duration, deltaMs, event.repeatCount, event.eventTime) ?: return
         if (!hudVisible) setHudVisible(true)
-        val multiplier = if (event.repeatCount > 0) 3 else 1
-        val target = (engine?.getCurrentPositionMs() ?: 0L) + deltaMs * multiplier
-        engine?.seekTo(target)
-        val sign = if (deltaMs >= 0) "+" else ""
-        txtGesture.text = "$sign${deltaMs * multiplier / 1000}s"
+        if (!seeking) onSeekStart()
+        pendingKey = event.keyCode
+        txtGesture.text = (if (deltaMs > 0) "▶  " else "◀  ") + formatTime(target)
         txtGesture.isVisible = true
+        txtPosition?.text = formatTime(target)
+        if (duration > 0L) seekBar?.progress = (target * 1000L / duration).toInt()
         handler.removeCallbacks(hideGesture)
-        handler.postDelayed(hideGesture, 600)
+        handler.removeCallbacks(commitSeek)
+        handler.postDelayed(commitSeek, if (event.repeatCount == 0) 850L else 350L)
+    }
+
+    private fun finishKeySeek(commit: Boolean) {
+        if (preview.target == null) return
+        val target = preview.finish(commit)
+        handler.removeCallbacks(commitSeek)
+        pendingKey = KeyEvent.KEYCODE_UNKNOWN
+        seeking = false
+        invalidateProgressTime()
+        if (target != null) engine?.seekTo(target)
+        if (commit) handler.postDelayed(hideGesture, 400L) else hideGesture.run()
         scheduleHide()
+    }
+
+    fun cancelKeySeek() {
+        danmakuDownAt = null
+        finishKeySeek(false)
+        handler.removeCallbacks(hideGesture)
+        hideGesture.run()
+    }
+
+    override fun release() {
+        cancelKeySeek()
+        controlBottom?.animate()?.cancel()
+        super.release()
     }
 
     private fun bindClicks() {
