@@ -219,7 +219,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [playErr, setPlayErr] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [proxyTransportEnabled, setProxyTransportEnabled] = useState(false);
+  const [proxyTransportKey, setProxyTransportKey] = useState<string | null>(null);
   const failedQualitiesRef = useRef<Set<string>>(new Set());
   const failedRoutesRef = useRef<Set<string>>(new Set());
   const fallbackPendingRef = useRef(false);
@@ -1085,6 +1085,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     return playData.transcodes?.find(t => t.resolution === selectedRes) || orderedQualities(playData)[0];
   }, [playData, selectedRes]);
 
+  // Scope the selected transport to the exact file/quality. A new episode or
+  // quality must start direct even before the reset effect runs. 115 responses
+  // deliberately have no proxy URL, so they cannot select proxy transport.
+  const transportKey = JSON.stringify([currentFid, selectedRes]);
+  const proxyURL = activeStream
+    ? (isHlsStream(activeStream) ? activeStream.proxy_m3u8_url : activeStream.proxy_url)
+    : playData.original?.proxy_url;
+  const proxyTransportEnabled = playData.proxy_fallback_enabled === true
+    && Boolean(proxyURL) && proxyTransportKey === transportKey;
+  const transportLabel = proxyTransportEnabled ? '服务器代理' : 'CDN 直连';
+  const transportColor = proxyTransportEnabled ? 'text-amber-300' : 'text-emerald-300';
+
   const resetQualityAttempts = useCallback(() => {
     sourceRefreshGeneration.current++;
     refreshedSourceRef.current.clear();
@@ -1101,18 +1113,15 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   }, []);
 
   useEffect(() => {
-    setProxyTransportEnabled(false);
+    setProxyTransportKey(null);
   }, [currentFid, selectedRes]);
 
   const tryProxyFallback = useCallback((reason: string): boolean => {
     if (!playData.proxy_fallback_enabled || proxyTransportEnabled || fallbackPendingRef.current) return false;
-    const proxyURL = isHlsStream(activeStream)
-      ? activeStream?.proxy_m3u8_url
-      : activeStream?.proxy_url || playData.original?.proxy_url;
     if (!proxyURL) return false;
     fallbackPendingRef.current = true;
     rememberPlaybackPosition();
-    setProxyTransportEnabled(true);
+    setProxyTransportKey(transportKey);
     setReloadNonce(n => n + 1);
     playbackNotifyRef.current('CDN 直连恢复失败，已按设置自动切换服务器代理播放');
     void api.reportPlayerLog({
@@ -1121,7 +1130,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       error_message: reason, detail: JSON.stringify({ transport: 'proxy', trigger: 'direct_recovery_exhausted' }),
     }).catch(() => {});
     return true;
-  }, [activeStream, currentFid, playData, proxyTransportEnabled, rememberPlaybackPosition]);
+  }, [activeStream, currentFid, playData, proxyTransportEnabled, proxyURL, transportKey, rememberPlaybackPosition]);
 
   useEffect(() => {
     refreshedSourceRef.current.clear();
@@ -2575,14 +2584,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           return next;
                         })
                       }
-                      aria-label="播放参数"
+                      aria-label={`播放参数，传输方式：${transportLabel}`}
                       aria-expanded={telemetryOpen}
                       title="播放参数 / 诊断"
                       className={`px-2.5 py-1 rounded-full border border-white/15 text-[10px] font-mono text-white/90 inline-flex items-center gap-1.5 shadow-lg cursor-pointer ${
                         isNativeFullscreen ? 'bg-black/80 hover:bg-black/90' : 'bg-black/60 hover:bg-black/75 backdrop-blur-xl'
                       }`}
                     >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                      <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold ${transportColor}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${proxyTransportEnabled ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                        {transportLabel}
+                      </span>
+                      <span className="text-white/40">|</span>
                       <span className="font-semibold">
                         {videoDim.w > 0 && videoDim.h > 0 ? `${videoDim.w}×${videoDim.h}` : activeStream?.label || '直链'}
                       </span>
@@ -2612,7 +2625,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                             <span>{activeStream?.format?.toUpperCase() || playData.container?.toUpperCase()}</span>
                           </div>
                           <div className="space-y-1 border-t border-white/10 pt-1">
-                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'remux' ? 'Remux / MSE (实验)' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
+                            <div className="flex justify-between gap-2">
+                              <span>传输方式</span>
+                              <span className={transportColor}>{transportLabel}</span>
+                            </div>
+                            <div>服务器视频中转：{proxyTransportEnabled ? '有（占用上传带宽）' : '无'}</div>
+                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'remux' ? 'Remux / MSE (实验)' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 原生'}</div>
                             {playbackRoute === 'mediabunny' && <div>解码偏好：{decoderPreference || '检测中'}（非实际 GPU 命中证明）</div>}
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
                             <div className="break-all">音频编码：{audioCodec || '未知'}</div>
@@ -2685,7 +2703,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         return next;
                       })
                     }
-                    aria-label="播放参数"
+                    aria-label={`播放参数，传输方式：${transportLabel}`}
                     aria-expanded={telemetryOpen}
                     title="播放参数 / 诊断"
                     className={`rounded-full border border-white/15 font-mono text-white/90 inline-flex items-center shadow-lg cursor-pointer transition-colors ${
@@ -2694,7 +2712,11 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       isMobilePortrait ? 'px-2 py-1 text-[10px] gap-1.5' : 'px-3 py-1.5 text-[11px] gap-2'
                     }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                    <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold ${transportColor}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${proxyTransportEnabled ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                        {transportLabel}
+                      </span>
+                      <span className="text-white/40">|</span>
                     <span className="font-semibold">
                       {videoDim.w > 0 && videoDim.h > 0 ? `${videoDim.w}×${videoDim.h}` : activeStream?.label || '直链'}
                     </span>
@@ -2734,7 +2756,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           <span>{activeStream?.format?.toUpperCase() || playData.container?.toUpperCase()}</span>
                         </div>
                           <div className="space-y-1 border-t border-white/10 pt-1">
-                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'remux' ? 'Remux / MSE (实验)' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 直连'}</div>
+                            <div className="flex justify-between gap-2">
+                              <span>传输方式</span>
+                              <span className={transportColor}>{transportLabel}</span>
+                            </div>
+                            <div>服务器视频中转：{proxyTransportEnabled ? '有（占用上传带宽）' : '无'}</div>
+                            <div>播放路径：{playbackRoute === 'mediabunny' ? 'MediaBunny / WebCodecs' : playbackRoute === 'remux' ? 'Remux / MSE (实验)' : playbackRoute === 'mse' ? 'HLS / MSE' : playbackRoute === 'native-hls' ? '原生 HLS' : 'HTML5 原生'}</div>
                             {playbackRoute === 'mediabunny' && <div>解码偏好：{decoderPreference || '检测中'}（非实际 GPU 命中证明）</div>}
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
                             <div className="break-all">音频编码：{audioCodec || '未知'}</div>
