@@ -381,12 +381,7 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 		recRes = "original"
 	}
 
-	proxyFallbackEnabled := false
-	if p.client != nil && p.client.db != nil {
-		if raw, settingErr := p.client.db.GetSetting(ctx, "proxy_fallback_enabled"); settingErr == nil {
-			proxyFallbackEnabled = strings.TrimSpace(raw) == "1" || strings.EqualFold(strings.TrimSpace(raw), "true")
-		}
-	}
+	proxyFallbackEnabled := p.ProxyFallbackEnabled(ctx)
 	return &PlayResponse{
 		FileID:               fid,
 		FileName:             fileName,

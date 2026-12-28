@@ -1074,6 +1074,10 @@ func (h *Handler) streamM3U8(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) streamProxyM3U8(w http.ResponseWriter, r *http.Request) {
 	fid := chi.URLParam(r, "fid")
+	if !h.play.ProxyFallbackEnabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, "proxy_fallback_disabled", "管理员未启用备用代理播放")
+		return
+	}
 	token := r.URL.Query().Get("token")
 	if !h.play.VerifyToken(r.Context(), fid, token) {
 		writeJSONError(w, http.StatusUnauthorized, "invalid_stream_token", "播放凭证无效或已过期")
@@ -1089,6 +1093,10 @@ func (h *Handler) streamProxyM3U8(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) streamProxyMedia(w http.ResponseWriter, r *http.Request) {
 	fid := chi.URLParam(r, "fid")
+	if !h.play.ProxyFallbackEnabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, "proxy_fallback_disabled", "管理员未启用备用代理播放")
+		return
+	}
 	token := r.URL.Query().Get("token")
 	if !h.play.VerifyToken(r.Context(), fid, token) {
 		writeJSONError(w, http.StatusUnauthorized, "invalid_stream_token", "播放凭证无效或已过期")
@@ -1104,6 +1112,10 @@ func (h *Handler) streamProxyMedia(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) streamProxyResource(w http.ResponseWriter, r *http.Request) {
 	fid := chi.URLParam(r, "fid")
+	if !h.play.ProxyFallbackEnabled(r.Context()) {
+		writeJSONError(w, http.StatusForbidden, "proxy_fallback_disabled", "管理员未启用备用代理播放")
+		return
+	}
 	if err := h.play.ServeProxyResource(w, r, fid); err != nil {
 		writeAppErr(w, err)
 	}

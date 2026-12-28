@@ -23,6 +23,19 @@ const (
 	proxyManifestMax = 4 << 20
 )
 
+// ProxyFallbackEnabled reports the administrator's persisted system-wide proxy fallback switch.
+func (p *PlayService) ProxyFallbackEnabled(ctx context.Context) bool {
+	if p == nil || p.client == nil || p.client.db == nil {
+		return false
+	}
+	raw, err := p.client.db.GetSetting(ctx, "proxy_fallback_enabled")
+	if err != nil {
+		return false
+	}
+	raw = strings.TrimSpace(raw)
+	return raw == "1" || strings.EqualFold(raw, "true")
+}
+
 func proxyResourceSignature(secret, fid, target string, exp int64) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = io.WriteString(mac, fid+"\n"+strconv.FormatInt(exp, 10)+"\n"+target)
@@ -290,10 +303,10 @@ func (p *PlayService) resolveProxyMediaTarget(ctx context.Context, fid, resoluti
 			break
 		}
 	}
-	if target == "" && best != nil && best.Info != nil {
+	if target == "" && want == "" && best != nil && best.Info != nil {
 		target = best.Info.URL
 	}
-	if target == "" && len(qualities) > 0 {
+	if target == "" && want == "" && len(qualities) > 0 {
 		target = qualities[0].URL
 	}
 	if target == "" {
