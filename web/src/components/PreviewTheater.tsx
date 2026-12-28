@@ -1551,7 +1551,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         ? activeStream.proxy_m3u8_url || activeStream.m3u8_url || activeStream.stream_302_url
         : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url) || '';
       if (route === 'mse') {
-        const managedSrc = appendReloadCacheBust(hlsSrc, reloadNonce);
+        // A CDN-signed URL must remain byte-for-byte intact; a refreshed URL already bypasses stale caches.
+        const managedSrc = !proxyTransportEnabled && Boolean(activeStream.url)
+          ? hlsSrc
+          : appendReloadCacheBust(hlsSrc, reloadNonce);
         const managed = attachManagedHls({
           video,
           src: managedSrc,
@@ -1615,7 +1618,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         const baseSafariSrc = (proxyTransportEnabled
           ? activeStream.proxy_m3u8_url || activeStream.m3u8_url || activeStream.stream_302_url
           : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url) || '';
-        const safariSrc = appendReloadCacheBust(baseSafariSrc, reloadNonce);
+        // Do not append cache-busting query parameters to Quark's signed CDN URL.
+        const safariSrc = !proxyTransportEnabled && Boolean(activeStream.url)
+          ? baseSafariSrc
+          : appendReloadCacheBust(baseSafariSrc, reloadNonce);
         video.src = safariSrc;
         video.play().catch(() => {});
         stopWatchdog = attachNativeStallWatchdog(video, {
