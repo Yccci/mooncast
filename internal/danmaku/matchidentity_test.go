@@ -45,3 +45,28 @@ func TestIdentityTitleAdjacentProviderMetadata(t *testing.T) {
 		}
 	}
 }
+
+
+func TestEvaluateMatchCandidatesReportsRejectionReasons(t *testing.T) {
+	id := makeMatchIdentity("现在就出发 第四季", "2026.11.21.第7期上.mkv")
+	candidates := []matchHit{
+		{EpisodeID: 1, AnimeTitle: "现在就出发 第一季", EpisodeTitle: "第7期上"},
+		{EpisodeID: 2, AnimeTitle: "现在就出发 第四季", EpisodeTitle: "第3期上"},
+		{EpisodeID: 3, AnimeTitle: "现在就出发 第四季", EpisodeTitle: "第7期下"},
+		{EpisodeID: 4, AnimeTitle: "现在就出发 第四季", EpisodeTitle: "第7期上"},
+		{EpisodeID: 5, AnimeTitle: "现在就出发 第四季", EpisodeTitle: "第7期上"},
+	}
+	best, details, outcome := evaluateMatchCandidates(id, candidates)
+	if best.EpisodeID != 0 || outcome != "ambiguous" {
+		t.Fatalf("best=%+v outcome=%s", best, outcome)
+	}
+	want := []string{"season_mismatch", "episode_mismatch", "part_mismatch", "ambiguous", "ambiguous"}
+	for i, reason := range want {
+		if details[i].Reason != reason {
+			t.Errorf("candidate %d reason=%q want=%q", i+1, details[i].Reason, reason)
+		}
+	}
+	if details[0].Season != 1 || details[0].Episode != 7 || details[0].Part != "上" {
+		t.Fatalf("unexpected parsed identity: %+v", details[0])
+	}
+}

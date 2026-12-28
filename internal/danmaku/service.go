@@ -223,20 +223,14 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 		matchCtx, stop := context.WithTimeout(work, 12*time.Second)
 		candidates, err := s.matchEpisode(matchCtx, prefix, query)
 		stop()
-		hit := chooseMatch(identity, candidates)
-		if len(candidates)>0 && hit.EpisodeID==0 {
-			log.Info("拒绝不一致或有歧义的弹幕匹配", "method", "filename", "candidates", len(candidates))
-		}
+		hit := logMatchCandidateDiagnostics(log, "filename", identity, candidates, safe)
 		if hit.EpisodeID != 0 { hit.Method = "filename" }
 		if hit.EpisodeID == 0 && searchName != "" {
 			log.Info("文件名匹配未命中，尝试影视名称匹配", "search_name", safe(searchName), "elapsed_ms", time.Since(matchStart).Milliseconds())
 			searchCtx, stop := context.WithTimeout(work, 12*time.Second)
 			fallbackCandidates, searchErr := s.searchEpisodes(searchCtx, prefix, searchName, episode)
 			stop()
-			fallback := chooseMatch(identity, fallbackCandidates)
-			if len(fallbackCandidates)>0 && fallback.EpisodeID==0 {
-				log.Info("拒绝不一致或有歧义的弹幕匹配", "method", "title_episode", "candidates", len(fallbackCandidates))
-			}
+			fallback := logMatchCandidateDiagnostics(log, "title_episode", identity, fallbackCandidates, safe)
 			if searchErr == nil && fallback.EpisodeID != 0 {
 				hit, err = fallback, nil
 				hit.Method = "title_episode"
@@ -304,6 +298,51 @@ type matchHit struct {
 	EpisodeTitle string
 	Method       string
 }
+
+// logMatchCandidateDiagnostics records the expected identity and each upstream
+// candidate's parsed identity/rejection reason. Candidate titles are sanitized,
+// and output is capped to avoid oversized or sensitive log entries.
+func logMatchCandidateDiagnostics(log *slog.Logger, method string, identity matchIdentity, candidates []matchHit, safe func(string) string) matchHit {
+	best, evaluations, outcome := evaluateMatchCandidates(identity, candidates)
+	log.Info("弹幕候选匹配诊断",
+		"method", method,
+		"outcome", outcome,
+		"candidate_count", len(candidates),
+		"expected_title", safe(identity.name),
+		"expected_season", identity.season,
+		"expected_episode", identity.episode,
+		"expected_part", identity.part,
+		"expected_edition", identity.special,
+		"expected_date", identity.date,
+	)
+	const maxCandidateLogs = 8
+	for i, evaluation := range evaluations {
+		if i >= maxCandidateLogs {
+			break
+		}
+		log.Info("弹幕匹配候选详情",
+			"method", method,
+			"candidate_index", i+1,
+			"episode_id", evaluation.Hit.EpisodeID,
+			"anime_title", safe(evaluation.Hit.AnimeTitle),
+			"episode_title", safe(evaluation.Hit.EpisodeTitle),
+			"candidate_season", evaluation.Season,
+			"candidate_episode", evaluation.Episode,
+			"candidate_part", evaluation.Part,
+			"candidate_edition", evaluation.Edition,
+			"score", evaluation.Score,
+			"decision", evaluation.Reason,
+		)
+	}
+	if len(evaluations) > maxCandidateLogs {
+		log.Info("弹幕候选详情日志已截断", "method", method, "logged", maxCandidateLogs, "omitted", len(evaluations)-maxCandidateLogs)
+	}
+	if outcome != "matched" && len(candidates) > 0 {
+		log.Info("拒绝不一致或有歧义的弹幕匹配", "method", method, "reason", outcome, "candidates", len(candidates))
+	}
+	return best
+}
+
 
 func matchRequestBody(fileName string) []byte {
 	body, _ := json.Marshal(map[string]any{

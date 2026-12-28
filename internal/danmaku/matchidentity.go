@@ -152,63 +152,167 @@ func identityTitle(s string) string {
 	return compactIdentity(t)
 }
 
-// Reject contradictory or missing explicit episode identity. A year mismatch
-// is a ranking penalty because release and broadcast years can differ.
-func scoreMatch(id matchIdentity, hit matchHit) (int,bool) {
-	if hit.EpisodeID<=0 {return 0,false}
-	want,got:=identityTitle(id.name),identityTitle(hit.AnimeTitle)
-	if want==""||got==""||want!=got {return 0,false}
-	score:=100
-	s:=explicitSeason(hit.AnimeTitle)
-	es:=explicitSeason(hit.EpisodeTitle)
-	if s>0&&es>0&&s!=es {return 0,false}
-	if s==0 {s=es}
-	if id.season>0 {
-		if s!=id.season {return 0,false}
-		score+=30
+// Reject contradictory or missing explicit episode identity. Keep the reason
+// alongside the score so rejected upstream candidates can be diagnosed without
+// weakening the matching rules.
+func scoreMatchDetailed(id matchIdentity, hit matchHit) (int, string) {
+	if hit.EpisodeID <= 0 {
+		return 0, "invalid_episode_id"
 	}
-	e:=explicitEpisode(hit.EpisodeTitle)
-	if e==0 {e=episodeOnlyNumber(hit.EpisodeTitle)}
-	if e==0 && id.episode>0 {
+	want, got := identityTitle(id.name), identityTitle(hit.AnimeTitle)
+	if want == "" || got == "" || want != got {
+		return 0, "title_mismatch"
+	}
+	score := 100
+	season := explicitSeason(hit.AnimeTitle)
+	episodeSeason := explicitSeason(hit.EpisodeTitle)
+	if season > 0 && episodeSeason > 0 && season != episodeSeason {
+		return 0, "season_conflict"
+	}
+	if season == 0 {
+		season = episodeSeason
+	}
+	if id.season > 0 {
+		if season != id.season {
+			return 0, "season_mismatch"
+		}
+		score += 30
+	}
+	episode := explicitEpisode(hit.EpisodeTitle)
+	if episode == 0 {
+		episode = episodeOnlyNumber(hit.EpisodeTitle)
+	}
+	if episode == 0 && id.episode > 0 {
 		// Upstream also uses "EP 12", "[12]" and bare episode numbers.
 		// Only the episode title is parsed, never the anime title or ID.
-		_, e = scraper.ParseEpisodeNumbers(hit.EpisodeTitle)
+		_, episode = scraper.ParseEpisodeNumbers(hit.EpisodeTitle)
 	}
-	if id.episode>0 {
-		if e!=id.episode {return 0,false}
-		score+=30
+	if id.episode > 0 {
+		if episode != id.episode {
+			return 0, "episode_mismatch"
+		}
+		score += 30
 	}
-	p:=partOf(hit.EpisodeTitle)
-	if id.part!=p && (id.episode>0||id.part!="") {return 0,false}
-	if id.part!="" {score+=15}
-	edition:=specialOf(hit.EpisodeTitle)
-	if edition=="" {edition=specialOf(hit.AnimeTitle)}
-	if id.special!=edition {return 0,false}
-	if id.special!="" {score+=15}
-	if id.year>0 {
-		if y:=yearOf(hit.AnimeTitle);y>0 {
-			if y==id.year {score+=10} else {score-=10}
+	part := partOf(hit.EpisodeTitle)
+	if id.part != part && (id.episode > 0 || id.part != "") {
+		return 0, "part_mismatch"
+	}
+	if id.part != "" {
+		score += 15
+	}
+	edition := specialOf(hit.EpisodeTitle)
+	if edition == "" {
+		edition = specialOf(hit.AnimeTitle)
+	}
+	if id.special != edition {
+		return 0, "edition_mismatch"
+	}
+	if id.special != "" {
+		score += 15
+	}
+	if id.year > 0 {
+		if year := yearOf(hit.AnimeTitle); year > 0 {
+			if year == id.year {
+				score += 10
+			} else {
+				score -= 10
+			}
 		}
 	}
-	if id.date!="" {
-		if d:=dateOf(hit.EpisodeTitle);d!="" {
-			if d==id.date {score+=10} else {return 0,false}
+	if id.date != "" {
+		if date := dateOf(hit.EpisodeTitle); date != "" {
+			if date == id.date {
+				score += 10
+			} else {
+				return 0, "date_mismatch"
+			}
 		}
 	}
-	return score,true
+	return score, ""
+}
+
+func scoreMatch(id matchIdentity, hit matchHit) (int, bool) {
+	score, reason := scoreMatchDetailed(id, hit)
+	return score, reason == ""
+}
+
+type matchCandidateEvaluation struct {
+	Hit             matchHit
+	Score           int
+	Reason          string
+	Season          int
+	Episode         int
+	Part            string
+	Edition         string
+}
+
+func evaluateMatchCandidates(id matchIdentity, candidates []matchHit) (matchHit, []matchCandidateEvaluation, string) {
+	evaluations := make([]matchCandidateEvaluation, 0, len(candidates))
+	bestScore := -1
+	for _, candidate := range candidates {
+		score, reason := scoreMatchDetailed(id, candidate)
+		season := explicitSeason(candidate.AnimeTitle)
+		if season == 0 {
+			season = explicitSeason(candidate.EpisodeTitle)
+		}
+		episode := explicitEpisode(candidate.EpisodeTitle)
+		if episode == 0 {
+			episode = episodeOnlyNumber(candidate.EpisodeTitle)
+		}
+		if episode == 0 && id.episode > 0 {
+			_, episode = scraper.ParseEpisodeNumbers(candidate.EpisodeTitle)
+		}
+		edition := specialOf(candidate.EpisodeTitle)
+		if edition == "" {
+			edition = specialOf(candidate.AnimeTitle)
+		}
+		evaluations = append(evaluations, matchCandidateEvaluation{
+			Hit: candidate, Score: score, Reason: reason,
+			Season: season, Episode: episode, Part: partOf(candidate.EpisodeTitle), Edition: edition,
+		})
+		if reason == "" && score > bestScore {
+			bestScore = score
+		}
+	}
+	if len(evaluations) == 0 {
+		return matchHit{}, evaluations, "no_candidates"
+	}
+	if bestScore < 0 {
+		return matchHit{}, evaluations, "all_rejected"
+	}
+
+	// Match the original chooseMatch behavior: equal top scores are ambiguous
+	// only when they refer to different episode IDs.
+	var best matchHit
+	topIDs := make(map[int64]struct{})
+	for _, evaluation := range evaluations {
+		if evaluation.Reason == "" && evaluation.Score == bestScore {
+			topIDs[evaluation.Hit.EpisodeID] = struct{}{}
+			best = evaluation.Hit
+		}
+	}
+	if len(topIDs) > 1 {
+		for i := range evaluations {
+			if evaluations[i].Reason == "" && evaluations[i].Score == bestScore {
+				evaluations[i].Reason = "ambiguous"
+			} else if evaluations[i].Reason == "" {
+				evaluations[i].Reason = "lower_score"
+			}
+		}
+		return matchHit{}, evaluations, "ambiguous"
+	}
+	for i := range evaluations {
+		if evaluations[i].Reason == "" && evaluations[i].Score == bestScore {
+			evaluations[i].Reason = "selected"
+		} else if evaluations[i].Reason == "" {
+			evaluations[i].Reason = "lower_score"
+		}
+	}
+	return best, evaluations, "matched"
 }
 
 // Equal-scoring distinct episode IDs are ambiguous; do not guess from order.
 func chooseMatch(id matchIdentity, candidates []matchHit) matchHit {
-	var best matchHit
-	bestScore:=-1
-	ambiguous:=false
-	for _, candidate:=range candidates {
-		score,ok:=scoreMatch(id,candidate)
-		if !ok {continue}
-		if score>bestScore {best,bestScore,ambiguous=candidate,score,false
-		} else if score==bestScore&&candidate.EpisodeID!=best.EpisodeID {ambiguous=true}
-	}
-	if ambiguous {return matchHit{}}
+	best, _, _ := evaluateMatchCandidates(id, candidates)
 	return best
 }
