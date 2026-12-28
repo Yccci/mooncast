@@ -167,6 +167,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var currentDirectHeaders: Map<String, String> = emptyMap()
     private var playViaLocalProxy: Boolean = false
     private var retriedCurrentStream = false
+    private var sourceRefreshJob: Job? = null
+    private var sourceRefreshAttempts = 0
+    private var sourceRefreshPosition = 0L
     private var decoderFallbackToMpvTried = false
     private var decoderFallbackToSoftTried = false
     private var pendingSeekMs: Long = 0L
@@ -526,6 +529,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 val generation = streamLoadGen
                 uiHandler.post {
                     if (engine !== created || isDestroyed || isFinishing || generation != streamLoadGen) return@post
+                    if (fault == PlaybackFault.SOURCE && refreshCurrentSource(created.getCurrentPositionMs())) return@post
                     if (!recoverTvPlayback(created, fault)) {
                         DiagnosticLog.w("play", "TV recovery exhausted: $fault")
                         val reason = when (fault) {
@@ -590,11 +594,14 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     initEngine(PlayerKernel.MPV)
                     return
                 }
-                if (!decoderFailure && !retriedCurrentStream && currentStreamUrl.isNotBlank()) {
-                    retriedCurrentStream = true
-                    DiagnosticLog.i("play", "retry resolve+reload after source error")
-                    loadCurrentStream(engine?.getCurrentPositionMs() ?: pendingSeekMs)
-                    return
+                if (!decoderFailure && currentStreamUrl.isNotBlank()) {
+                    val pos = engine?.getCurrentPositionMs() ?: pendingSeekMs
+                    if (refreshCurrentSource(pos)) return
+                    if (!retriedCurrentStream) {
+                        retriedCurrentStream = true
+                        loadCurrentStream(pos)
+                        return
+                    }
                 }
                 Toast.makeText(this@MoonCastPlayerActivity, message, Toast.LENGTH_LONG).show()
             }
@@ -799,6 +806,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
         episodeLoadJob?.cancel()
         streamLoadJob?.cancel()
+        sourceRefreshJob?.cancel()
+        sourceRefreshJob = null
+        sourceRefreshAttempts = 0
+        sourceRefreshPosition = startPositionMs
         val gen = ++episodeLoadGen
         ++streamLoadGen
 
@@ -1053,6 +1064,44 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private fun is115Original(info: PlayInfo? = playInfo): Boolean {
         val fid = info?.fileId?.trim().orEmpty()
         return fid.length in 5..24 && fid.all { it in '0'..'9' }
+    }
+
+    // Re-resolve signed playback URLs, preserving quality and playback position.
+    // Media continues to use the existing direct CDN/local client path.
+    private fun refreshCurrentSource(positionMs: Long, manual: Boolean = false): Boolean {
+        val fid = currentFid.ifBlank { launchArgs.fid }
+        if (fid.isBlank()) return false
+        val generation = streamLoadGen
+        val quality = currentQualityKey
+        if (sourceRefreshJob?.isActive == true) return true
+        if (manual || positionMs - sourceRefreshPosition >= 30_000L) sourceRefreshAttempts = 0
+        if (sourceRefreshAttempts >= 2) return false
+        sourceRefreshAttempts++
+        sourceRefreshPosition = positionMs
+        sourceRefreshJob = lifecycleScope.launch {
+            try {
+                val info = api.resolvePlay(fid)
+                if (generation != streamLoadGen || fid != currentFid.ifBlank { launchArgs.fid } || quality != currentQualityKey || isDestroyed || isFinishing) return@launch
+                val url = if (quality == "original") {
+                    info.original?.let { it.directUrl.takeIf { direct -> direct.startsWith("http") }.orEmpty().ifBlank { it.stream302Url.ifBlank { it.url } } }.orEmpty()
+                } else {
+                    info.transcodes.firstOrNull { it.resolution == quality }?.let(::pickTranscodeUrl).orEmpty()
+                }
+                if (url.isBlank()) throw IllegalStateException("当前画质未返回新地址")
+                playInfo = info
+                applyStreamSource(url, quality, info)
+                DiagnosticLog.i("play", "source refreshed q=$quality resume=$positionMs attempt=$sourceRefreshAttempts")
+                loadCurrentStream(positionMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == streamLoadGen && !isDestroyed && !isFinishing) {
+                    DiagnosticLog.w("play", "source refresh failed q=$quality")
+                    hud?.let { Toast.makeText(this@MoonCastPlayerActivity, "重新取链失败，请手动刷新", Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
+        return true
     }
 
     private fun loadCurrentStream(startPositionMs: Long) {
@@ -1475,6 +1524,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         lastRecovery = ""
         resumeAfterQualityChoice = BuildConfig.IS_TV && currentStreamUrl.isBlank()
         val pos = if (resumeAfterQualityChoice) pendingSeekMs else engine?.getCurrentPositionMs() ?: 0L
+        sourceRefreshJob?.cancel()
+        sourceRefreshJob = null
+        sourceRefreshAttempts = 0
+        sourceRefreshPosition = pos
         applyStreamSource(url, qualityKey)
         retriedCurrentStream = false
         DiagnosticLog.i("play", "switch quality $qualityKey")
@@ -1847,7 +1900,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         decoderFallbackToMpvTried = false
         decoderFallbackToSoftTried = false
         retriedCurrentStream = false
-        loadCurrentStream(engine?.getCurrentPositionMs() ?: 0L)
+        val pos = engine?.getCurrentPositionMs() ?: 0L
+        if (!refreshCurrentSource(pos, manual = true)) loadCurrentStream(pos)
     }
 
     override fun onRotate() {

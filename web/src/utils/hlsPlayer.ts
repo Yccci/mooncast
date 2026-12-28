@@ -1,5 +1,6 @@
 import Hls, { type ErrorData, type HlsConfig } from 'hls.js';
 import { bufferedAheadSec } from './playerMetrics';
+import { sourceFailureKind, newHlsTransferStats, type HlsTransferStats } from './playbackRecovery';
 
 /**
  * 长播优化 hls.js 配置：
@@ -90,6 +91,8 @@ export interface ManagedHlsOptions {
   onSoftRecover?: (reason: string) => void;
   onHardReload?: (resumeTimeSec: number, reason: string) => void;
   onFatalError?: (data: ErrorData) => void;
+  onStartupTimeout?: (reason: string) => void;
+  onTransferStats?: (stats: HlsTransferStats) => void;
   config?: Partial<HlsConfig>;
 }
 
@@ -121,6 +124,49 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
   let healthySec = 0;
   let nudgeGraceUntil = 0;
 
+  const startupAt = Date.now();
+  const stats = newHlsTransferStats();
+  let terminal = false;
+  let blockedErrors = 0;
+  let lastDownloadAt = 0;
+  let startupRecovery = false;
+  const publish = () => opts.onTransferStats?.({...stats});
+  const fail = (data: ErrorData) => {
+    if (terminal || destroyed) return;
+    terminal = true;
+    hls.stopLoad();
+    opts.onFatalError?.(data);
+  };
+  const firstFrame = () => {
+    if (terminal || destroyed || stats.firstFrameMs !== null) return;
+    stats.firstFrameMs = Date.now() - startupAt;
+    stats.stage = '首帧就绪';
+    publish();
+  };
+  video.addEventListener('loadeddata', firstFrame);
+  publish();
+  hls.on(Hls.Events.FRAG_LOADING, () => {
+    if (terminal || destroyed) return;
+    stats.stage = '下载分片'; publish();
+  });
+  hls.on(Hls.Events.FRAG_LOADED, (_event, data) => {
+    if (terminal || destroyed) return;
+    stats.loaded++;
+    type Sample = {loaded?:number; loading?:{start?:number;end?:number}};
+    const d = data as unknown as {frag?:{stats?:Sample};stats?:Sample};
+    const sample = d.frag?.stats || d.stats;
+    const ms = (sample?.loading?.end || 0) - (sample?.loading?.start || 0);
+    stats.downloadKbps = ms > 0 && sample?.loaded ? sample.loaded * 8 / ms : 0;
+    lastDownloadAt = Date.now();
+    blockedErrors = 0;
+    stats.stage = '解析分片'; publish();
+  });
+  hls.on(Hls.Events.FRAG_BUFFERED, () => {
+    if (terminal || destroyed) return;
+    stats.buffered++;
+    stats.stage = '缓冲就绪'; publish();
+  });
+
   const tryHardReload = (resumeTimeSec: number, reason: string): boolean => {
     if (!opts.onHardReload) return false;
     const now = Date.now();
@@ -129,12 +175,15 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
     }
     markHardReloadAt(video, src, now);
     stallSec = 0;
+    terminal = true;
+    hls.stopLoad();
     opts.onHardReload(resumeTimeSec, reason);
     return true;
   };
 
   hls.on(Hls.Events.MANIFEST_PARSED, () => {
-    if (destroyed) return;
+    if (destroyed || terminal) return;
+    stats.stage = '等待首个分片'; publish();
     opts.onManifestParsed?.(hls);
     opts.onAudioTracksUpdated?.(hls);
   });
@@ -164,7 +213,13 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
   });
 
   hls.on(Hls.Events.ERROR, (_ev, data) => {
-    if (destroyed) return;
+    if (destroyed || terminal) return;
+    const status = data.response?.code;
+    const kind = sourceFailureKind(String(data.type), String(data.details), status);
+    stats.lastError = String(data.details) + (typeof status === 'number' ? ' (HTTP ' + status + ')' : '');
+    publish();
+    if (kind === 'expired') { fail(data); return; }
+    if (kind === 'network_or_cors' && (++blockedErrors >= 2 || data.fatal)) { fail(data); return; }
 
     if (!data.fatal) {
       const errDetailText = [
@@ -206,8 +261,7 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
         }
         return;
       }
-      if (tryHardReload(curTime, 'network_fatal')) return;
-      opts.onFatalError?.(data);
+      fail(data);
       return;
     }
 
@@ -224,15 +278,30 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
         return;
       }
       if (tryHardReload(curTime, 'media_fatal')) return;
-      opts.onFatalError?.(data);
+      fail(data);
       return;
     }
 
-    opts.onFatalError?.(data);
+    fail(data);
   });
 
   const watchdogTimer = window.setInterval(() => {
-    if (destroyed) return;
+    if (destroyed || terminal) return;
+    if (stats.downloadKbps > 0 && Date.now() - lastDownloadAt > 5000) {
+      stats.downloadKbps = 0; publish();
+    }
+    if (stats.firstFrameMs === null && video.readyState < 2 && !video.ended && !opts.isExternalSeeking?.()) {
+      const elapsed = Date.now() - startupAt;
+      if (elapsed >= 25000 && opts.onStartupTimeout) {
+        terminal = true; hls.stopLoad(); opts.onStartupTimeout('startup_timeout'); return;
+      }
+      if (elapsed >= 15000 && !startupRecovery) {
+        startupRecovery = true;
+        opts.onSoftRecover?.('startup_start_load');
+        try { hls.startLoad(); } catch { /* timeout handles failure */ }
+      }
+      return;
+    }
     if (
       video.paused ||
       video.ended ||
@@ -303,6 +372,7 @@ export function attachManagedHls(opts: ManagedHlsOptions): ManagedHlsHandle {
     if (destroyed) return;
     destroyed = true;
     window.clearInterval(watchdogTimer);
+    video.removeEventListener('loadeddata', firstFrame);
     try {
       hls.stopLoad();
     } catch {
@@ -344,9 +414,17 @@ export function attachNativeStallWatchdog(
   let stallSec = 0;
   let nudgeGraceUntil = 0;
   const keySrc = opts.src || video.currentSrc || video.src || 'native';
+  const startupAt = Date.now();
+  let startupReported = false;
 
   const timer = window.setInterval(() => {
     if (destroyed) return;
+    if (!startupReported && video.readyState < 2 && !video.ended && !opts.isExternalSeeking?.() && Date.now() - startupAt >= 25000) {
+      startupReported = true;
+      opts.onHardReload?.(Number.isFinite(video.currentTime) ? video.currentTime : 0, 'startup_timeout');
+      return;
+    }
+    if (video.readyState >= 2) startupReported = true;
     if (
       video.paused ||
       video.ended ||

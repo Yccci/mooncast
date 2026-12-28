@@ -70,6 +70,7 @@ import {
 } from '../utils/hlsPlayer';
 import { initialQuality, orderedQualities, nextQuality, isHlsStream, supportsMseCodec, probeVideoCodec, browserCodecSamples, enhancedAvailable, remuxAvailable, chooseFileRoute, nativeContainerSupport, type DecodeMode, type PlaybackRoute, type HlsRoute, type CodecProbe, type BrowserCodecSample } from '../utils/playbackCapabilities';
 import { BrowserCodecSupport } from './BrowserCodecSupport';
+import { SourceRecoveryBudget, sourceFailureKind, newHlsTransferStats } from '../utils/playbackRecovery';
 import {
   buildDefaultSubtitleSearchQuery,
   convertSubtitleToVttText,
@@ -206,7 +207,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [audioTrackId, setAudioTrackId] = useState<number | undefined>();
   const [activeAudioId, setActiveAudioId] = useState(-1);
   const [buffering, setBuffering] = useState(false);
-  const refreshedSourceRef = useRef(new Set<string>());
+  const refreshedSourceRef = useRef(new SourceRecoveryBudget());
+  const [transferStats, setTransferStats] = useState(newHlsTransferStats);
+  const healthyPlaybackRef = useRef({ time: 0, seconds: 0 });
   const sourceRefreshGeneration = useRef(0);
   const [failedAttempts, setFailedAttempts] = useState<string[]>([]);
   const playbackNotifyRef = useRef(onNotify);
@@ -1103,11 +1106,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     return () => { sourceRefreshGeneration.current++; };
   }, [currentFid]);
 
-  // Re-resolve signed playback URLs only once per file/quality. Never proxy video bytes.
-  const refreshPlaybackSource = useCallback((reason: string, onExhausted: () => void): boolean => {
+  // Refresh signed playback URLs with a bounded consecutive-failure budget. Never proxy video bytes.
+  const refreshPlaybackSource = useCallback((reason: string, onExhausted: () => void, limit = 2): boolean => {
     const key = currentFid + ':' + selectedRes;
-    if (refreshedSourceRef.current.has(key) || fallbackPendingRef.current) return false;
-    refreshedSourceRef.current.add(key);
+    if (fallbackPendingRef.current || !refreshedSourceRef.current.take(key, limit)) return false;
     fallbackPendingRef.current = true;
     rememberPlaybackPosition();
     const serial = ++sourceRefreshGeneration.current;
@@ -1329,6 +1331,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     setAudioTracks([]);
     setActiveAudioId(-1);
     setBuffering(true);
+    setTransferStats(newHlsTransferStats());
+    setLiveKbps(0);
+    setVideoDim({w:0,h:0});
+    healthyPlaybackRef.current = {time:0,seconds:0};
     setCodecSamples(browserCodecSamples(video));
     setNextCountdown(null);
     setSkipDismissed(null);
@@ -1384,11 +1390,22 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     let destroyRemux: (() => void) | null = null;
     let stopWatchdog: (() => void) | null = null;
 
-    const handleHardReload = (resumeSec: number) => {
+    const recoverSource = (reason: string) => {
       if (disposed || fallbackPendingRef.current) return;
-      pendingResumeRef.current = resumeSec;
-      flashOSD('检测到缓冲中断，已自动恢复播放');
-      setReloadNonce((n) => n + 1);
+      const finish = () => {
+        if (!disposed && !fallbackPlayback(reason)) {
+          setBuffering(false);
+          setPlayErr(reason + '；所有可用播放路径均失败，请查看播放诊断或使用原生客户端。');
+        }
+      };
+      api.reportPlayerLog({level:'WARN',stage:'source_recovery',file_id:currentFid,file_name:playData.file_name,
+        resolution:activeStream?.resolution || 'original',error_message:reason,ready_state:video.readyState,network_state:video.networkState});
+      if (!refreshPlaybackSource(reason, finish)) finish();
+    };
+    const handleHardReload = (resumeSec: number, reason: string) => {
+      if (disposed || fallbackPendingRef.current) return;
+      if (resumeSec > 0) pendingResumeRef.current = resumeSec;
+      recoverSource(reason === 'startup_timeout' ? '首帧加载超时' : '播放缓冲中断');
     };
 
     const syncHlsSubtitles = (hls: Hls) => {
@@ -1518,11 +1535,16 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           onSubtitleTracksUpdated: syncHlsSubtitles,
           onAudioTracksUpdated: hls => { if (!disposed) { setAudioTracks(hls.audioTracks.map((t, id) => ({ id, label: t.name || t.lang || '音轨 ' + (id + 1), codec: '', supported: true }))); setActiveAudioId(hls.audioTrack); } },
           onBufferCodecs: inspectHlsCodec,
+          onTransferStats: stats => { if (!disposed) setTransferStats(stats); },
+          onStartupTimeout: () => recoverSource('首帧加载超时'),
           onHardReload: handleHardReload,
           onFatalError: (data) => {
             if (disposed) return;
             const res = activeStream.resolution;
-            const msg = `云端 HLS 直连失败 (${data.type}: ${data.details})；若 CDN 不允许浏览器跨域访问，请使用原生客户端。`;
+            const kind = sourceFailureKind(String(data.type), String(data.details), data.response?.code);
+            const msg = kind === 'network_or_cors'
+              ? 'CDN 网络读取失败（可能为跨域限制、DNS 或网络异常），可尝试其他画质或原生客户端'
+              : kind === 'expired' ? 'CDN 播放凭证失效' : `云端 HLS 直连失败 (${data.type}: ${data.details})`;
             api.reportPlayerLog({
               level: 'ERROR',
               stage: 'hls',
@@ -1530,14 +1552,15 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               file_name: playData.file_name,
               resolution: res,
               format: activeStream.format,
-              stream_url: hlsSrc,
+              stream_url: hlsSrc.split('?')[0],
               error_name: String(data.type || ''),
               error_message: msg,
               page_origin: window.location.origin,
-              detail: String(data.details || ''),
+              http_status: data.response?.code,
+              detail: JSON.stringify({kind, details:data.details, readyState:video.readyState, buffered:bufferedAheadSec(video)}),
             });
-            const finish = () => { if (!disposed && !fallbackPlayback('HLS ' + String(data.details || data.type))) setPlayErr(msg); };
-            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && refreshPlaybackSource(msg, finish)) return;
+            const finish = () => { if (!disposed && !fallbackPlayback(msg)) {setBuffering(false);setPlayErr(msg);} };
+            if (data.type === Hls.ErrorTypes.NETWORK_ERROR && refreshPlaybackSource(msg, finish, kind === 'network_or_cors' ? 1 : 2)) return;
             finish();
           },
         });
@@ -1598,39 +1621,39 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     const timer = window.setInterval(() => {
       const v = videoRef.current;
       if (!v) return;
-      const w = v.videoWidth || activeStream?.width || 0;
-      const h = v.videoHeight || activeStream?.height || 0;
+      const w = v.videoWidth || 0;
+      const h = v.videoHeight || 0;
       if (w > 0 && h > 0) setVideoDim({ w, h });
 
       const ahead = bufferedAheadSec(v);
       setBufferedEnd(v.currentTime + ahead);
       setBufferedAhead(ahead);
 
-      const hls = hlsRef.current;
+      // Only sustained playback restores the retry budget.
+      const healthy = healthyPlaybackRef.current;
+      const delta = v.currentTime - healthy.time;
+      healthy.time = v.currentTime;
+      healthy.seconds = !v.paused && v.readyState >= 3 && delta > 0 && delta < 5 ? healthy.seconds + 1 : 0;
+      if (healthy.seconds >= 30) {
+        refreshedSourceRef.current.healthy(currentFid + ':' + selectedRes);
+        healthy.seconds = 0;
+      }
       let kbps = 0;
-      if (hls) {
-        const bw = (hls as unknown as { bandwidthEstimate?: number }).bandwidthEstimate;
-        if (typeof bw === 'number' && bw > 0) kbps = bw / 1000;
-        else if (hls.currentLevel >= 0 && hls.levels?.[hls.currentLevel]?.bitrate) {
-          kbps = hls.levels[hls.currentLevel].bitrate / 1000;
-        }
-      }
-      if (!kbps && activeStream?.bitrate && activeStream.bitrate > 0) {
+      if (activeStream?.bitrate && activeStream.bitrate > 0) {
         kbps = activeStream.bitrate > 200000 ? activeStream.bitrate / 1000 : activeStream.bitrate;
+      } else if (activeStream?.size && v.duration > 0) {
+        kbps = activeStream.size * 8 / v.duration / 1000;
+      } else if (!activeStream && playData.file_size && v.duration > 0) {
+        kbps = playData.file_size * 8 / v.duration / 1000;
       }
-      if (!kbps && activeStream?.size && v.duration > 0) {
-        kbps = (activeStream.size * 8) / v.duration / 1000;
-      } else if (!kbps && playData.file_size && v.duration > 0) {
-        kbps = (playData.file_size * 8) / v.duration / 1000;
-      }
-      if (kbps > 0) setLiveKbps(kbps);
+      setLiveKbps(kbps);
 
       const q = (v as HTMLVideoElement & { getVideoPlaybackQuality?: () => VideoPlaybackQuality })
         .getVideoPlaybackQuality?.();
       if (q) setDroppedFrames({ dropped: q.droppedVideoFrames, total: q.totalVideoFrames });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeStream, playData.file_size]);
+  }, [activeStream, playData.file_size, currentFid, selectedRes]);
 
   // Sleep timer
   useEffect(() => {
@@ -2513,7 +2536,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                         </span>
                       )}
                       <span className="text-white/40">|</span>
-                      <span className="text-sky-300">{liveKbps > 0 ? fmtBandwidth(liveKbps) : '测速中'}</span>
+                      <span className="text-sky-300">{transferStats.downloadKbps > 0 ? fmtBandwidth(transferStats.downloadKbps) : '—'}</span>
                     </button>
 
                     <AnimatePresence>
@@ -2549,10 +2572,17 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                             <span>{videoDim.w > 0 ? `${videoDim.w} × ${videoDim.h}` : '—'}</span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-white/50">实时码率</span>
+                            <span className="text-white/50">视频码率（估算）</span>
                             <span className="text-sky-300">{liveKbps > 0 ? fmtBandwidth(liveKbps) : '—'}</span>
                           </div>
-                          <div className="flex justify-between">
+                          <div className="flex justify-between gap-2"><span className="text-white/50">分片下载速度</span><span className="text-sky-300">{transferStats.downloadKbps > 0 ? fmtBandwidth(transferStats.downloadKbps) : '—'}</span></div>
+                            {playbackRoute === 'mse' && <div className="space-y-1 border-t border-white/10 pt-1 break-words">
+                              <div>加载阶段：{transferStats.stage}</div>
+                              <div>分片下载 / 缓冲：{transferStats.loaded} / {transferStats.buffered}</div>
+                              <div>首帧耗时：{transferStats.firstFrameMs === null ? '等待中' : (transferStats.firstFrameMs / 1000).toFixed(2) + ' s'}</div>
+                              {transferStats.lastError && <div className="text-amber-200">最近错误：{transferStats.lastError}</div>}
+                            </div>}
+                            <div className="flex justify-between">
                             <span className="text-white/50">前向缓冲</span>
                             <span>{bufferedAhead.toFixed(1)} s</span>
                           </div>
@@ -2618,7 +2648,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                       </span>
                     )}
                     <span className="text-white/40">|</span>
-                    <span className="text-sky-300">{liveKbps > 0 ? fmtBandwidth(liveKbps) : '测速中'}</span>
+                    <span className="text-sky-300">{transferStats.downloadKbps > 0 ? fmtBandwidth(transferStats.downloadKbps) : '—'}</span>
                     {activeStream?.format && (
                       <>
                         <span className="text-white/40 hidden sm:inline">|</span>
@@ -2664,11 +2694,18 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                           <span>{videoDim.w > 0 ? `${videoDim.w} × ${videoDim.h}` : '—'}</span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-white/50">实时码率</span>
+                          <span className="text-white/50">视频码率（估算）</span>
                           <span className="text-sky-300">{liveKbps > 0 ? fmtBandwidth(liveKbps) : '—'}</span>
                         </div>
-                        <div className="flex justify-between">
-                          <span className="text-white/50">前向缓冲</span>
+                        <div className="flex justify-between gap-2"><span className="text-white/50">分片下载速度</span><span className="text-sky-300">{transferStats.downloadKbps > 0 ? fmtBandwidth(transferStats.downloadKbps) : '—'}</span></div>
+                            {playbackRoute === 'mse' && <div className="space-y-1 border-t border-white/10 pt-1 break-words">
+                              <div>加载阶段：{transferStats.stage}</div>
+                              <div>分片下载 / 缓冲：{transferStats.loaded} / {transferStats.buffered}</div>
+                              <div>首帧耗时：{transferStats.firstFrameMs === null ? '等待中' : (transferStats.firstFrameMs / 1000).toFixed(2) + ' s'}</div>
+                              {transferStats.lastError && <div className="text-amber-200">最近错误：{transferStats.lastError}</div>}
+                            </div>}
+                            <div className="flex justify-between">
+                            <span className="text-white/50">前向缓冲</span>
                           <span>{bufferedAhead.toFixed(1)} s</span>
                         </div>
                         <div className="flex justify-between">

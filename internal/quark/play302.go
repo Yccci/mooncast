@@ -615,11 +615,17 @@ func (p *PlayService) fetchM3U8Raw(ctx context.Context, fid, wantRes string) ([]
 	if resp.StatusCode >= 400 {
 		return nil, nil, domain.Errorf(domain.CodeDriverError, "拉取 M3U8 失败 HTTP %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, (4<<20)+1))
 	if err != nil {
 		return nil, nil, domain.Wrap(domain.CodeDriverError, sanitizeErrURL(err))
 	}
+	if len(raw) > 4<<20 || !strings.HasPrefix(strings.TrimSpace(string(raw)), "#EXTM3U") {
+		return nil, nil, domain.Errorf(domain.CodeDriverError, "无效或过大的 M3U8 清单")
+	}
 	baseParsed, _ := url.Parse(targetURL)
+	if resp.Request != nil && resp.Request.URL != nil {
+		baseParsed = resp.Request.URL
+	}
 	return raw, baseParsed, nil
 }
 
