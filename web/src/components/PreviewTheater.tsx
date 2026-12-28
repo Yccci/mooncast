@@ -68,7 +68,8 @@ import {
   attachNativeStallWatchdog,
   resetVideoElement,
 } from '../utils/hlsPlayer';
-import { initialQuality, orderedQualities, nextQuality, isHlsStream, supportsMseCodec, probeVideoCodec, browserCodecSamples, enhancedAvailable, remuxAvailable, chooseFileRoute, nativeContainerSupport, type DecodeMode, type PlaybackRoute, type HlsRoute, type CodecProbe } from '../utils/playbackCapabilities';
+import { initialQuality, orderedQualities, nextQuality, isHlsStream, supportsMseCodec, probeVideoCodec, browserCodecSamples, enhancedAvailable, remuxAvailable, chooseFileRoute, nativeContainerSupport, type DecodeMode, type PlaybackRoute, type HlsRoute, type CodecProbe, type BrowserCodecSample } from '../utils/playbackCapabilities';
+import { BrowserCodecSupport } from './BrowserCodecSupport';
 import {
   buildDefaultSubtitleSearchQuery,
   convertSubtitleToVttText,
@@ -199,7 +200,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const enhancedCanvasRef = useRef<HTMLCanvasElement>(null);
   const [playbackRoute, setPlaybackRoute] = useState<PlaybackRoute>('direct');
   const [codecProbe, setCodecProbe] = useState<CodecProbe | null>(null);
-  const [codecSamples, setCodecSamples] = useState('');
+  const [codecSamples, setCodecSamples] = useState<BrowserCodecSample[]>([]);
   const [audioCodec, setAudioCodec] = useState('');
   const [audioTracks, setAudioTracks] = useState<import('../utils/enhancedPlayer').PlayerAudioTrack[]>([]);
   const [audioTrackId, setAudioTrackId] = useState<number | undefined>();
@@ -2537,7 +2538,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
                             <div className="break-all">音频编码：{audioCodec || '未知'}</div>
                             {codecProbe && <div className="break-words">MSE：{codecProbe.mse === null ? '未知' : codecProbe.mse ? '支持' : '不支持'} · 解码评估：{codecProbe.supported === null ? '参数不足' : codecProbe.supported ? '支持' : '不支持'}{codecProbe.smooth !== null ? (codecProbe.smooth ? ' / 流畅' : ' / 可能卡顿') : ''}{codecProbe.powerEfficient !== null ? (codecProbe.powerEfficient ? ' / 高效' : ' / 非高效') : ''}</div>}
-                            <div className="break-words text-white/60">浏览器编码样例：{codecSamples || '未检测'}</div>
+                            <BrowserCodecSupport samples={codecSamples} />
                             {failedAttempts.length > 0 && <details className="break-words text-amber-200">
                               <summary className="cursor-pointer">本次失败路径（{failedAttempts.length}）</summary>
                               {failedAttempts.map((item, idx) => <div key={idx} className="mt-1">{item}</div>)}
@@ -2652,7 +2653,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                             <div className="break-all">视频编码：{codecProbe?.codec || '未知（片源未提供）'}</div>
                             <div className="break-all">音频编码：{audioCodec || '未知'}</div>
                             {codecProbe && <div className="break-words">MSE：{codecProbe.mse === null ? '未知' : codecProbe.mse ? '支持' : '不支持'} · 解码评估：{codecProbe.supported === null ? '参数不足' : codecProbe.supported ? '支持' : '不支持'}{codecProbe.smooth !== null ? (codecProbe.smooth ? ' / 流畅' : ' / 可能卡顿') : ''}{codecProbe.powerEfficient !== null ? (codecProbe.powerEfficient ? ' / 高效' : ' / 非高效') : ''}</div>}
-                            <div className="break-words text-white/60">浏览器编码样例：{codecSamples || '未检测'}</div>
+                            <BrowserCodecSupport samples={codecSamples} />
                             {failedAttempts.length > 0 && <details className="break-words text-amber-200">
                               <summary className="cursor-pointer">本次失败路径（{failedAttempts.length}）</summary>
                               {failedAttempts.map((item, idx) => <div key={idx} className="mt-1">{item}</div>)}

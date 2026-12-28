@@ -124,8 +124,13 @@ export async function probeVideoCodec(
   return result;
 }
 
-/** These are device-level samples, not a claim about the current stream. */
-export function browserCodecSamples(video: HTMLVideoElement): string {
+export interface BrowserCodecSample {
+  name: string;
+  supported: boolean;
+}
+
+/** These are browser-level samples, not a claim about the current stream or hardware decoding. */
+export function browserCodecSamples(video: HTMLVideoElement): BrowserCodecSample[] {
   const samples = [
     ['AVC', 'avc1.640028', 'video/mp4'], ['HEVC', 'hvc1.2.4.L153.B0', 'video/mp4'],
     ['AV1', 'av01.0.12M.10', 'video/mp4'], ['VP9', 'vp09.00.51.08', 'video/webm'],
@@ -136,6 +141,6 @@ export function browserCodecSamples(video: HTMLVideoElement): string {
     let mse = false;
     try { mse = typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(contentType); }
     catch { /* unavailable */ }
-    return name + ':' + (native || mse ? '支持样例' : '未报告支持');
-  }).join(' · ');
+    return { name, supported: Boolean(native || mse) };
+  });
 }

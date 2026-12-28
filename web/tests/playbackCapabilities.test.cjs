@@ -94,3 +94,11 @@ test('experimental remux is explicit and does not replace existing automatic rou
   assert.equal(chooseFileRoute('remux', 'mkv', '', false), 'remux');
   assert.equal(chooseFileRoute('auto', 'mkv', '', true), 'mediabunny');
 });
+
+
+test('browser codec samples return independent structured support flags', () => {
+  const { browserCodecSamples } = exportsObject;
+  const samples = browserCodecSamples({ canPlayType: mime => mime.includes('hvc1') ? 'maybe' : '' });
+  assert.equal(samples.map(s => s.name).join(','), 'AVC,HEVC,AV1,VP9');
+  assert.equal(samples.map(s => String(s.supported)).join(','), 'true,true,false,false');
+});
