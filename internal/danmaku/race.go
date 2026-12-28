@@ -3,7 +3,6 @@ package danmaku
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math"
 	"time"
 )
@@ -23,21 +22,32 @@ func (r *matchOutcome) rank() int {
 func (s *Service) evaluateSource(ctx context.Context, series string, pq ParsedQuery, c AnimeCandidate) *matchOutcome {
 	p, ok := s.providers[c.Provider]
 	if !ok {
+		s.logCandidate(ctx, pq, c, "拒绝=provider_missing")
 		return nil
 	}
+	start := time.Now()
 	eps, err := s.listEpisodes(ctx, p, c)
 	if err != nil || ctx.Err() != nil {
+		s.logCandidate(ctx, pq, c, fmt.Sprintf("拒绝=episode_list_failed_or_cancelled | %dms", time.Since(start).Milliseconds()))
+		return nil
+	}
+	if len(eps) == 0 {
+		s.logCandidate(ctx, pq, c, "拒绝=no_episodes")
 		return nil
 	}
 	target := episodeQuery(pq, c)
 	ep, ok := PickTargetEpisode(eps, target)
 	if !ok {
+		s.logEpisodeMiss(ctx, target, c, eps)
 		return nil
 	}
+	s.logCandidate(ctx, target, c, fmt.Sprintf("分集命中 | 分集=%d | 标题=%q | 备选标题=%q | 编号=%d | 上游片长=%ds | 本地片长=%.0fs",
+		len(eps), logTitle(ep.Title), logTitle(ep.alternateTitle), ep.EpisodeNum, ep.DurationSec, pq.DurationSec))
 	platform := ep.DurationSec
 	if platform > 0 && pq.DurationSec > 0 {
 		diff := math.Abs(float64(platform)-pq.DurationSec)
 		if diff > math.Max(90, pq.DurationSec*0.2) {
+			s.logCandidate(ctx, pq, c, fmt.Sprintf("拒绝=duration_mismatch | 差值=%.0fs | 容差=%.0fs", diff, math.Max(90, pq.DurationSec*0.2)))
 			return nil
 		}
 		c.Score = (85*c.Score + 15*max(0, 100-int(400*diff/pq.DurationSec))) / 100
@@ -50,14 +60,13 @@ func (s *Service) evaluateSource(ctx context.Context, series string, pq ParsedQu
 		raw, err = s.fetchComments(ctx, p, ep)
 	}
 	if err != nil || ctx.Err() != nil {
+		s.logCandidate(ctx, pq, c, "拒绝=comment_fetch_failed_or_cancelled")
 		return nil
 	}
 	items := cleanEpisode(raw, 0, preferredDuration(pq.DurationSec, platform))
 	stats, valid, reason := ValidateCommentStream(items, pq, pq.DurationSec)
-	if s.log != nil && s.log.Enabled(ctx, slog.LevelDebug) {
-		s.log.Debug(fmt.Sprintf("[弹幕] %s 校验 | 原始=%d | 清洗后=%d | 通过=%t | 原因=%s",
-			p.DisplayName(), len(raw), len(items), valid, reason))
-	}
+	s.logCandidate(ctx, pq, c, fmt.Sprintf("弹幕校验 | 原始=%d | 清洗后=%d | 覆盖=%.2f | 集中度=%.2f | P95=%.0fs | 通过=%t | 原因=%s",
+		len(raw), len(items), stats.Cover, stats.PeakShare, stats.P95Time, valid, reason))
 	if !valid {
 		return nil
 	}

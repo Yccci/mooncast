@@ -66,3 +66,24 @@ func TestDanmakuLogStageLevels(t *testing.T) {
 		t.Fatal(buf.String())
 	}
 }
+
+func TestEpisodeMissDiagnostics(t *testing.T) {
+	var buf bytes.Buffer
+	s := &Service{log: slog.New(slog.NewTextHandler(&buf, nil))}
+	pq := ParseMatchQuery(MatchRequest{Title: "测试综艺", FileName: "2026.11.21.第7期上.mkv"})
+	c := AnimeCandidate{Provider: "tencent", ExternalID: "kan360:3:private-id:qq", Title: "测试综艺", Score: 95}
+	s.logEpisodeMiss(context.Background(), pq, c, []EpisodeCandidate{
+		{Title: "20261121", EpisodeNum: 7, EpisodeID: "private-episode"},
+		{Title: "20261121下", PlayURL: "https://example.org/?token=private-token"},
+		{Title: "20261120上"},
+		{Title: "20261121上 加更"},
+	})
+	for _, want := range []string{"360聚合-腾讯视频", "分集=4", "segment_missing", "segment_mismatch", "date_mismatch", "edition_mismatch"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Fatalf("missing %q in %s", want, buf.String())
+		}
+	}
+	if strings.Contains(buf.String(), "private-") {
+		t.Fatal("sensitive data leaked")
+	}
+}

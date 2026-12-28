@@ -60,6 +60,38 @@ func TestEditionDates(t *testing.T) {
 	}
 }
 
+func TestDateSegmentEditionMatching(t *testing.T) {
+	pq := ParseMatchQuery(MatchRequest{Title: "现在就出发 第四季", FileName: "2026.11.21.第7期上：节目标题.mkv", MediaType: "variety"})
+	for _, title := range []string{"20261121上", "20261121期 上", "20261121期（上）", "2026-11-21期（上）", "2026.11.21上集", "2026年11月21日上", "20261121期 第7期上"} {
+		ep := EpisodeCandidate{Title: title, EpisodeNum: 14}
+		got := parseEdition(title)
+		if got.Date != 20261121 || got.Segment != "上" || (got.Issue != 0 && got.Issue != 7) {
+			t.Fatalf("incorrect edition %q: %+v", title, got)
+		}
+		if _, ok := PickTargetEpisode([]EpisodeCandidate{ep}, pq); !ok {
+			t.Fatalf("missed %q", title)
+		}
+	}
+	for _, title := range []string{"20261121下", "20261121", "20261121上线", "20261121期（下）", "20261120上", "20261121期 第8期上", "20261121上 加更"} {
+		if _, ok := PickTargetEpisode([]EpisodeCandidate{{Title: title, EpisodeNum: 7}}, pq); ok {
+			t.Fatalf("accepted wrong edition %q", title)
+		}
+	}
+	ep := EpisodeCandidate{Title: "泰国限定皮肤上线", alternateTitle: "20261121期（上）", EpisodeNum: 14}
+	if _, ok := PickTargetEpisode([]EpisodeCandidate{ep}, pq); !ok {
+		t.Fatal("lost alternate title")
+	}
+	ep.Title = "第7期下"
+	if _, ok := PickTargetEpisode([]EpisodeCandidate{ep}, pq); ok {
+		t.Fatal("accepted contradictory title")
+	}
+	ep.Title = "第7期上"
+	ep.alternateTitle = "20261121期（上） 加更"
+	if _, ok := PickTargetEpisode([]EpisodeCandidate{ep}, pq); ok {
+		t.Fatal("accepted alternate special edition")
+	}
+}
+
 func TestSeriesIdentityFormat(t *testing.T) {
 	req := MatchRequest{Viewer: 12, LibraryIdentity: "lib", MediaKey: "media"}
 	pq := ParsedQuery{NormCore: "title", MediaType: "tv", Year: 2026, Season: 4, part: 2}

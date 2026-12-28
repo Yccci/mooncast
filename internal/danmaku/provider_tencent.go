@@ -322,8 +322,9 @@ func (p *tencentProvider) fetchCoverEpisodes(ctx context.Context, cid string) ([
 					dur, _ := strconv.Atoi(strings.TrimSpace(params["duration"]))
 					out = append(out, EpisodeCandidate{
 						EpisodeNum:  epNum,
-						Title:       title,
-						EpisodeID:   vid,
+						Title:          title,
+						alternateTitle: strings.TrimSpace(params["title"]),
+						EpisodeID:      vid,
 						PlayURL:     fmt.Sprintf("https://v.qq.com/x/cover/%s/%s.html", cid, vid),
 						DurationSec: dur,
 					})

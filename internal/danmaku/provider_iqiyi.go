@@ -244,8 +244,9 @@ func (p *iqiyiProvider) fetchBaseInfoEpisodes(ctx context.Context, entityID stri
 		}
 		out = append(out, EpisodeCandidate{
 			EpisodeNum:  order,
-			Title:       title,
-			EpisodeID:   tvid,
+			Title:          title,
+			alternateTitle: strings.TrimSpace(e.Title),
+			EpisodeID:      tvid,
 			PlayURL:     strings.TrimSpace(e.PageURL),
 			DurationSec: parseColonTimeSec(e.Duration),
 		})

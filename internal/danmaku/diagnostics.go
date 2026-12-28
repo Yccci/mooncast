@@ -30,6 +30,55 @@ func logTitle(title string) string {
 	return b.String()
 }
 
+func sourceLogLabel(c AnimeCandidate) string {
+	label := ProviderLabel(c.Provider)
+	if strings.HasPrefix(c.ExternalID, "kan360:") {
+		return "360聚合-" + label
+	}
+	return "原生-" + label
+}
+
+func (s *Service) logCandidate(ctx context.Context, pq ParsedQuery, c AnimeCandidate, detail string) {
+	if s.log == nil || !s.log.Enabled(ctx, slog.LevelInfo) {
+		return
+	}
+	s.log.InfoContext(ctx, fmt.Sprintf("[弹幕] 来源诊断 | %s | %s | 作品=%q | 匹配分=%d | %s",
+		logTitle(pq.CleanTitle), sourceLogLabel(c), logTitle(c.Title), c.Score, detail))
+}
+
+// On failed selection, show a bounded sample and count every edition rejection.
+func (s *Service) logEpisodeMiss(ctx context.Context, pq ParsedQuery, c AnimeCandidate, eps []EpisodeCandidate) {
+	if s.log == nil || !s.log.Enabled(ctx, slog.LevelInfo) {
+		return
+	}
+	reasons := make(map[string]int)
+	var relevant, other []string
+	for _, ep := range eps {
+		got, _ := candidateEdition(ep)
+		reason := "episode_not_selected"
+		if !pq.manualEpisode && (pq.MediaType == "variety" || pq.edition.Kind != "") {
+			_, reason = editionScore(ep, pq)
+			if reason == "" {
+				reason = "eligible_or_tied"
+			}
+		}
+		reasons[reason]++
+		isRelevant := (pq.edition.Date != 0 && got.Date == pq.edition.Date) ||
+			(pq.Episode > 0 && (got.Issue == pq.Episode || ep.EpisodeNum == pq.Episode))
+		if (isRelevant && len(relevant) >= 8) || (!isRelevant && len(other) >= 4) {
+			continue
+		}
+		detail := fmt.Sprintf("标题=%q 备选标题=%q 编号=%d 日期=%d 期=%d 分段=%q 版本=%q 片长=%ds 原因=%s",
+			logTitle(ep.Title), logTitle(ep.alternateTitle), ep.EpisodeNum, got.Date, got.Issue, got.Segment, got.Kind, ep.DurationSec, reason)
+		if isRelevant {
+			relevant = append(relevant, detail)
+		} else {
+			other = append(other, detail)
+		}
+	}
+	s.logCandidate(ctx, pq, c, fmt.Sprintf("分集匹配失败 | 分集=%d | 原因统计=%v | 样本=%s", len(eps), reasons, strings.Join(append(relevant, other...), "; ")))
+}
+
 func (s *Service) logStage(ctx context.Context, provider, stage string, start time.Time, count int, err error) {
 	if s.log == nil || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 		return

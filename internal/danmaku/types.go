@@ -107,6 +107,7 @@ type EpisodeCandidate struct {
 	EpisodeID   string `json:"episode_id"`   // 用于拉取弹幕的唯一标识（URL / vid / cid）
 	PlayURL     string `json:"play_url,omitempty"`
 	DurationSec int    `json:"duration_sec,omitempty"`
+	alternateTitle string // supplementary upstream title; never serialized to clients
 }
 
 // QualityStats 吸收并强化猫窝 dmQuality 的三项核心质量指标，用于服务端自动筛除错配源。

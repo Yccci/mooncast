@@ -24,28 +24,59 @@ type episodeEdition struct {
 }
 
 // Delimited dates require both separators; compact dates require exactly eight digits.
-func parseEditionDate(s string) int {
-	if m := datePattern.FindStringSubmatch(s); m != nil {
-		y, _ := strconv.Atoi(m[1])
-		month, day := m[2], m[3]
-		if month == "" {
-			month, day = m[4], m[5]
-		}
-		mo, _ := strconv.Atoi(month)
-		d, _ := strconv.Atoi(day)
-		date := time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC)
-		if int(date.Month()) == mo && date.Day() == d {
-			return y*10000 + mo*100 + d
-		}
+// The span excludes the following boundary character, except the literal 日 suffix.
+func editionDateSpan(s string) (value, start, end int) {
+	m := datePattern.FindStringSubmatchIndex(s)
+	if m == nil {
+		return 0, -1, -1
 	}
-	return 0
+	y, _ := strconv.Atoi(s[m[2]:m[3]])
+	mi, di := 4, 6
+	if m[mi] < 0 {
+		mi, di = 8, 10
+	}
+	mo, _ := strconv.Atoi(s[m[mi]:m[mi+1]])
+	d, _ := strconv.Atoi(s[m[di]:m[di+1]])
+	date := time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC)
+	if int(date.Month()) != mo || date.Day() != d {
+		return 0, -1, -1
+	}
+	end = m[di+1]
+	if strings.HasPrefix(s[end:], "日") {
+		end += len("日")
+	}
+	return y*10000 + mo*100 + d, m[2], end
+}
+
+func parseEditionDate(s string) int {
+	date, _, _ := editionDateSpan(s)
+	return date
+}
+
+// A date followed by 期 is a date label, not an issue number.
+func editionIssueIndex(s string, dateStart, dateEnd int) []int {
+	for _, loc := range issuePattern.FindAllStringSubmatchIndex(s, -1) {
+		if dateStart >= 0 && loc[2] < dateEnd && loc[3] > dateStart {
+			continue
+		}
+		return loc
+	}
+	return nil
 }
 
 func parseEdition(s string) (e episodeEdition) {
-	e.Date = parseEditionDate(s)
-	if loc := issuePattern.FindStringSubmatchIndex(s); loc != nil {
+	var dateStart, dateEnd int
+	e.Date, dateStart, dateEnd = editionDateSpan(s)
+	if loc := editionIssueIndex(s, dateStart, dateEnd); loc != nil {
 		e.Issue = cnToInt(s[loc[2]:loc[3]])
 		if m := issueSegmentPattern.FindStringSubmatch(s[loc[1]:]); m != nil {
+			e.Segment = m[1]
+		}
+	}
+	if dateEnd >= 0 && e.Segment == "" {
+		suffix := strings.TrimSpace(s[dateEnd:])
+		suffix = strings.TrimPrefix(suffix, "期")
+		if m := issueSegmentPattern.FindStringSubmatch(suffix); m != nil {
 			e.Segment = m[1]
 		}
 	}
@@ -87,7 +118,8 @@ func addEpisodeHints(pq *ParsedQuery, req MatchRequest) {
 		pq.part, _ = strconv.Atoi(m[1])
 	}
 	if pq.MediaType == "variety" && req.Title != "" {
-		if loc := issuePattern.FindStringIndex(req.Title); loc != nil && loc[0] > 0 {
+		_, start, end := editionDateSpan(req.Title)
+		if loc := editionIssueIndex(req.Title, start, end); loc != nil && loc[0] > 0 {
 			if title := cleanMediaTitle(req.Title[:loc[0]]); title != "" {
 				pq.CleanTitle, pq.SearchQuery, pq.NormCore = title, title, normalizeTitleCore(title)
 			}
@@ -97,45 +129,94 @@ func addEpisodeHints(pq *ParsedQuery, req MatchRequest) {
 	pq.IsSpecial = pq.IsSpecial || e.Kind != ""
 }
 
+// Merge structured hints from both platform titles, rejecting contradictory metadata.
+func candidateEdition(ep EpisodeCandidate) (episodeEdition, bool) {
+	a, b := parseEdition(ep.Title), parseEdition(ep.alternateTitle)
+	if (a.Date != 0 && b.Date != 0 && a.Date != b.Date) ||
+		(a.Issue != 0 && b.Issue != 0 && a.Issue != b.Issue) ||
+		(a.Segment != "" && b.Segment != "" && a.Segment != b.Segment) ||
+		(a.Kind != "" && b.Kind != "" && a.Kind != b.Kind) {
+		return a, false
+	}
+	if a.Date == 0 {
+		a.Date = b.Date
+	}
+	if a.Issue == 0 {
+		a.Issue = b.Issue
+	}
+	if a.Segment == "" {
+		a.Segment = b.Segment
+	}
+	if a.Kind == "" {
+		a.Kind = b.Kind
+	}
+	return a, true
+}
+
+// editionScore is shared by selection and diagnostics so rejection reasons cannot drift.
+func editionScore(ep EpisodeCandidate, pq ParsedQuery) (int, string) {
+	want := pq.edition
+	got, consistent := candidateEdition(ep)
+	if !consistent {
+		return 0, "metadata_conflict"
+	}
+	if got.Kind != want.Kind {
+		return 0, "edition_mismatch"
+	}
+	if got.Segment != want.Segment {
+		if got.Segment == "" {
+			return 0, "segment_missing"
+		}
+		return 0, "segment_mismatch"
+	}
+	if want.Kind == "" && (containsJunkKeyword(ep.Title) || containsJunkKeyword(ep.alternateTitle)) {
+		return 0, "junk_title"
+	}
+	score := 0
+	if want.Date != 0 && got.Date != 0 {
+		if want.Date != got.Date {
+			return 0, "date_mismatch"
+		}
+		score += 8
+	}
+	n := got.Issue
+	if n == 0 {
+		m := specialPattern.FindStringSubmatch(ep.Title)
+		if m == nil {
+			m = specialPattern.FindStringSubmatch(ep.alternateTitle)
+		}
+		if m != nil && m[2] != "" {
+			n, _ = strconv.Atoi(m[2])
+		} else if score == 0 {
+			n = ep.EpisodeNum
+		}
+	}
+	if pq.Episode > 0 && n > 0 {
+		if n != pq.Episode {
+			return 0, "issue_mismatch"
+		}
+		score += 4
+	}
+	if score == 0 && want.Kind != "" && pq.Episode == 0 {
+		score = 1
+	}
+	if score == 0 {
+		return 0, "identity_missing"
+	}
+	if pq.DurationSec > 0 && ep.DurationSec > 0 && math.Abs(float64(ep.DurationSec)-pq.DurationSec) < pq.DurationSec*0.05 {
+		score++
+	}
+	return score, ""
+}
+
 // 对同一期上下段、加更版及特别篇拒绝按列表下标猜测。
 func pickEdition(eps []EpisodeCandidate, pq ParsedQuery) (EpisodeCandidate, bool) {
-	want := pq.edition
 	best, tie := 0, false
 	var winner EpisodeCandidate
 	for _, ep := range eps {
-		got := parseEdition(ep.Title)
-		if got.Kind != want.Kind || got.Segment != want.Segment || (want.Kind == "" && containsJunkKeyword(ep.Title)) {
+		score, reason := editionScore(ep, pq)
+		if reason != "" {
 			continue
-		}
-		score := 0
-		if want.Date != 0 && got.Date != 0 {
-			if want.Date != got.Date {
-				continue
-			}
-			score += 8
-		}
-		n := got.Issue
-		if n == 0 {
-			if m := specialPattern.FindStringSubmatch(ep.Title); m != nil && m[2] != "" {
-				n, _ = strconv.Atoi(m[2])
-			} else if score == 0 {
-				n = ep.EpisodeNum
-			}
-		}
-		if pq.Episode > 0 && n > 0 {
-			if n != pq.Episode {
-				continue
-			}
-			score += 4
-		}
-		if score == 0 && want.Kind != "" && pq.Episode == 0 {
-			score = 1
-		}
-		if score == 0 {
-			continue
-		}
-		if pq.DurationSec > 0 && ep.DurationSec > 0 && math.Abs(float64(ep.DurationSec)-pq.DurationSec) < pq.DurationSec*0.05 {
-			score++
 		}
 		if score > best {
 			best, winner, tie = score, ep, false
