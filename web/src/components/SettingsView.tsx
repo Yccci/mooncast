@@ -170,6 +170,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [pansouProxy, setPansouProxy] = useState('');
   const [tgChannels, setTgChannels] = useState<TelegramChannelTag[]>([]);
   const [danmuEnabled, setDanmuEnabled] = useState(true);
+  const [autoFind, setAutoFind] = useState(false);
   const [proxyFallbackEnabled, setProxyFallbackEnabled] = useState(false);
   const [danmuApiBase, setDanmuApiBase] = useState('');
   const [danmuApiToken, setDanmuApiToken] = useState('');
@@ -332,6 +333,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         setTgChannels(known.map((name) => ({ name, enabled: on.has(name) })));
       }
       setDanmuEnabled(s.danmu_enabled !== false);
+      setAutoFind(s.track_auto_find_enabled === true);
       setProxyFallbackEnabled(s.proxy_fallback_enabled === true);
       setDanmuApiBase(s.danmu_api_base || '');
       setDanmuApiToken('');
@@ -833,6 +835,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         pansou_channels: tgChannels.filter((ch) => ch.enabled).map((ch) => ch.name),
         danmu_enabled: danmuEnabled,
         proxy_fallback_enabled: proxyFallbackEnabled,
+        track_auto_find_enabled: autoFind,
         danmu_api_base: danmuApiBase.trim(),
         danmu_api_token: danmuApiToken.trim() || undefined,
         log_retention_days: logRetentionDays,
@@ -1871,6 +1874,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                   </p>
                 </div>
                 <MacSwitch checked={proxyFallbackEnabled} onChange={setProxyFallbackEnabled} />
+              </div>
+              <div className="rounded-2xl border border-[var(--border-hairline)] p-3.5 sm:p-4 flex items-center justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <h4 className="text-[13px] font-semibold">追更自动换源与补集</h4>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    默认关闭。开启后，夸克追更源失效或定时检查没有更新时，系统会搜索其他分享，匹配剧名和集数后可更换订阅源并转存缺集。保存系统配置后生效。
+                  </p>
+                </div>
+                <MacSwitch checked={autoFind} onChange={setAutoFind} />
               </div>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">

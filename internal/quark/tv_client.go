@@ -42,11 +42,6 @@ const (
 	readLimit           = 8 << 20
 )
 
-type cachedOriginalDownload struct {
-	info      *domain.DownloadInfo
-	expiresAt time.Time
-}
-
 // Client 是夸克 TV 开放接口的最小客户端，只承载播放接管所需能力。
 type TVClient struct {
 	gate cooldown
@@ -66,8 +61,6 @@ type TVClient struct {
 	accessToken    string
 	tokenExpiresAt time.Time
 
-	origMu    sync.Mutex
-	origCache map[string]cachedOriginalDownload
 }
 
 // NewClient 以持久化的 TV 凭证构造客户端。deviceID 为空时自动生成。
@@ -83,7 +76,6 @@ func NewTVClient(deviceID, refreshToken, accessToken string, tokenExpiresAt time
 		refreshToken:   refreshToken,
 		accessToken:    accessToken,
 		tokenExpiresAt: tokenExpiresAt,
-		origCache:      make(map[string]cachedOriginalDownload),
 	}
 }
 

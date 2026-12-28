@@ -56,6 +56,10 @@ type playCache[T any] struct {
 }
 
 func (c *playCache[T]) get(ctx context.Context, key string, fetch func(context.Context) (T, error)) (T, error) {
+	return c.getFor(ctx, key, 3*time.Minute, fetch)
+}
+
+func (c *playCache[T]) getFor(ctx context.Context, key string, ttl time.Duration, fetch func(context.Context) (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil { return zero, err }
 	fresh, _ := ctx.Value(refreshPlaybackKey{}).(bool)
@@ -80,7 +84,7 @@ func (c *playCache[T]) get(ctx context.Context, key string, fetch func(context.C
 				for k := range c.items { delete(c.items, k); break }
 			}
 		}
-		c.items[key] = playResult[T]{value, time.Now().Add(3*time.Minute)}
+		c.items[key] = playResult[T]{value, time.Now().Add(ttl)}
 		c.mu.Unlock()
 		return value, nil
 	})
@@ -126,7 +130,7 @@ func (c *TVClient) ListStreamingQualities(ctx context.Context, fid string, pref 
 func (c *TVClient) ResolveOriginalDownload(ctx context.Context, fid string) (*domain.DownloadInfo, error) {
 	_, _, token, _ := c.Snapshot()
 	key := fmt.Sprintf("%x:%s", sha256.Sum256([]byte(token)), fid)
-	info, err := c.originals.get(ctx, key, func(work context.Context) (*domain.DownloadInfo, error) {
+	info, err := c.originals.getFor(ctx, key, originalDownloadTTL, func(work context.Context) (*domain.DownloadInfo, error) {
 		return c.fetchOriginal(work, fid)
 	})
 	if info == nil { return nil, err }
