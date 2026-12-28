@@ -321,7 +321,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         }
     }
 
-    /** 导航栏：左右循环切换项，下键进入内容区，中间键选中。 */
+    /** 内容页 Tab 随焦点切换；搜索、设置仅确认进入；下键进入当前内容。 */
     private fun bindRail() {
         railItems.forEachIndexed { index, item ->
             item.setOnClickListener { activateRail(index) }
@@ -331,6 +331,13 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                     .scaleY(if (hasFocus) 1.04f else 1f)
                     .setDuration(120L)
                     .start()
+                if (hasFocus && isContentTab(index) && tabsReady && !externalPageOpen && !changingContent) {
+                    // Defer Fragment transactions until focus dispatch finishes. If another
+                    // tab gained focus meanwhile, ignore this obsolete selection.
+                    v.post {
+                        if (v.hasFocus() && !isFinishing && !isDestroyed) selectRail(index)
+                    }
+                }
             }
             item.setOnKeyListener { _, keyCode, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
@@ -344,7 +351,10 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        if (event.repeatCount == 0) activateRail(index)
+                        if (event.repeatCount == 0 && tabsReady && !externalPageOpen && !changingContent) {
+                            if (isContentTab(index)) selectRail(index)
+                            enterContent()
+                        }
                         true
                     }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
@@ -362,7 +372,10 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         val target = TvRail.adjacentTab(index, direction)
         railItems[target].requestFocus()
     }
-    // 左右只移动焦点。确认或下键才切页，经过搜索和设置时不会启动 Activity。
+    private fun isContentTab(index: Int): Boolean =
+        index == TvRail.TAB_HOME || index == TvRail.TAB_LIBRARY || index == TvRail.TAB_HISTORY
+
+    // 内容页随焦点切换；确认键仍可进入内容区或打开搜索、设置。
     private fun activateRail(index: Int) {
         if (!tabsReady || externalPageOpen || changingContent) return
         selectRail(index)
