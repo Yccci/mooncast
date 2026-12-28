@@ -74,6 +74,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -193,6 +194,15 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var episodeLoadJob: Job? = null
     private var streamLoadJob: Job? = null
     private var episodeLoadGen: Long = 0L
+    private var episodeStartMs = 0L
+    private var sourceReadyMs = -1L
+    private var prepareMs = -1L
+    private var bufferingMotion = false
+    private var lastDanmakuPlaying = false
+    private var nextSourceJob: Job? = null
+    private var nextSource: PlayInfo? = null
+    private var nextFid = ""
+    private var nextSourceAt = 0L
     private var streamLoadGen: Long = 0L
     private var switchToast: Toast? = null
     private var historySavedOnExit: Boolean = false
@@ -229,6 +239,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     override fun onStop() {
         playerStarted = false
+        clearNextSource()
+        danmakuOverlay?.setPlayback((engine?.getCurrentPositionMs() ?: 0L) / 1000.0, true)
         resetMonitor()
         restoreDisplay()
         uiHandler.removeCallbacks(danmakuTick)
@@ -250,9 +262,12 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                         overlay.showOpeningNotice(it)
                     }
                 }
-                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing)
+                val motion = bufferingMotion && eng.expectsProgress() && !playing
+                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing && !motion, motion)
+                if (playing && playerStarted && overlay.hasTimeline()) {
+                    uiHandler.postDelayed(this, overlay.sampleDelayMs(eng.getSpeed()))
+                }
             }
-            uiHandler.postDelayed(this, 80)
         }
     }
 
@@ -485,6 +500,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         appliedAutoSubPref = false
         applyWindowColorMode(created.kernel)
         hud?.bind(created, this)
+        tvHud?.onSeekCommitted = { syncDanmakuTick() }
         wrapEngineListener(created)
         hud?.setTitle(displayTitle())
         hud?.setHasPrevNext(hasPrev(), hasNext())
@@ -500,10 +516,18 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val hudListener = created.listener
         created.listener = object : PlayerEngineListener {
             override fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
+                if (created !== engine) return
                 hudListener?.onPlaybackStateChanged(isPlaying, isBuffering)
+                val moving = danmakuStreamStarted && isBuffering && created.expectsProgress()
+                if (lastDanmakuPlaying != isPlaying || moving != bufferingMotion) {
+                    lastDanmakuPlaying = isPlaying
+                    bufferingMotion = moving
+                    syncDanmakuTick()
+                }
             }
 
             override fun onTracksChanged(tracks: List<TrackItem>) {
+                if (created !== engine) return
                 hudListener?.onTracksChanged(tracks)
                 currentTracks = tracks
                 pendingSelectTrack?.let { pending ->
@@ -811,6 +835,14 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         sourceRefreshAttempts = 0
         sourceRefreshPosition = startPositionMs
         val gen = ++episodeLoadGen
+        episodeStartMs = android.os.SystemClock.elapsedRealtime()
+        sourceReadyMs = -1L
+        prepareMs = -1L
+        val warmed = nextSource?.takeIf {
+            plan.rawFid == nextFid && episodeStartMs - nextSourceAt in 0L..60_000L
+        }
+        clearNextSource()
+        currentTracks = emptyList()
         ++streamLoadGen
 
         val targetEpName = ep?.episodeName
@@ -863,10 +895,17 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         )
 
         episodeLoadJob = lifecycleScope.launch {
+            // External tracks must be present when the engine builds its media item.
+            val librarySubs = if (BuildConfig.IS_TV && launchArgs.mediaItemId > 0L &&
+                externalSubs.none { it.url.contains("/stream/subtitle/") }) async {
+                runCatching { api.getLibrarySubtitles(launchArgs.mediaItemId) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrNull()
+            } else null
             val result = runCatching {
                 var info: PlayInfo? = null
                 if (!plan.forceShareSwitch && plan.rawFid.isNotBlank()) {
-                    info = runCatching { api.resolvePlay(plan.rawFid) }
+                    info = warmed ?: runCatching { api.resolvePlay(plan.rawFid) }
                         .onFailure { if (it is CancellationException) throw it }
                         .getOrNull()
                 }
@@ -954,13 +993,17 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 } else {
                     throw IllegalStateException("未找到可用剧集播放流")
                 }
+                sourceReadyMs = android.os.SystemClock.elapsedRealtime() - episodeStartMs
                 if (launchArgs.mediaItemId > 0L &&
                     externalSubs.none { it.url.contains("/stream/subtitle/") }
                 ) {
-                    runCatching { api.getLibrarySubtitles(launchArgs.mediaItemId) }
-                        .onFailure { if (it is CancellationException) throw it }
-                        .getOrNull()
-                        ?.forEach { sub ->
+                    val subs = if (librarySubs != null) librarySubs.await() else {
+                        runCatching { api.getLibrarySubtitles(launchArgs.mediaItemId) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull()
+                    }
+                    if (gen != episodeLoadGen) return@runCatching null
+                    subs?.forEach { sub ->
                             if (cloudSubs.none { it.fid == sub.fid && it.fileName == sub.fileName }) {
                                 cloudSubs += sub
                             }
@@ -969,6 +1012,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 }
                 resolvedInfo
             }
+            librarySubs?.cancel()
 
             if (gen != episodeLoadGen) return@launch
             result.onSuccess { info ->
@@ -1111,7 +1155,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val gen = ++streamLoadGen
         streamLoadJob = lifecycleScope.launch {
             appliedAutoSubPref = false
-            loadSubtitleMemory()
+            if (!BuildConfig.IS_TV) loadSubtitleMemory()
+            else subtitleBindingLoaded = false
             if (url.contains("/api/v1/stream/original/", ignoreCase = true)) {
                 DiagnosticLog.e("play", "blocked NAS original proxy ${DiagnosticLog.redact(url)}")
                 Toast.makeText(this@MoonCastPlayerActivity, "原画禁止走 NAS 代理", Toast.LENGTH_LONG).show()
@@ -1161,6 +1206,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 DiagnosticLog.i("play", "local proxy $playUrl threads=$proxyThreads")
             }
             val targetEngine = engine
+            if (BuildConfig.IS_TV) {
+                currentTracks = emptyList()
+                if (prepareMs < 0) prepareMs = android.os.SystemClock.elapsedRealtime() - episodeStartMs
+            }
             targetEngine?.setDetectedDolbyVision(detectedDv && currentQualityKey == "original")
             targetEngine?.load(
                 url = playUrl,
@@ -1179,6 +1228,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             )
             if (targetEngine != null) {
                 danmakuStreamStarted = true
+                syncDanmakuTick()
+                if (BuildConfig.IS_TV) launch { loadSubtitleMemory() }
                 if (resumeAfterQualityChoice) {
                     resumeAfterQualityChoice = false
                     targetEngine.play()
@@ -1312,6 +1363,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             subtitlePreferredFid = launchArgs.preferredSubtitleFid.takeIf { it.isNotBlank() }
             subtitlePreferredName = launchArgs.preferredSubtitleName.takeIf { it.isNotBlank() }
             subtitleBindingLoaded = true
+            if (BuildConfig.IS_TV) maybeApplySubtitlePreference(currentTracks)
             return
         }
 
@@ -1335,7 +1387,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
 
         if (prefs.authToken.isNotBlank() && mediaKey.isNotBlank()) {
-            val binding = runCatching { api.getSubtitleBinding(mediaKey, videoFid) }.getOrNull()
+            val binding = runCatching { api.getSubtitleBinding(mediaKey, videoFid) }
+                .onFailure { if (it is CancellationException) throw it }.getOrNull()
+            if (videoFid != subtitleVideoFid() || appliedAutoSubPref) return
             if (binding != null) {
                 if (binding.subtitleFid == "off" || binding.subtitleName == "off") {
                     subtitleMemoryOff = true
@@ -1355,6 +1409,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     private fun persistSubtitleChoice(track: TrackItem?) {
+        if (BuildConfig.IS_TV) appliedAutoSubPref = true
         val videoFid = subtitleVideoFid()
         val mediaKey = launchArgs.mediaKey
         if (videoFid.isBlank()) return
@@ -1538,6 +1593,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         historyJob = lifecycleScope.launch {
             while (isActive) {
                 delay(10_000)
+                warmNextSource()
                 pushWatchHistory()
             }
         }
@@ -1550,6 +1606,33 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     }
                 }
             }
+        }
+    }
+
+    private fun clearNextSource() {
+        nextSourceJob?.cancel()
+        nextSourceJob = null
+        nextFid = ""
+        nextSource = null
+    }
+
+    // Only pre-resolve one library entry. Never start a preview transfer or fetch media bytes.
+    private fun warmNextSource() {
+        if (!BuildConfig.IS_TV || !playerStarted || launchArgs.mediaItemId <= 0L ||
+            launchArgs.mode == "preview" || !hasNext() || nextSourceJob != null) return
+        val player = engine ?: return
+        if (!player.isPlaying() || player.isLooping() ||
+            player.getDurationMs() - player.getCurrentPositionMs() !in 1L..45_000L) return
+        val fid = episodeList[currentIndex + 1].fid.orEmpty().trim()
+        if (fid.isEmpty() || fid == currentFid) return
+        val gen = episodeLoadGen
+        nextSourceJob = lifecycleScope.launch {
+            val info = runCatching { api.resolvePlay(fid) }.getOrNull() ?: return@launch
+            if (!isActive || !playerStarted || gen != episodeLoadGen ||
+                (info.original == null && info.transcodes.isEmpty())) return@launch
+            nextFid = fid
+            nextSourceAt = android.os.SystemClock.elapsedRealtime()
+            nextSource = info
         }
     }
 
@@ -1646,6 +1729,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         danmakuJob = null
         danmakuLoaded = false
         danmakuStreamStarted = false
+        bufferingMotion = false
+        lastDanmakuPlaying = false
+        uiHandler.removeCallbacks(danmakuTick)
         danmakuNoticeIssued = false
         danmakuPendingNotice = null
         danmakuOverlay?.clearOpeningNotice()
@@ -1672,13 +1758,21 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 if (!retryDanmakuWithResolvedFile(generation, file) &&
                     generation == danmakuGeneration && prefs.danmakuEnabled) {
                     danmakuPendingNotice = "弹幕加载失败，请稍后重试"
+                    syncDanmakuTick()
                 }
                 return@launch
             }
             val items = withContext(Dispatchers.Default) {
-                res.comments.map {
-                    com.mooncast.player.danmaku.DanmakuComment(it.time, it.mode, it.color, it.text)
-                }.sortedBy { it.time }
+                val list = ArrayList<com.mooncast.player.danmaku.DanmakuComment>(res.comments.size)
+                var sorted = true
+                for ((index, item) in res.comments.withIndex()) {
+                    if (index % 128 == 0 && !isActive) throw CancellationException("episode changed")
+                    if (item.text.isBlank() || !item.time.isFinite()) continue
+                    if (list.isNotEmpty() && item.time < list.last().time) sorted = false
+                    list.add(com.mooncast.player.danmaku.DanmakuComment(item.time, item.mode, item.color, item.text))
+                }
+                if (!sorted) list.sortBy { it.time }
+                list
             }
             if (!isActive || generation != danmakuGeneration || !prefs.danmakuEnabled) return@launch
             danmakuLoaded = (res.matched || !res.enabled || !res.configured) &&
@@ -1695,9 +1789,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
             // Late arrivals join the current video clock, rather than replaying earlier comments.
             danmakuOverlay?.setPlayback(engine?.getCurrentPositionMs()?.div(1000.0) ?: 0.0,
-                !danmakuStreamStarted || engine?.isPlaying() != true ||
+                !playerStarted || !danmakuStreamStarted || engine?.isPlaying() != true ||
                     (!danmakuNoticeIssued && danmakuPendingNotice != null))
             danmakuOverlay?.setComments(items, alreadySorted = true)
+            syncDanmakuTick()
         }
     }
 
@@ -1768,6 +1863,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val player = engine ?: return emptyList()
         return buildList {
             addAll(player.playbackDiagnostics())
+            if (sourceReadyMs >= 0) add("片源就绪：$sourceReadyMs ms")
+            if (prepareMs >= 0) add("开始加载：$prepareMs ms（自选集起）")
+            if (prefs.danmakuEnabled) danmakuOverlay?.let { add(it.diagnostics()) }
             val rate = windowManager.defaultDisplay.refreshRate
             add("屏幕刷新率：%.2f Hz".format(rate))
             if (lastRecovery.isNotBlank()) add("最近恢复操作：$lastRecovery")
@@ -1804,8 +1902,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             isChecked = prefs.danmakuEnabled
             textSize = 16f
             setOnCheckedChangeListener { _, checked ->
-                prefs.danmakuEnabled = checked
-                applyDanmakuOverlayPrefs()
+                if (prefs.danmakuEnabled != checked) onDanmakuToggle()
             }
         }
         root.addView(
@@ -2206,6 +2303,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             destroyPreviewOnExit()
         }
         uiHandler.removeCallbacksAndMessages(null)
+        clearNextSource()
+        sourceRefreshJob?.cancel()
         danmakuJob?.cancel()
         episodeLoadJob?.cancel()
         streamLoadJob?.cancel()

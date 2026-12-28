@@ -130,9 +130,15 @@ class MpvEngine(
 
     private var paused: Boolean = false
     private var buffering: Boolean = false
+    private var loadStartedMs = 0L
+    private var firstRestartMs = -1L
+    private var waitStartedMs = 0L
+    private var waitTotalMs = 0L
+    private var waitCount = 0
     private var eofReached: Boolean = false
-    private var durationMs: Long = 0L
-    private var positionMs: Long = 0L
+    @Volatile private var durationMs: Long = 0L
+    @Volatile private var positionMs: Long = 0L
+    @Volatile private var observedPositionAt = 0L
     private var pendingResumeMs: Long = 0L
     private var cacheDurationSec: Double = 0.0
     private var cacheBufferingPct: Int = 100
@@ -357,6 +363,11 @@ class MpvEngine(
             listener?.onPlayerError("MPV 内核不可用，请改用 EXO")
             return
         }
+        loadStartedMs = android.os.SystemClock.elapsedRealtime()
+        firstRestartMs = -1L
+        waitStartedMs = 0L
+        waitTotalMs = 0L
+        waitCount = 0
         currentUrl = url
         currentHeaders = headers
         currentTitle = title
@@ -370,6 +381,8 @@ class MpvEngine(
         externalSubs.addAll(externalSubtitles)
         pendingResumeMs = resumePositionMs.coerceAtLeast(0L)
         positionMs = pendingResumeMs
+        observedPositionAt = android.os.SystemClock.elapsedRealtime()
+        durationMs = 0L
         cacheDurationSec = 0.0
         cacheBufferingPct = 100
         eofReached = false
@@ -437,6 +450,7 @@ class MpvEngine(
     override fun seekTo(positionMs: Long) {
         val target = positionMs.coerceAtLeast(0L)
         this.positionMs = target
+        observedPositionAt = android.os.SystemClock.elapsedRealtime()
         mpv?.command(arrayOf("seek", formatSeconds(target), "absolute+exact"))
     }
 
@@ -456,6 +470,9 @@ class MpvEngine(
         instance.getPropertyString("audio-out-params/format")?.let { add("音频输出：$it") }
         instance.getPropertyString("audio-out-params/hr-channels")?.let { add("输出声道：$it") }
         add("已缓冲：${cacheDurationSec.toInt()} 秒")
+        if (firstRestartMs >= 0L) add("MPV 加载至开始播放：$firstRestartMs ms")
+        val waiting = if (waitStartedMs > 0L) android.os.SystemClock.elapsedRealtime() - waitStartedMs else 0L
+        add("起播后缓冲（含跳转）：$waitCount 次 · ${waitTotalMs + waiting} ms")
     }
 
     override fun setSpeed(speed: Float) {
@@ -565,14 +582,19 @@ class MpvEngine(
     }
 
     override fun getCurrentPositionMs(): Long {
+        // Prefer the observer snapshot over a synchronous JNI call from the UI thread.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - observedPositionAt in 0L..100L) return positionMs
         val live = mpv?.getPropertyDouble("time-pos")
         if (live != null && live >= 0) {
             positionMs = (live * 1000.0).toLong()
+            observedPositionAt = now
         }
         return positionMs
     }
 
     override fun getDurationMs(): Long {
+        if (durationMs > 0L) return durationMs
         val live = mpv?.getPropertyDouble("duration")
         if (live != null && live > 0) {
             durationMs = (live * 1000.0).toLong()
@@ -656,7 +678,10 @@ class MpvEngine(
 
             override fun eventProperty(property: String, value: Double) {
                 when (property) {
-                    "time-pos" -> positionMs = (value * 1000.0).toLong().coerceAtLeast(0L)
+                    "time-pos" -> if (value.isFinite() && value >= 0.0) {
+                        positionMs = (value * 1000.0).toLong()
+                        observedPositionAt = android.os.SystemClock.elapsedRealtime()
+                    }
                     "duration" -> durationMs = (value * 1000.0).toLong().coerceAtLeast(0L)
                 "container-fps" -> if (value > 0) {
                     frameRate = value.toFloat()
@@ -715,6 +740,9 @@ class MpvEngine(
                         refreshMediaInfo()
                     }
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> postMain {
+                    if (firstRestartMs < 0L && loadStartedMs > 0L) {
+                        firstRestartMs = android.os.SystemClock.elapsedRealtime() - loadStartedMs
+                    }
                     buffering = false
                     emitState()
                     refreshTracks()
@@ -786,6 +814,13 @@ class MpvEngine(
     }
 
     private fun emitState() {
+        if (buffering && firstRestartMs >= 0L && waitStartedMs == 0L) {
+            waitStartedMs = android.os.SystemClock.elapsedRealtime()
+            waitCount++
+        } else if (!buffering && waitStartedMs > 0L) {
+            waitTotalMs += android.os.SystemClock.elapsedRealtime() - waitStartedMs
+            waitStartedMs = 0L
+        }
         listener?.onPlaybackStateChanged(isPlaying(), buffering)
     }
 

@@ -107,6 +107,8 @@ abstract class BasePlayerController(
     protected open val tvControls = false
     private var foreground = true
     private var deferredInfo: MediaInfoSnapshot? = null
+    private var lastTvPlaying: Boolean? = null
+    private var lastSpeedUpdate = 0L
     private var lastTvInfo: MediaInfoSnapshot? = null
     protected fun invalidateProgressTime() {
         lastPositionSecond = -1L
@@ -123,8 +125,6 @@ abstract class BasePlayerController(
         if (!updatesAllowed()) return
         deferredInfo?.let { applyMediaInfo(it) }
         deferredInfo = null
-        lastPositionSecond = -1L
-        lastDurationSecond = -1L
         tick.run()
         clockTick.run()
     }
@@ -170,8 +170,11 @@ abstract class BasePlayerController(
 
     protected val engineListener: PlayerEngineListener = object : SimplePlayerEngineListener() {
         override fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
+            if (tvControls && !isBuffering) lastSpeedUpdate = 0L
             progressLoading?.isVisible = isBuffering
             txtNetSpeed?.isVisible = isBuffering
+            if (tvControls && lastTvPlaying == isPlaying) return
+            lastTvPlaying = isPlaying
             btnPlay?.setImageResource(if (isPlaying) R.drawable.ic_control_pause else R.drawable.ic_control_play)
             btnPlay?.contentDescription = activity.getString(
                 if (isPlaying) R.string.player_desc_pause else R.string.player_desc_play
@@ -211,6 +214,11 @@ abstract class BasePlayerController(
         override fun onNetworkSpeed(bytesPerSec: Long) {
             lastSpeedBytesPerSec = bytesPerSec
             if (tvControls && (!foreground || txtNetSpeed?.isVisible != true)) return
+            if (tvControls) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastSpeedUpdate < 500L) return
+                lastSpeedUpdate = now
+            }
             val spd = formatSpeed(bytesPerSec)
             val pct = engine?.getBufferPercent() ?: 100
             txtNetSpeed?.text = if (pct in 1..99) "正在缓冲 $pct% · $spd" else spd
@@ -224,6 +232,9 @@ abstract class BasePlayerController(
         engine.listener = engineListener
         deferredInfo = null
         lastTvInfo = null
+        lastTvPlaying = null
+        invalidateProgressTime()
+        lastSpeedUpdate = 0L
         refreshActionLabels()
         syncUpdates()
         if (!tvControls) {
@@ -342,8 +353,12 @@ abstract class BasePlayerController(
             lastDurationSecond = duration / 1000L
         }
         if (duration > 0) {
-            seekBar?.progress = ((position * 1000L) / duration).toInt().coerceIn(0, 1000)
-            seekBar?.secondaryProgress = ((buffered * 1000L) / duration).toInt().coerceIn(0, 1000)
+            val value = ((position * 1000L) / duration).toInt().coerceIn(0, 1000)
+            val ahead = ((buffered * 1000L) / duration).toInt().coerceIn(0, 1000)
+            seekBar?.let { bar ->
+                if (bar.progress != value) bar.progress = value
+                if (bar.secondaryProgress != ahead) bar.secondaryProgress = ahead
+            }
         } else if (tvControls) {
             seekBar?.progress = 0
             seekBar?.secondaryProgress = 0

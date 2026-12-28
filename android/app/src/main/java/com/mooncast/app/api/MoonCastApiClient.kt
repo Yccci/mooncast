@@ -251,8 +251,18 @@ class MoonCastApiClient(
         parseMediaItem(o)
     }
 
+    // Cancelling a switched episode must also free the OkHttp connection.
+    private suspend fun playbackGet(path: String): Any? =
+        suspendCancellableCoroutine { continuation ->
+            continuation.resumeWith(runCatching {
+                requestJsonWithCookies("GET", path) { call ->
+                    continuation.invokeOnCancellation { call.cancel() }
+                }.first
+            })
+        }
+
     suspend fun getLibrarySubtitles(id: Long): List<CloudSubtitle> = withContext(Dispatchers.IO) {
-        val arr = requestJson("GET", "/api/v1/library/$id/subtitles") as? JSONArray ?: JSONArray()
+        val arr = playbackGet("/api/v1/library/$id/subtitles") as? JSONArray ?: JSONArray()
         parseCloudSubtitles(arr)
     }
 
@@ -260,7 +270,7 @@ class MoonCastApiClient(
         withContext(Dispatchers.IO) {
             if (mediaKey.isBlank() || prefs.authToken.isBlank()) return@withContext null
             val path = "/api/v1/subtitle-binding?media_key=${encode(mediaKey)}&video_fid=${encode(videoFid)}"
-            val obj = requestJson("GET", path) as? JSONObject ?: return@withContext null
+            val obj = playbackGet(path) as? JSONObject ?: return@withContext null
             SubtitleBinding(
                 mediaKey = obj.optString("media_key", mediaKey),
                 videoFid = obj.optString("video_fid", videoFid),
@@ -481,7 +491,7 @@ class MoonCastApiClient(
 
 
     suspend fun resolvePlay(fid: String): PlayInfo = withContext(Dispatchers.IO) {
-        val obj = requestJson("GET", "/api/v1/play/${encode(fid)}?client=apk") as? JSONObject
+        val obj = playbackGet("/api/v1/play/${encode(fid)}?client=apk") as? JSONObject
             ?: JSONObject()
         val info = parsePlayInfo(obj)
         val tcSummary = info.transcodes.joinToString { tc ->

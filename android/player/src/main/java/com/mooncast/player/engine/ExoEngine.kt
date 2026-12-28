@@ -128,6 +128,11 @@ class ExoEngine(
     private var frameRate: Float = 0f
     @Volatile private var audioDelayMs = 0
     private var droppedFrames = 0L
+    private var loadStartedMs = 0L
+    private var firstFrameMs = -1L
+    private var rebufferCount = 0
+    private var bufferingSince = 0L
+    private var bufferedWaitMs = 0L
     private var dynamicRange = ""
     @Volatile private var audioOutput = ""
 
@@ -137,6 +142,9 @@ class ExoEngine(
         add("声音延迟：$audioDelayMs ms")
         if (dynamicRange.isNotBlank()) add("动态范围：$dynamicRange")
         add("丢帧（已上报）：$droppedFrames")
+        if (firstFrameMs >= 0) add("内核加载至首帧：$firstFrameMs ms")
+        val waiting = if (bufferingSince > 0L) android.os.SystemClock.elapsedRealtime() - bufferingSince else 0L
+        add("首帧后缓冲（含跳转）：$rebufferCount 次 · ${bufferedWaitMs + waiting} ms")
         add("音频输出：${audioOutput.ifBlank { "尚未确认" }}")
         add("已缓冲：${(exoPlayer?.totalBufferedDuration ?: 0) / 1000} 秒")
     }
@@ -469,6 +477,11 @@ class ExoEngine(
         currentFileName = fileName
         dvFallbackTriggered = false
         droppedFrames = 0
+        loadStartedMs = android.os.SystemClock.elapsedRealtime()
+        firstFrameMs = -1L
+        rebufferCount = 0
+        bufferingSince = 0L
+        bufferedWaitMs = 0L
         frameRate = 0f
         dynamicRange = ""
         audioOutput = ""
@@ -659,6 +672,10 @@ class ExoEngine(
 
     override fun isPlaying(): Boolean = exoPlayer?.isPlaying == true
 
+    override fun expectsProgress(): Boolean = exoPlayer?.let {
+        it.playWhenReady && (it.isPlaying || it.playbackState == Player.STATE_BUFFERING)
+    } == true
+
     override fun getMediaInfo(): MediaInfoSnapshot = snapshot()
 
     override fun getTracks(): List<TrackItem> = tracks
@@ -686,9 +703,28 @@ class ExoEngine(
         mainHandler.removeCallbacksAndMessages(null)
     }
 
+    override fun onRenderedFirstFrame() {
+        if (firstFrameMs < 0 && loadStartedMs > 0) {
+            firstFrameMs = android.os.SystemClock.elapsedRealtime() - loadStartedMs
+        }
+    }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (exoPlayer?.playbackState == Player.STATE_BUFFERING) {
+            listener?.onPlaybackStateChanged(false, true)
+        }
+    }
+
     override fun onPlaybackStateChanged(playbackState: Int) {
         val player = exoPlayer ?: return
         val buffering = playbackState == Player.STATE_BUFFERING
+        if (buffering && firstFrameMs >= 0L && bufferingSince == 0L) {
+            bufferingSince = android.os.SystemClock.elapsedRealtime()
+            rebufferCount++
+        } else if (!buffering && bufferingSince > 0L) {
+            bufferedWaitMs += android.os.SystemClock.elapsedRealtime() - bufferingSince
+            bufferingSince = 0L
+        }
         val playing = player.playWhenReady && playbackState == Player.STATE_READY
         listener?.onPlaybackStateChanged(playing, buffering)
         if (playbackState == Player.STATE_ENDED) {

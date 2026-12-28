@@ -11,12 +11,17 @@ import kotlin.math.min
 import kotlin.math.abs
 import android.os.SystemClock
 
+private val spaces = Regex("\\s+")
+
 data class DanmakuComment(
     val time: Double,
     val mode: Int,
     val color: Int,
     val text: String
-)
+) {
+    // Built on the decode worker, never in the drawing loop.
+    internal val duplicateKey = text.trim().replace(spaces, " ")
+}
 
 data class DanmakuStyle(
     val fontScale: Float = 1f,
@@ -49,9 +54,48 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     private var comments: List<DanmakuComment> = emptyList()
     private var cursor = 0
-    private var lastTime = 0.0
     private var playbackTime = 0.0
     private var paused = true
+    private var buffering = false
+    private val lanes = ScrollLanes()
+    private var pausedAt = 0L
+    private var nextExpiry = Long.MAX_VALUE
+    private var scheduledExpiry = Long.MAX_VALUE
+    private val expireFixed = Runnable {
+        scheduledExpiry = Long.MAX_VALUE
+        if (!paused && overlayEnabled) invalidate()
+    }
+
+    private fun scheduleExpiry(deadline: Long) {
+        if (deadline == scheduledExpiry) return
+        removeCallbacks(expireFixed)
+        scheduledExpiry = deadline
+        if (deadline != Long.MAX_VALUE) {
+            postDelayed(expireFixed, (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L))
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        scheduleExpiry(Long.MAX_VALUE)
+        lastFrameNs = 0L
+        super.onDetachedFromWindow()
+    }
+
+    private var lastMeasured: String? = null
+    private var measuredWidth = 0f
+    private var renderCount = 0L
+    private var renderNanos = 0L
+    private var longestNanos = 0L
+
+    fun diagnostics(): String {
+        val avg = renderNanos / renderCount.coerceAtLeast(1L) / 1000
+        return "弹幕：在屏 ${live.size} 条 · 绘制均值 $avg μs · 峰值 ${longestNanos / 1000} μs"
+    }
+
+    fun sampleDelayMs(speed: Float): Long =
+        nextSampleMs(comments.getOrNull(cursor)?.time, playbackTime, speed)
+
+    fun hasTimeline() = comments.isNotEmpty()
     private var overlayEnabled = true
     private var style = DanmakuStyle()
     private val live = ArrayList<Live>()
@@ -73,16 +117,25 @@ class DanmakuOverlayView @JvmOverloads constructor(
         var y: Float,
         val width: Float,
         val baseSpeed: Float,
-        var remaining: Float
+        var expiresAt: Long
     )
 
     init {
+        applyPaintStyle()
         setWillNotDraw(false)
         isClickable = false
         isFocusable = false
     }
 
     fun setComments(items: List<DanmakuComment>, alreadySorted: Boolean = false) {
+        scheduleExpiry(Long.MAX_VALUE)
+        renderCount = 0L
+        renderNanos = 0L
+        longestNanos = 0L
+        cursor = 0
+        lastMeasured = null
+        nextExpiry = Long.MAX_VALUE
+        recent.clear()
         comments = if (alreadySorted) items else items.sortedBy { it.time }
         resetPending = true
         live.clear()
@@ -104,16 +157,35 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setPlayback(timeSec: Double, isPaused: Boolean) {
+    fun setPlayback(timeSec: Double, isPaused: Boolean, isBuffering: Boolean = false) {
+        val changed = paused != isPaused || buffering != isBuffering
+        val seek = timeSec + 0.08 < playbackTime || timeSec - playbackTime > 1.5
+        if (seek) resetPending = true
+        val now = SystemClock.elapsedRealtime()
+        if (isPaused != paused) {
+            lastFrameNs = 0L
+            if (isPaused) pausedAt = now
+            else if (pausedAt != 0L) {
+                val delta = now - pausedAt
+                for (i in live.indices) if (!scroll(live[i].mode)) live[i].expiresAt += delta
+                pausedAt = 0L
+            }
+        }
         playbackTime = timeSec
+        if (isPaused) scheduleExpiry(Long.MAX_VALUE)
         paused = isPaused
-        if (overlayEnabled && (comments.isNotEmpty() || openingText != null)) invalidate()
+        buffering = isBuffering
+        if (!overlayEnabled || (comments.isEmpty() && openingText == null)) return
+        val due = !paused && !buffering && cursor < comments.size && comments[cursor].time <= timeSec
+        if (changed || resetPending || due || (!paused && now >= nextExpiry)) invalidate()
     }
 
     fun setOverlayEnabled(on: Boolean) {
-        if (overlayEnabled != on) resetPending = true
+        if (overlayEnabled == on) return
+        resetPending = true
         overlayEnabled = on
         if (!on) {
+            scheduleExpiry(Long.MAX_VALUE)
             live.clear()
             clearOpeningNotice()
         }
@@ -129,6 +201,10 @@ class DanmakuOverlayView @JvmOverloads constructor(
             density = density.coerceIn(0, 4)
         )
         if (style.fontScale != next.fontScale || style.area != next.area || style.density != next.density) resetPending = true
+        if (style.fontScale != next.fontScale) {
+            lastMeasured = null
+            openingWidth = 0f
+        }
         style = next
         applyPaintStyle()
         invalidate()
@@ -162,7 +238,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
         live.clear()
         nextSpawnMs = 0L
         recent.clear()
-        lastTime = now
         resetPending = false
     }
 
@@ -174,42 +249,43 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val nowNs = System.nanoTime()
         val dt = if (lastFrameNs == 0L) 0.016f else min(0.05f, (nowNs - lastFrameNs) / 1_000_000_000f)
         lastFrameNs = nowNs
-        if (resetPending || playbackTime + 0.08 < lastTime || playbackTime - lastTime > 1.5) resetAt(playbackTime)
+        if (resetPending) resetAt(playbackTime)
+        val nowMs = SystemClock.elapsedRealtime()
         val rowH = rowH()
-        applyPaintStyle()
         val notice = openingText
         if (notice != null && !paused) {
-            openingWidth = textPaint.measureText(notice) + 8f
+            if (openingWidth == 0f) openingWidth = textPaint.measureText(notice) + 8f
             if (openingX.isNaN()) openingX = width.toFloat()
             // A complete crossing takes roughly seven seconds, independent of resolution.
             openingX -= (width + openingWidth) / 7f * dt
             if (openingX + openingWidth < 0f) clearOpeningNotice()
         }
         if (!paused) {
-            val iter = live.iterator()
-            while (iter.hasNext()) {
-                val it = iter.next()
-                if (scroll(it.mode)) {
-                    it.x -= it.baseSpeed * style.speed * dt
-                    if (it.x + it.width < -8f) iter.remove()
-                } else {
-                    it.remaining -= dt
-                    if (it.remaining <= 0f) iter.remove()
-                }
+            var index = live.lastIndex
+            while (index >= 0) {
+                val item = live[index]
+                if (scroll(item.mode)) {
+                    item.x -= item.baseSpeed * style.speed * dt
+                    if (item.x + item.width < -8f) live.removeAt(index)
+                } else if (nowMs >= item.expiresAt) live.removeAt(index)
+                index--
             }
             // Let the notice enter first; other lanes can then carry normal comments.
-            if (openingText == null || (!openingX.isNaN() && openingX < width - 24f)) {
-                spawn(SystemClock.elapsedRealtime())
-            } else {
+            if (!buffering && (openingText == null || (!openingX.isNaN() && openingX < width - 24f))) {
+                spawn(nowMs)
+            } else if (!buffering) {
                 // Drop elapsed comments rather than releasing them in a burst later.
                 while (cursor < comments.size && comments[cursor].time <= playbackTime) cursor++
             }
         }
-        applyPaintStyle()
-        for (it in live) {
+        nextExpiry = Long.MAX_VALUE
+        var moving = openingText != null
+        val opacity = (style.opacity * 255f).toInt().coerceIn(50, 255)
+        for (index in live.indices) {
+            val it = live[index]
+            if (scroll(it.mode)) moving = true else nextExpiry = min(nextExpiry, it.expiresAt)
             textPaint.color = it.color or Color.BLACK
-            textPaint.alpha = (style.opacity * 255f).toInt().coerceIn(50, 255)
-            strokePaint.textSize = textPaint.textSize
+            textPaint.alpha = opacity
             canvas.drawText(it.text, it.x, it.y + rowH, strokePaint)
             canvas.drawText(it.text, it.x, it.y + rowH, textPaint)
         }
@@ -221,14 +297,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 canvas.drawText(message, openingX, 8f + rowH, textPaint)
             }
         }
-        if (!paused && (comments.isNotEmpty() || openingText != null)) {
-            postInvalidateOnAnimation()
-        }
-        lastTime = playbackTime
+        scheduleExpiry(if (paused || moving) Long.MAX_VALUE else nextExpiry)
+        if (!paused && moving) postInvalidateOnAnimation()
+        val cost = System.nanoTime() - nowNs
+        renderCount++
+        renderNanos += cost
+        longestNanos = max(longestNanos, cost)
     }
 
     private fun spawn(nowMs: Long) {
-        if (comments.isEmpty()) return
+        if (cursor >= comments.size || comments[cursor].time > playbackTime) return
         val rowH = rowH()
         val rows = max(0, ((height * style.area - 8f) / rowH).toInt())
         val allRows = max(0, ((height - 16f) / rowH).toInt())
@@ -245,9 +323,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         while (cursor < comments.size && comments[cursor].time <= playbackTime && attempts++ < 64) {
             val c = comments[cursor]
             if (c.text.isBlank()) { cursor++; continue }
-            val key = c.text.trim().replace(Regex("\\s+"), " ")
+            val key = c.duplicateKey
             if (recent.containsKey(key)) { cursor++; continue }
-            val textW = textPaint.measureText(c.text) + 8f
             // Constant screen-relative speed prevents a synchronized wave of long-lived tracks on 4K.
             val speed = max(60f, width / 7f)
             val count = if (scroll(c.mode)) rows else min(4, allRows)
@@ -267,10 +344,15 @@ class DanmakuOverlayView @JvmOverloads constructor(
             }
             if (count == 0) { cursor++; continue }
             val targetY = y ?: return
+            if (lastMeasured != c.text) {
+                lastMeasured = c.text
+                measuredWidth = textPaint.measureText(c.text) + 8f
+            }
+            val textW = measuredWidth
             cursor++
             live.add(Live(c.text, rgb(c.color), c.mode,
                 if (scroll(c.mode)) width + 8f else (width - textW) / 2f,
-                targetY, textW, speed, 4.2f))
+                targetY, textW, speed, nowMs + 4200L))
             nextSpawnMs = nowMs + intervalMs
             recent[key] = playbackTime
             return
@@ -289,69 +371,25 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
     }
 
-    private fun occupiedScrollRows(rowCount: Int, rowH: Float): List<Int> {
-        val rows = ArrayList<Int>()
-        for (row in 0 until rowCount) {
-            val y = 8f + row * rowH
-            if (live.any { scroll(it.mode) && abs(it.y - y) < rowH }) rows.add(row)
-        }
-        return rows
-    }
-
-    private fun minDistToOccupied(row: Int, occupied: List<Int>): Int {
-        var dist = Int.MAX_VALUE
-        for (other in occupied) dist = min(dist, abs(row - other))
-        return dist
-    }
-
-    private fun laneEntryGap(candidate: Float, rowH: Float): Float {
-        var gap = Float.POSITIVE_INFINITY
-        var any = false
-        for (item in live) {
-            if (abs(item.y - candidate) >= rowH) continue
-            any = true
-            gap = min(gap, width + 8f - (item.x + item.width))
-        }
-        return if (any) gap else Float.POSITIVE_INFINITY
-    }
-
-    /** Spread scrolling comments: farthest empty lane, otherwise the lane with the largest entry gap. */
     private fun pickScrollRow(rowCount: Int, rowH: Float, speed: Float): Int? {
-        val occupied = occupiedScrollRows(rowCount, rowH)
-        val emptyFree = ArrayList<Int>()
-        val busyFree = ArrayList<Int>()
-        for (row in 0 until rowCount) {
-            val candidate = 8f + row * rowH
-            if (openingText != null && abs(candidate - 8f) < rowH) continue
-            if (laneBlocked(candidate, rowH, 1, speed)) continue
-            if (occupied.contains(row)) busyFree.add(row) else emptyFree.add(row)
-        }
-        val pool = if (emptyFree.isNotEmpty()) emptyFree else busyFree
-        if (pool.isEmpty()) return null
-        val center = (rowCount - 1) / 2f
-        if (emptyFree.isNotEmpty()) {
-            var best = pool[0]
-            var bestScore = Float.NEGATIVE_INFINITY
-            for (row in pool) {
-                val dist = if (occupied.isNotEmpty()) minDistToOccupied(row, occupied).toFloat() else 0f
-                val score = if (occupied.isNotEmpty()) dist * 1000f - abs(row - center) else -abs(row - center)
-                if (score > bestScore) {
-                    bestScore = score
-                    best = row
+        lanes.reset(rowCount)
+        if (openingText != null) lanes.block(0)
+        for (i in live.indices) {
+            val item = live[i]
+            val row = kotlin.math.floor((item.y - 8f) / rowH).toInt()
+            // Bottom-aligned fixed comments may intersect two scrolling lanes.
+            for (r in row - 1..row + 1) {
+                if (r !in 0 until rowCount || abs(item.y - (8f + r * rowH)) >= rowH) continue
+                if (!scroll(item.mode)) {
+                    lanes.block(r)
+                } else {
+                    val edge = item.x + item.width
+                    val closing = max(0f, speed - item.baseSpeed) * max(0f, edge + 20f) / item.baseSpeed
+                    lanes.record(r, width + 8f - edge - closing)
                 }
             }
-            return best
         }
-        var best = pool[0]
-        var bestGap = Float.NEGATIVE_INFINITY
-        for (row in pool) {
-            val gap = laneEntryGap(8f + row * rowH, rowH)
-            if (gap > bestGap) {
-                bestGap = gap
-                best = row
-            }
-        }
-        return best
+        return lanes.pick().takeIf { it >= 0 }
     }
 
     private fun rgb(color: Int): Int {

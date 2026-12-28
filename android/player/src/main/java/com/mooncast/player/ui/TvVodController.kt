@@ -57,6 +57,7 @@ class TvVodController(
     override val tvControls: Boolean get() = true
     private var lastPrimary: View? = null
     private var danmakuDownAt: Long? = null
+    var onSeekCommitted: (() -> Unit)? = null
     private val preview = TvSeekPreview()
     private var pendingKey = KeyEvent.KEYCODE_UNKNOWN
     private val commitSeek = Runnable { finishKeySeek(true) }
@@ -316,9 +317,10 @@ class TvVodController(
         if (!hudVisible) setHudVisible(true)
         if (!seeking) onSeekStart()
         pendingKey = event.keyCode
-        txtGesture.text = (if (deltaMs > 0) "▶  " else "◀  ") + formatTime(target)
+        val formatted = formatTime(target)
+        txtGesture.text = (if (deltaMs > 0) "▶  " else "◀  ") + formatted
         txtGesture.isVisible = true
-        txtPosition?.text = formatTime(target)
+        txtPosition?.text = formatted
         if (duration > 0L) seekBar?.progress = (target * 1000L / duration).toInt()
         handler.removeCallbacks(hideGesture)
         handler.removeCallbacks(commitSeek)
@@ -332,7 +334,10 @@ class TvVodController(
         pendingKey = KeyEvent.KEYCODE_UNKNOWN
         seeking = false
         invalidateProgressTime()
-        if (target != null) engine?.seekTo(target)
+        if (target != null) {
+            engine?.seekTo(target)
+            onSeekCommitted?.invoke()
+        }
         if (commit) handler.postDelayed(hideGesture, 400L) else hideGesture.run()
         scheduleHide()
     }
@@ -345,6 +350,7 @@ class TvVodController(
     }
 
     override fun release() {
+        onSeekCommitted = null
         cancelKeySeek()
         controlBottom?.animate()?.cancel()
         super.release()
