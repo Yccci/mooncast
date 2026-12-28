@@ -140,6 +140,10 @@ type MatchMeta struct {
 
 // MatchResponse 是 /api/v1/danmaku/match 的统一响应体。
 type MatchResponse struct {
+	// 仅供本次请求诊断，不写入对外响应或磁盘缓存。
+	cacheTier string
+	rawCount  int
+
 	Matched     bool      `json:"matched"`
 	EmptyKind   string    `json:"empty_kind,omitempty"` // "" | "no_match" | "no_data" | "failed"
 	EmptyReason string    `json:"empty_reason,omitempty"`

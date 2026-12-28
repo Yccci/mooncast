@@ -105,7 +105,9 @@ func (c *Cache) Get(key string) (*MatchResponse, bool) {
 		if ent.resp != nil && ent.resp.Matched {
 			c.markPlaying(hash)
 		}
-		return cloneMatchResp(ent.resp, true), true
+		hit := cloneMatchResp(ent.resp, true)
+		hit.cacheTier = "内存"
+		return hit, true
 	}
 
 	// L2 磁盘查询（仅持久化成功匹配结果）
@@ -145,7 +147,9 @@ func (c *Cache) Get(key string) (*MatchResponse, bool) {
 	_ = os.Chtimes(diskPath, now, now)
 	c.markPlaying(hash)
 	c.putMem(hash, payload.Resp, memCacheOKTTL)
-	return cloneMatchResp(payload.Resp, true), true
+	hit := cloneMatchResp(payload.Resp, true)
+	hit.cacheTier = "磁盘"
+	return hit, true
 }
 
 func (c *Cache) Set(key string, resp *MatchResponse) {

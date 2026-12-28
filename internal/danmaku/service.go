@@ -68,9 +68,10 @@ func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
 }
 
 // Match 执行自动匹配或手选绑定拉取（内置 3 级缓存 + singleflight + 多源并发竞速 + 四重防错配校验）。
-func (s *Service) Match(ctx context.Context, req MatchRequest) (*MatchResponse, error) {
+func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchResponse, matchErr error) {
 	t0 := time.Now()
 	pq := ParseMatchQuery(req)
+	defer func() { s.logMatch(ctx, pq, req, result, t0) }()
 	if pq.CleanTitle == "" && (req.BindProvider == "" || req.BindExternalID == "") {
 		return &MatchResponse{
 			Matched:     false,
@@ -138,7 +139,7 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 		MediaType:    pq.MediaType,
 		Year:         req.BindYear,
 	}
-	eps, err := prov.ListEpisodes(ctx, cand)
+	eps, err := s.listEpisodes(ctx, prov, cand)
 	if err != nil || len(eps) == 0 {
 		return &MatchResponse{
 			Matched:     false,
@@ -159,7 +160,7 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 	if ep.DurationSec <= 0 && req.DurationSec > 0 {
 		ep.DurationSec = int(req.DurationSec)
 	}
-	raw, err := prov.FetchComments(ctx, ep)
+	raw, err := s.fetchComments(ctx, prov, ep)
 	if err != nil {
 		return &MatchResponse{
 			Matched:     false,
@@ -179,7 +180,8 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 	}
 	stats := ComputeQualityStats(cleaned, req.DurationSec)
 	return &MatchResponse{
-		Matched: true,
+		rawCount: len(raw),
+		Matched:  true,
 		Meta: MatchMeta{
 			Provider:      prov.Name(),
 			ProviderLabel: prov.DisplayName(),
@@ -200,6 +202,7 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 }
 
 func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchRequest) *MatchResponse {
+	searchStart := time.Now()
 	// 1. 并发搜索（360聚合 + 五大平台直搜，3.8秒超时）
 	searchCtx, cancel := context.WithTimeout(ctx, 3800*time.Millisecond)
 	cands := s.searchAllRaw(searchCtx, pq.SearchQuery, false)
@@ -212,6 +215,10 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 		cands2 := s.searchAllRaw(searchCtx2, pq.CleanTitle, false)
 		cancel2()
 		scored = s.filterAndRankCandidates(pq, cands2)
+	}
+	if s.log != nil && ctx.Err() == nil {
+		s.log.Info(fmt.Sprintf("[弹幕] 自动搜索完成 | %s | 有效候选=%d | %dms",
+			logTitle(pq.CleanTitle), len(scored), time.Since(searchStart).Milliseconds()))
 	}
 	if len(scored) == 0 {
 		return &MatchResponse{
@@ -226,6 +233,7 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	topCands := pickTopCandidates(scored, 6)
 
 	type fetchOutcome struct {
+		rawCount int
 		cand   AnimeCandidate
 		ep     EpisodeCandidate
 		items  []Comment
@@ -250,7 +258,7 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 					ch <- fetchOutcome{cand: cand, reason: "no_provider"}
 					return
 				}
-				eps, err := prov.ListEpisodes(batchCtx, cand)
+				eps, err := s.listEpisodes(batchCtx, prov, cand)
 				if err != nil || len(eps) == 0 {
 					ch <- fetchOutcome{cand: cand, reason: "no_episodes"}
 					return
@@ -263,14 +271,19 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 				if ep.DurationSec <= 0 && req.DurationSec > 0 {
 					ep.DurationSec = int(req.DurationSec)
 				}
-				raw, ferr := prov.FetchComments(batchCtx, ep)
+				raw, ferr := s.fetchComments(batchCtx, prov, ep)
 				if ferr != nil {
-					ch <- fetchOutcome{cand: cand, ep: ep, reason: "fetch_err:" + ferr.Error()}
+					ch <- fetchOutcome{cand: cand, ep: ep, reason: "fetch_err"}
 					return
 				}
 				cleaned := cleanEpisode(raw, 0, preferredDuration(req.DurationSec, ep.DurationSec))
 				stats, valid, vreason := ValidateCommentStream(cleaned, pq, req.DurationSec)
+				if s.log != nil && s.log.Enabled(batchCtx, slog.LevelDebug) && batchCtx.Err() == nil {
+					s.log.Debug(fmt.Sprintf("[弹幕] %s 校验 | 原始=%d | 清洗后=%d | 通过=%t | 原因=%s",
+						prov.DisplayName(), len(raw), len(cleaned), valid, vreason))
+				}
 				ch <- fetchOutcome{
+					rawCount: len(raw),
 					cand:   cand,
 					ep:     ep,
 					items:  cleaned,
@@ -333,7 +346,8 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	}
 
 	return &MatchResponse{
-		Matched: true,
+		rawCount: winner.rawCount,
+		Matched:  true,
 		Meta: MatchMeta{
 			Provider:      winner.cand.Provider,
 			ProviderLabel: ProviderLabel(winner.cand.Provider),
@@ -366,7 +380,10 @@ func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if list, err := SearchKan360(ctx, s.hc, kw); err == nil && len(list) > 0 {
+		start := time.Now()
+		list, err := SearchKan360(ctx, s.hc, kw)
+		s.logStage(ctx, "360影视", "搜索", start, len(list), err)
+		if err == nil && len(list) > 0 {
 			mu.Lock()
 			all = append(all, list...)
 			mu.Unlock()
@@ -388,7 +405,10 @@ func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime
 				sourceCtx, cancel = context.WithTimeout(ctx, 2200*time.Millisecond)
 				defer cancel()
 			}
-			if list, err := p.Search(sourceCtx, kw); err == nil && len(list) > 0 {
+			start := time.Now()
+			list, err := p.Search(sourceCtx, kw)
+			s.logStage(sourceCtx, p.Name(), "搜索", start, len(list), err)
+			if err == nil && len(list) > 0 {
 				mu.Lock()
 				all = append(all, list...)
 				mu.Unlock()
@@ -467,6 +487,7 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 	if kw == "" {
 		return []AnimeCandidate{}
 	}
+	start := time.Now()
 	searchCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
 	defer cancel()
 	wantType := normalizeMediaType(mediaType)
@@ -543,6 +564,9 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 	for i := 0; i < limit; i++ {
 		out = append(out, ranked[i].cand)
 	}
+	if s.log != nil && ctx.Err() == nil {
+		s.log.Info(fmt.Sprintf("[弹幕] 手动换源搜索 | %s | 候选=%d | %dms", logTitle(kw), len(out), time.Since(start).Milliseconds()))
+	}
 	return out
 }
 
@@ -565,7 +589,7 @@ func (s *Service) ListManualEpisodes(ctx context.Context, provider, externalID s
 	}
 	s.epCacheMu.RUnlock()
 
-	eps, err := prov.ListEpisodes(ctx, AnimeCandidate{
+	eps, err := s.listEpisodes(ctx, prov, AnimeCandidate{
 		Provider:   prov.Name(),
 		ExternalID: extKey,
 	})
@@ -594,12 +618,20 @@ func (s *Service) FetchByEpisode(ctx context.Context, provider, externalID, titl
 	if !ok {
 		return nil, fmt.Errorf("不支持的弹幕平台：%s", provider)
 	}
-	raw, err := prov.FetchComments(ctx, ep)
+	start := time.Now()
+	raw, err := s.fetchComments(ctx, prov, ep)
 	if err != nil {
+		if s.log != nil && ctx.Err() == nil {
+			s.log.Warn(fmt.Sprintf("[弹幕] 手动选集失败 | %s | %s 第%d集", logTitle(title), prov.DisplayName(), ep.EpisodeNum))
+		}
 		return nil, err
 	}
 	cleaned := cleanEpisode(raw, 0, float64(ep.DurationSec))
 	stats := ComputeQualityStats(cleaned, float64(ep.DurationSec))
+	if s.log != nil && ctx.Err() == nil {
+		s.log.Info(fmt.Sprintf("[弹幕] 手动选集 | %s | %s 第%d集 | 原始=%d | 清洗后=%d | 偏移=%+.2fs | %dms",
+			logTitle(title), prov.DisplayName(), ep.EpisodeNum, len(raw), len(cleaned), offsetSec, time.Since(start).Milliseconds()))
+	}
 	return &MatchResponse{
 		Matched: len(cleaned) > 0,
 		Meta: MatchMeta{
