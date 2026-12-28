@@ -76,6 +76,9 @@ func (s *Service) evaluateSource(ctx context.Context, series string, pq ParsedQu
 }
 
 func (s *Service) raceSources(ctx context.Context, series string, pq ParsedQuery, batch []AnimeCandidate) *matchOutcome {
+	if ctx.Err() != nil || len(batch) == 0 {
+		return nil
+	}
 	work, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	results := make(chan *matchOutcome, len(batch))
@@ -87,8 +90,14 @@ func (s *Service) raceSources(ctx context.Context, series string, pq ParsedQuery
 	for range batch {
 		select {
 		case <-work.Done():
+			if ctx.Err() != nil {
+				return nil
+			}
 			return best
 		case <-grace:
+			if ctx.Err() != nil {
+				return nil
+			}
 			return best
 		case r := <-results:
 			if r == nil {
@@ -97,15 +106,16 @@ func (s *Service) raceSources(ctx context.Context, series string, pq ParsedQuery
 			if best == nil || r.rank() > best.rank() || (r.rank() == best.rank() && r.stats.Count > best.stats.Count) {
 				best = r
 			}
-			if best.cand.Score >= 90 && best.quality >= 90 && best.cand.Score >= batch[0].Score {
-				return best
-			}
+			// Wait briefly for competing streams rather than returning on title confidence alone.
 			if grace == nil && best.cand.Score >= 80 && best.quality >= 60 {
-				timer := time.NewTimer(220*time.Millisecond)
+				timer := time.NewTimer(650*time.Millisecond)
 				defer timer.Stop()
 				grace = timer.C
 			}
 		}
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	return best
 }

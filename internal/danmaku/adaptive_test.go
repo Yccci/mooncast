@@ -33,6 +33,68 @@ func TestEditionMatchAndCacheIsolation(t *testing.T) {
 	}
 }
 
+func TestSeriesIdentityFormat(t *testing.T) {
+	req := MatchRequest{Viewer: 12, LibraryIdentity: "lib", MediaKey: "media"}
+	pq := ParsedQuery{NormCore: "title", MediaType: "tv", Year: 2026, Season: 4, part: 2}
+	want := "12/\"lib\"/\"media\"/\"title\"/\"tv\"/2026/4/2"
+	if got := seriesIdentity(pq, req); got != want {
+		t.Fatalf("bad identity: %q, want %q", got, want)
+	}
+}
+
+func TestEditionSegmentFormats(t *testing.T) {
+	for _, title := range []string{"第7期上：节目标题", "第7期（上集）", "7期·上半场", "20261121 第7期【上篇】"} {
+		e := parseEdition(title)
+		if e.Issue != 7 || e.Segment != "上" {
+			t.Fatalf("edition %q: %+v", title, e)
+		}
+	}
+	if e := parseEdition("第7期上线"); e.Segment != "" {
+		t.Fatalf("misread ordinary title: %+v", e)
+	}
+	if !manualSearchTypeAllowed("variety", "tv") || manualSearchTypeAllowed("variety", "movie") {
+		t.Fatal("variety type compatibility")
+	}
+}
+
+func TestSearchFallbackAfterMissingEpisode(t *testing.T) {
+	s := &Service{providers: map[string]Provider{"good": adaptiveSource{"good"}}}
+	pq := ParseMatchQuery(MatchRequest{Title: "测试", OriginalTitle: "Sample", MediaType: "tv", Episode: 2, Year: 2026, DurationSec: 1200})
+	var terms []string
+	search := func(_ context.Context, term string, _ bool, _ *ParsedQuery) []AnimeCandidate {
+		terms = append(terms, term)
+		if term == "测试" {
+			return []AnimeCandidate{{Provider: "missing", ExternalID: "one", Title: "测试", MediaType: "tv", Year: 2026, EpisodeCount: 10}}
+		}
+		return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: "Sample", MediaType: "tv", Year: 2026, EpisodeCount: 10}}
+	}
+	w, had := s.matchSearchTerms(context.Background(), "test", pq, search)
+	if !had || w == nil || w.cand.Provider != "good" || len(terms) < 2 {
+		t.Fatalf("alias fallback failed: terms=%v winner=%v", terms, w != nil)
+	}
+}
+
+func TestAnimeFallbackSearch(t *testing.T) {
+	s := &Service{providers: map[string]Provider{"good": adaptiveSource{"good"}}}
+	pq := ParseMatchQuery(MatchRequest{Title: "Sample", MediaType: "tv", Episode: 2, Year: 2026, DurationSec: 1440})
+	if animeQuery(pq) || !animeFallbackQuery(pq) {
+		t.Fatal("expected anime fallback only")
+	}
+	var extra bool
+	search := func(_ context.Context, term string, includeAnime bool, _ *ParsedQuery) []AnimeCandidate {
+		if !includeAnime {
+			return nil
+		}
+		extra = true
+		return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: term, MediaType: "anime", Year: 2026, EpisodeCount: 10}}
+	}
+	// Fake provider has a 1200-second episode, within the 20% tolerance.
+	w, had := s.matchSearchTerms(context.Background(), "test", pq, search)
+	if !extra || !had || w == nil {
+		t.Fatalf("anime fallback failed: extra=%t had=%t matched=%t", extra, had, w != nil)
+	}
+}
+
 func TestAdaptiveRank(t *testing.T) {
 	q := ParseMatchQuery(MatchRequest{Title: "测试动画", MediaType: "anime", OriginalTitle: "Sample", Year: 2024, Episode: 2})
 	c := AnimeCandidate{Provider: "animeko", Title: "Sample", Year: 2024, MediaType: "anime"}

@@ -61,7 +61,7 @@ func preferredDuration(player float64, platform int) float64 {
 }
 
 func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
-	return fmt.Sprintf("rank3|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|edition=%v|abs=%d|manual=%t",
+	return fmt.Sprintf("rank4|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|edition=%v|abs=%d|manual=%t",
 		seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
 		int(req.DurationSec), pq.IsSpecial, pq.edition, pq.absolute, pq.manualEpisode)
 }
@@ -89,7 +89,15 @@ func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchRes
 		}
 	}
 
-	flight := s.sf.DoChan(cKey, func() (any, error) {
+	// A forced refresh must not join a normal in-flight cache lookup.
+	flightKey := cKey
+	if req.Force {
+		flightKey += "|force"
+	}
+	flight := s.sf.DoChan(flightKey, func() (any, error) {
+		// The shared work must outlive an individual caller, but always has a deadline.
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
+		defer cancel()
 		if !req.Force {
 			if cached, ok := s.cache.Get(cKey); ok {
 				return cached, nil
@@ -97,12 +105,12 @@ func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchRes
 		}
 		var resp *MatchResponse
 		if req.BindProvider != "" && req.BindExternalID != "" {
-			resp = s.fetchBound(ctx, pq, req)
+			resp = s.fetchBound(work, pq, req)
 		} else {
-			resp = s.matchAuto(ctx, pq, req)
+			resp = s.matchAuto(work, pq, req)
 		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if work.Err() != nil {
+			return nil, work.Err()
 		}
 		resp.Meta.OffsetSec = req.BindOffsetSec
 		resp.Meta.ElapsedMs = time.Since(t0).Milliseconds()
@@ -232,39 +240,14 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	}
 	if winner == nil {
 		start := time.Now()
-		searchCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		var raw, ranked []AnimeCandidate
-		for _, term := range searchTerms(pq) {
-			if searchCtx.Err() != nil {
-				break
-			}
-			part, stop := context.WithTimeout(searchCtx, 3800*time.Millisecond)
-			raw = append(raw, s.searchAllRaw(part, term, animeQuery(pq), &pq)...)
-			stop()
-			ranked = s.filterAndRankCandidates(pq, raw)
-			if len(ranked) > 0 && ranked[0].Score >= 80 {
-				break
-			}
-		}
-		cancel()
+		var hadCandidates bool
+		winner, hadCandidates = s.matchSearchTerms(ctx, series, pq, s.searchAllRaw)
 		if s.log != nil && ctx.Err() == nil {
-			s.log.Info(fmt.Sprintf("[弹幕] 自动搜索完成 | %s | 有效候选=%d | %dms",
-				logTitle(pq.CleanTitle), len(ranked), time.Since(start).Milliseconds()))
+			s.log.Info(fmt.Sprintf("[弹幕] 自动搜索完成 | %s | 有效候选=%t | %dms",
+				logTitle(pq.CleanTitle), hadCandidates, time.Since(start).Milliseconds()))
 		}
-		if len(ranked) == 0 {
+		if winner == nil && !hadCandidates {
 			return &MatchResponse{EmptyKind: "no_match", EmptyReason: "未找到高置信度匹配弹幕，可点击「换弹幕」手动搜索", Items: []Comment{}}
-		}
-		top := pickTopCandidates(ranked, 6)
-		for len(top) != 0 && ctx.Err() == nil {
-			n := min(3, len(top))
-			candidate := s.raceSources(ctx, series, pq, top[:n])
-			if candidate != nil && (winner == nil || candidate.rank() > winner.rank()) {
-				winner = candidate
-			}
-			if winner != nil && winner.cand.Score >= 80 && winner.quality >= 55 {
-				break
-			}
-			top = top[n:]
 		}
 	}
 	if winner == nil {
@@ -302,6 +285,58 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	}
 }
 
+// matchSearchTerms validates actual episodes/comments before stopping alias fallback.
+// Keep a single bounded work context and avoid re-fetching the same candidate across terms.
+func (s *Service) matchSearchTerms(ctx context.Context, series string, pq ParsedQuery,
+	search func(context.Context, string, bool, *ParsedQuery) []AnimeCandidate) (*matchOutcome, bool) {
+	work, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	terms := searchTerms(pq)
+	includeAnime := animeQuery(pq)
+	type sourceID struct{ provider, id string }
+	attempted := make(map[sourceID]bool)
+	var winner *matchOutcome
+	hadCandidates := false
+	for pass := 0; pass < 2; pass++ {
+		if pass == 1 && (includeAnime || !animeFallbackQuery(pq)) {
+			break
+		}
+		for _, term := range terms {
+			if work.Err() != nil {
+				return winner, hadCandidates
+			}
+			part, stop := context.WithTimeout(work, 3800*time.Millisecond)
+			// Do not drop slower providers just because a fast title matched.
+			raw := search(part, term, includeAnime || pass == 1, nil)
+			stop()
+			ranked := s.filterAndRankCandidates(pq, raw)
+			hadCandidates = hadCandidates || len(ranked) > 0
+			var fresh []AnimeCandidate
+			for _, c := range ranked {
+				if !attempted[sourceID{c.Provider, c.ExternalID}] {
+					fresh = append(fresh, c)
+				}
+			}
+			top := pickTopCandidates(fresh, 6)
+			for len(top) > 0 && work.Err() == nil {
+				n := min(3, len(top))
+				for _, c := range top[:n] {
+					attempted[sourceID{c.Provider, c.ExternalID}] = true
+				}
+				candidate := s.raceSources(work, series, pq, top[:n])
+				if candidate != nil && (winner == nil || candidate.rank() > winner.rank()) {
+					winner = candidate
+				}
+				if winner != nil && winner.cand.Score >= 80 && winner.quality >= 55 {
+					return winner, hadCandidates
+				}
+				top = top[n:]
+			}
+		}
+	}
+	return winner, hadCandidates
+}
+
 func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime bool, auto *ParsedQuery) []AnimeCandidate {
 	kw := strings.TrimSpace(keyword)
 	if kw == "" {
@@ -336,7 +371,7 @@ func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime
 			if auto != nil && grace == nil && len(list) > 0 {
 				for _, c := range list {
 					if score, reject := candidateConfidence(*auto, c); reject == "" && score >= 90 {
-						timer := time.NewTimer(280*time.Millisecond)
+						timer := time.NewTimer(650*time.Millisecond)
 						defer timer.Stop()
 						grace = timer.C
 						break
@@ -591,6 +626,9 @@ func manualSearchTypeAllowed(wantType, candType string) bool {
 	}
 	if wantType == "tv" {
 		return candType == "anime" || candType == "variety"
+	}
+	if wantType == "variety" {
+		return candType == "tv"
 	}
 	return false
 }

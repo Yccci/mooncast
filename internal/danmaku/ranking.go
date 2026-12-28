@@ -24,6 +24,12 @@ func animeQuery(pq ParsedQuery) bool {
 		strings.Contains(pq.RawTitle, "动画") || strings.Contains(pq.RawTitle, "番剧"))
 }
 
+// Short episodes without anime metadata may be anime; try these sources only as a fallback.
+func animeFallbackQuery(pq ParsedQuery) bool {
+	return pq.MediaType == "tv" && pq.Episode > 0 &&
+		(pq.DurationSec == 0 || (pq.DurationSec >= 1080 && pq.DurationSec <= 1800))
+}
+
 func searchTerms(pq ParsedQuery) []string {
 	terms := []string{pq.SearchQuery}
 	add := func(term string) {

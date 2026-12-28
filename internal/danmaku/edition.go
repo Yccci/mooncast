@@ -10,8 +10,9 @@ import (
 
 var (
 	datePattern = regexp.MustCompile(`(?:^|[^0-9])((?:19|20)\d{2})[年./_-]?(0?[1-9]|1[0-2])[月./_-]?(0?[1-9]|[12]\d|3[01])(?:日|[^0-9]|$)`)
-	issuePattern = regexp.MustCompile(`第\s*([0-9一二三四五六七八九十百]+)\s*期\s*[(（【\[]?\s*([上中下]?)`)
-	segmentPattern = regexp.MustCompile(`[（(【\[]([上中下])[）)】\]]|(?:^|[ ._-])([上中下])(?:集|篇|$|[ ._:：-])`)
+	issuePattern = regexp.MustCompile(`(?:第\s*)?([0-9一二三四五六七八九十百]+)\s*期`)
+	issueSegmentPattern = regexp.MustCompile(`^\s*[（(【\[·:：._-]?\s*([上中下])(?:集|篇|半场|半期|[）)】\]·:： ._-]|$)`)
+	segmentPattern = regexp.MustCompile(`[（(【\[]\s*([上中下])(?:集|篇|半场|半期)?\s*[）)】\]]|(?:^|[ ._·:：-])([上中下])(?:集|篇|半场|半期|$|[ ._·:：-])`)
 	specialPattern = regexp.MustCompile(`(?i)(?:^|[ ._\[(（-])(OVA|OAD|SP)\s*0*(\d*)(?:$|[ ._\])）-])`)
 	partPattern = regexp.MustCompile(`(?i)\bpart[ ._-]*([0-9]{1,2})\b`)
 	absolutePattern = regexp.MustCompile(`(?i)(?:总第|總第|absolute[ ._-]*|abs[ ._-]*)(\d{1,4})(?:集|话|話|\b)`)
@@ -31,8 +32,11 @@ func parseEdition(s string) (e episodeEdition) {
 			e.Date = y*10000 + mo*100 + d
 		}
 	}
-	if m := issuePattern.FindStringSubmatch(s); m != nil {
-		e.Issue, e.Segment = cnToInt(m[1]), m[2]
+	if loc := issuePattern.FindStringSubmatchIndex(s); loc != nil {
+		e.Issue = cnToInt(s[loc[2]:loc[3]])
+		if m := issueSegmentPattern.FindStringSubmatch(s[loc[1]:]); m != nil {
+			e.Segment = m[1]
+		}
 	}
 	if m := segmentPattern.FindStringSubmatch(s); m != nil && e.Segment == "" {
 		e.Segment = m[1] + m[2]

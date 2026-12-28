@@ -103,7 +103,7 @@ func (s *Service) searchSource(ctx context.Context, name, kw string, search func
 }
 
 func seriesIdentity(pq ParsedQuery, req MatchRequest) string {
-	return fmt.Sprintf("%d/%q/%q/%q/%q/%s/%d/%d/%d", req.Viewer, req.LibraryIdentity, req.MediaKey,
+	return fmt.Sprintf("%d/%q/%q/%q/%q/%d/%d/%d", req.Viewer, req.LibraryIdentity, req.MediaKey,
 		pq.NormCore, pq.MediaType, pq.Year, pq.Season, pq.part)
 }
 
@@ -171,7 +171,9 @@ func (s *Service) scheduleNext(series string, c AnimeCandidate, next EpisodeCand
 			return
 		}
 		delete(m.pending, series)
-		if m.active || m.history[series].candidate.ExternalID != c.ExternalID {
+		history := m.history[series]
+		if m.active || !time.Now().Before(history.until) ||
+			history.candidate.Provider != c.Provider || history.candidate.ExternalID != c.ExternalID {
 			m.mu.Unlock()
 			return
 		}
