@@ -1072,6 +1072,43 @@ func (h *Handler) streamM3U8(w http.ResponseWriter, r *http.Request) {
 	h.recordPlaybackLog(r, fid, "", "", route)
 }
 
+func (h *Handler) streamProxyM3U8(w http.ResponseWriter, r *http.Request) {
+	fid := chi.URLParam(r, "fid")
+	token := r.URL.Query().Get("token")
+	if !h.play.VerifyToken(r.Context(), fid, token) {
+		writeJSONError(w, http.StatusUnauthorized, "invalid_stream_token", "播放凭证无效或已过期")
+		return
+	}
+	route, err := h.play.ServeM3U8ProxyManifest(w, r, fid, r.URL.Query().Get("res"))
+	if err != nil {
+		writeAppErr(w, err)
+		return
+	}
+	h.recordPlaybackLog(r, fid, "", "", route)
+}
+
+func (h *Handler) streamProxyMedia(w http.ResponseWriter, r *http.Request) {
+	fid := chi.URLParam(r, "fid")
+	token := r.URL.Query().Get("token")
+	if !h.play.VerifyToken(r.Context(), fid, token) {
+		writeJSONError(w, http.StatusUnauthorized, "invalid_stream_token", "播放凭证无效或已过期")
+		return
+	}
+	route, err := h.play.ServeProxyMedia(w, r, fid, r.URL.Query().Get("res"), r.URL.Query().Get("mode"))
+	if err != nil {
+		writeAppErr(w, err)
+		return
+	}
+	h.recordPlaybackLog(r, fid, "", "", route)
+}
+
+func (h *Handler) streamProxyResource(w http.ResponseWriter, r *http.Request) {
+	fid := chi.URLParam(r, "fid")
+	if err := h.play.ServeProxyResource(w, r, fid); err != nil {
+		writeAppErr(w, err)
+	}
+}
+
 func (h *Handler) streamSubtitle(w http.ResponseWriter, r *http.Request) {
 	fid := chi.URLParam(r, "fid")
 	token := r.URL.Query().Get("token")
@@ -2973,6 +3010,7 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"history_max_entries": all["history_max_entries"],
 		"history_retention_days": all["history_retention_days"],
 		"history_cleanup_interval_minutes": all["history_cleanup_interval_minutes"],
+		"proxy_fallback_enabled": strings.TrimSpace(all["proxy_fallback_enabled"]) == "1" || strings.EqualFold(strings.TrimSpace(all["proxy_fallback_enabled"]), "true"),
 		"has_quark_cookie":      ck != "",
 		"quark_cookie_preview":  ckPreview,
 		"quark_cookie_status":   ckStatus,
@@ -3066,6 +3104,7 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		HistoryRetentionDays *string `json:"history_retention_days"`
 		HistoryCleanupInterval *string `json:"history_cleanup_interval_minutes"`
 		DanmuEnabled         *bool     `json:"danmu_enabled"`
+		ProxyFallbackEnabled *bool     `json:"proxy_fallback_enabled"`
 		DanmuAPIBase         *string   `json:"danmu_api_base"`
 		DanmuAPIToken        *string   `json:"danmu_api_token"`
 	}
@@ -3266,6 +3305,13 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			kv["danmu_enabled"] = "1"
 		} else {
 			kv["danmu_enabled"] = "0"
+		}
+	}
+	if body.ProxyFallbackEnabled != nil {
+		if *body.ProxyFallbackEnabled {
+			kv["proxy_fallback_enabled"] = "1"
+		} else {
+			kv["proxy_fallback_enabled"] = "0"
 		}
 	}
 	if body.DanmuAPIBase != nil {

@@ -29,6 +29,7 @@ type OriginalStream struct {
 	WebPlayable    bool              `json:"web_playable"`
 	DirectNoCookie bool              `json:"direct_no_cookie,omitempty"`
 	Stream302URL   string            `json:"stream_302_url"`
+	ProxyURL       string            `json:"proxy_url,omitempty"`
 	DirectURL      string            `json:"direct_url,omitempty"`
 	DirectHeaders  map[string]string `json:"direct_headers,omitempty"`
 }
@@ -44,6 +45,8 @@ type TranscodeStream struct {
 	URL          string  `json:"url"`
 	Stream302URL string  `json:"stream_302_url"`
 	M3U8URL      string  `json:"m3u8_url,omitempty"`
+	ProxyURL     string  `json:"proxy_url,omitempty"`
+	ProxyM3U8URL string  `json:"proxy_m3u8_url,omitempty"`
 }
 
 type PlayResponse struct {
@@ -53,6 +56,7 @@ type PlayResponse struct {
 	Container       string            `json:"container"`
 	RecommendedMode string            `json:"recommended_mode"`
 	RecommendedRes  string            `json:"recommended_resolution,omitempty"`
+	ProxyFallbackEnabled bool         `json:"proxy_fallback_enabled"`
 	Original        *OriginalStream   `json:"original,omitempty"`
 	Transcodes      []TranscodeStream `json:"transcodes"`
 }
@@ -247,9 +251,13 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 			Bitrate:      q.Bitrate,
 			URL:          q.URL,
 			Stream302URL: u302,
+			ProxyURL: fmt.Sprintf("/api/v1/stream/proxy/media/%s?mode=transcode&res=%s&token=%s",
+				url.PathEscape(fid), url.QueryEscape(q.Resolution), url.QueryEscape(tok)),
 		}
 		if q.Format == "m3u8" || q.Format == "hls" || strings.Contains(strings.ToLower(q.URL), ".m3u8") {
 			ts.M3U8URL = fmt.Sprintf("/api/v1/stream/m3u8/%s?res=%s&token=%s",
+				url.PathEscape(fid), url.QueryEscape(q.Resolution), url.QueryEscape(tok))
+			ts.ProxyM3U8URL = fmt.Sprintf("/api/v1/stream/proxy/m3u8/%s?res=%s&token=%s",
 				url.PathEscape(fid), url.QueryEscape(q.Resolution), url.QueryEscape(tok))
 		}
 		transcodes = append(transcodes, ts)
@@ -345,6 +353,10 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 			}
 		}
 	}
+	if orig != nil && !p.is115FID(fid) {
+		orig.ProxyURL = fmt.Sprintf("/api/v1/stream/proxy/media/%s?mode=original&token=%s",
+			url.PathEscape(fid), url.QueryEscape(tok))
+	}
 
 	if len(transcodes) == 0 && orig == nil {
 		if tvErr != nil {
@@ -369,15 +381,22 @@ func (p *PlayService) resolvePlay(ctx context.Context, fid, clientType, ua, know
 		recRes = "original"
 	}
 
+	proxyFallbackEnabled := false
+	if p.client != nil && p.client.db != nil {
+		if raw, settingErr := p.client.db.GetSetting(ctx, "proxy_fallback_enabled"); settingErr == nil {
+			proxyFallbackEnabled = strings.TrimSpace(raw) == "1" || strings.EqualFold(strings.TrimSpace(raw), "true")
+		}
+	}
 	return &PlayResponse{
-		FileID:          fid,
-		FileName:        fileName,
-		FileSize:        fileSize,
-		Container:       ext,
-		RecommendedMode: recMode,
-		RecommendedRes:  recRes,
-		Original:        orig,
-		Transcodes:      transcodes,
+		FileID:               fid,
+		FileName:             fileName,
+		FileSize:             fileSize,
+		Container:             ext,
+		RecommendedMode:       recMode,
+		RecommendedRes:        recRes,
+		ProxyFallbackEnabled: proxyFallbackEnabled,
+		Original:              orig,
+		Transcodes:            transcodes,
 	}, nil
 }
 

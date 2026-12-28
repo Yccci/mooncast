@@ -85,6 +85,12 @@ func NewRouter(h *Handler) http.Handler {
 		api.Head("/stream/302/{fid}", h.stream302)
 		api.Get("/stream/m3u8/{fid}", h.streamM3U8)
 		api.Head("/stream/m3u8/{fid}", h.streamM3U8)
+		api.Get("/stream/proxy/m3u8/{fid}", h.streamProxyM3U8)
+		api.Head("/stream/proxy/m3u8/{fid}", h.streamProxyM3U8)
+		api.Get("/stream/proxy/media/{fid}", h.streamProxyMedia)
+		api.Head("/stream/proxy/media/{fid}", h.streamProxyMedia)
+		api.Get("/stream/proxy/resource/{fid}", h.streamProxyResource)
+		api.Head("/stream/proxy/resource/{fid}", h.streamProxyResource)
 		api.Get("/stream/subtitle/{fid}", h.streamSubtitle)
 
 		// 海报静态资源缓存（浏览器 <img> 标签直接加载）

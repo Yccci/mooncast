@@ -311,6 +311,7 @@ func (d *DB) migrate() error {
 		"history_max_entries": "500",
 		"history_retention_days": "0",
 		"history_cleanup_interval_minutes": "1440",
+		"proxy_fallback_enabled": "0",
 	}
 	now := time.Now().Unix()
 	for k, v := range defaults {
