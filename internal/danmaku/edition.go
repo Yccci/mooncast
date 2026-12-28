@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	datePattern = regexp.MustCompile(`(?:^|[^0-9])((?:19|20)\d{2})[年./_-]?(0?[1-9]|1[0-2])[月./_-]?(0?[1-9]|[12]\d|3[01])(?:日|[^0-9]|$)`)
+	datePattern = regexp.MustCompile(`(?:^|[^0-9])((?:19|20)\d{2})(?:[年./_-]([0-9]{1,2})[月./_-]([0-9]{1,2})|([0-9]{2})([0-9]{2}))(?:日|[^0-9]|$)`)
 	issuePattern = regexp.MustCompile(`(?:第\s*)?([0-9一二三四五六七八九十百]+)\s*期`)
 	issueSegmentPattern = regexp.MustCompile(`^\s*[（(【\[·:：._-]?\s*([上中下])(?:集|篇|半场|半期|[）)】\]·:： ._-]|$)`)
 	segmentPattern = regexp.MustCompile(`[（(【\[]\s*([上中下])(?:集|篇|半场|半期)?\s*[）)】\]]|(?:^|[ ._·:：-])([上中下])(?:集|篇|半场|半期|$|[ ._·:：-])`)
@@ -23,15 +23,26 @@ type episodeEdition struct {
 	Segment, Kind string
 }
 
-func parseEdition(s string) (e episodeEdition) {
+// Delimited dates require both separators; compact dates require exactly eight digits.
+func parseEditionDate(s string) int {
 	if m := datePattern.FindStringSubmatch(s); m != nil {
 		y, _ := strconv.Atoi(m[1])
-		mo, _ := strconv.Atoi(m[2])
-		d, _ := strconv.Atoi(m[3])
-		if time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC).Day() == d {
-			e.Date = y*10000 + mo*100 + d
+		month, day := m[2], m[3]
+		if month == "" {
+			month, day = m[4], m[5]
+		}
+		mo, _ := strconv.Atoi(month)
+		d, _ := strconv.Atoi(day)
+		date := time.Date(y, time.Month(mo), d, 0, 0, 0, 0, time.UTC)
+		if int(date.Month()) == mo && date.Day() == d {
+			return y*10000 + mo*100 + d
 		}
 	}
+	return 0
+}
+
+func parseEdition(s string) (e episodeEdition) {
+	e.Date = parseEditionDate(s)
 	if loc := issuePattern.FindStringSubmatchIndex(s); loc != nil {
 		e.Issue = cnToInt(s[loc[2]:loc[3]])
 		if m := issueSegmentPattern.FindStringSubmatch(s[loc[1]:]); m != nil {

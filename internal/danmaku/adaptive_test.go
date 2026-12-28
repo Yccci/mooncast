@@ -33,6 +33,33 @@ func TestEditionMatchAndCacheIsolation(t *testing.T) {
 	}
 }
 
+func TestEditionDates(t *testing.T) {
+	for _, tc := range []struct {
+		title string
+		want  int
+	}{
+		{"2026.11.21.第7期上：节目标题.mkv", 20261121},
+		{"20261121 第7期（上）", 20261121},
+		{"2026-11-20 第7期上", 20261120},
+		{"2026年11月21日", 20261121},
+		{"2026/1/9", 20260109},
+		{"2026_12_31", 20261231},
+		{"2024-02-29", 20240229},
+		{"2026-02-29", 0},
+		{"20261321", 0},
+		{"2026.11", 0},
+		{"2026112", 0},
+		{"2026.00.21", 0},
+		{"2026-04-31", 0},
+		{"120261121", 0},
+		{"202611211", 0},
+	} {
+		if got := parseEdition(tc.title).Date; got != tc.want {
+			t.Errorf("%q got %d want %d", tc.title, got, tc.want)
+		}
+	}
+}
+
 func TestSeriesIdentityFormat(t *testing.T) {
 	req := MatchRequest{Viewer: 12, LibraryIdentity: "lib", MediaKey: "media"}
 	pq := ParsedQuery{NormCore: "title", MediaType: "tv", Year: 2026, Season: 4, part: 2}
