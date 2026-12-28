@@ -58,6 +58,9 @@ func ScoreCandidate(pq ParsedQuery, cand AnimeCandidate) (int, string) {
 	}
 	wantType := pq.MediaType
 
+	if wantType == "variety" && (candType == "movie" || candType == "anime") {
+		return -1, "variety_type_conflict"
+	}
 	if wantType == "movie" {
 		if candType == "tv" || candType == "variety" {
 			return -1, "type_mismatch(want_movie_got_tv)"
@@ -74,7 +77,7 @@ func ScoreCandidate(pq ParsedQuery, cand AnimeCandidate) (int, string) {
 		}
 		// 月映前端/客户端只有 movie / tv 两类，没有单独 anime 分类，因此播动漫时也会传 media_type=tv；
 		// 改用「片长 + 集数 + 标题信号」智能区分真人剧与动漫，不再一刀切误杀所有动漫。
-		isAnimeLikely := (pq.DurationSec > 0 && pq.DurationSec <= 1740) ||
+		isAnimeLikely := (pq.DurationSec >= 1080 && pq.DurationSec <= 1740 && candType == "anime" && pq.Episode > 0) ||
 			pq.Episode > 60 ||
 			strings.Contains(pq.RawTitle, "动画") ||
 			strings.Contains(pq.RawTitle, "动漫")
@@ -150,7 +153,7 @@ func ScoreCandidate(pq ParsedQuery, cand AnimeCandidate) (int, string) {
 	}
 
 	// 平台先验微调（动漫优先 B 站/腾讯，国产剧优先爱奇艺/腾讯/优酷/芒果）
-	if cand.Provider == "bilibili" && (wantType == "anime" || (wantType == "tv" && ((pq.DurationSec > 0 && pq.DurationSec <= 1740) || pq.Episode > 60))) {
+	if cand.Provider == "bilibili" && (wantType == "anime" || (wantType == "tv" && ((pq.DurationSec >= 1080 && pq.DurationSec <= 1740) || pq.Episode > 60))) {
 		score += 12
 	}
 	if cand.EpisodeCount > 0 && pq.Episode > 0 && cand.EpisodeCount >= pq.Episode {
@@ -207,16 +210,19 @@ func PickTargetEpisode(episodes []EpisodeCandidate, pq ParsedQuery) (EpisodeCand
 		return EpisodeCandidate{}, false
 	}
 
+	if !pq.manualEpisode && (pq.MediaType == "variety" || pq.edition.Kind != "") {
+		return pickEdition(episodes, pq)
+	}
 	// 过滤掉明显是预告/片花/花絮的条目
 	var mainEps []EpisodeCandidate
 	for _, ep := range episodes {
-		if !pq.IsSpecial && containsJunkKeyword(ep.Title) {
+		if !pq.IsSpecial && (containsJunkKeyword(ep.Title) || parseEdition(ep.Title).Kind != "") {
 			continue
 		}
 		mainEps = append(mainEps, ep)
 	}
 	if len(mainEps) == 0 {
-		mainEps = episodes
+		return EpisodeCandidate{}, false
 	}
 
 	// 电影默认取第一条正片（跳过明显 <10 分钟的预告片，优先选时长最长的正片）
@@ -254,6 +260,11 @@ func PickTargetEpisode(episodes []EpisodeCandidate, pq ParsedQuery) (EpisodeCand
 	}
 	// 兜底：若列表本身为连续正片且未标 EpisodeNum，按 1-based 下标命中
 	if pq.Episode >= 1 && pq.Episode <= len(mainEps) {
+		for _, ep := range mainEps {
+			if ep.EpisodeNum != 0 || extractEpisodeNumber(ep.Title) != 0 {
+				return EpisodeCandidate{}, false
+			}
+		}
 		cand := mainEps[pq.Episode-1]
 		if cand.EpisodeNum == 0 {
 			cand.EpisodeNum = pq.Episode
@@ -281,7 +292,7 @@ func ValidateCommentStream(items []Comment, pq ParsedQuery, durationSec float64)
 		if (pq.MediaType == "movie" || durationSec >= 4800) && stats.P95Time < durationSec*0.45 {
 			return stats, false, fmt.Sprintf("movie_duration_too_short(p95=%.0fs,dur=%.0fs)", stats.P95Time, durationSec)
 		}
-		// 2. 常规单集剧/动漫（10~70分钟）：弹幕 P95 时间不能远超片长 1.65 倍（防把 45 分钟真人剧错配给 21 分钟动漫，或把 2 小时电影错配给单集）
+		// 2. 常规单集剧/动漫（10`70分钟）：弹幕 P95 时间不能远超片长 1.65 倍（防把 45 分钟真人剧错配给 21 分钟动漫，或把 2 小时电影错配给单集）
 		if pq.MediaType != "movie" && durationSec >= 600 && durationSec <= 4200 && stats.P95Time > durationSec*1.65 {
 			return stats, false, fmt.Sprintf("episode_duration_too_long(p95=%.0fs,dur=%.0fs)", stats.P95Time, durationSec)
 		}

@@ -61,6 +61,10 @@ func (c *Comment) UnmarshalJSON(data []byte) error {
 
 // MatchRequest 描述一次自动弹幕匹配请求（四端统一入参）。
 type MatchRequest struct {
+	// 仅由服务端填充，避免客户端伪造影库映射。
+	LibraryIdentity string `json:"-"`
+	OriginalTitle   string `json:"-"`
+	Viewer          int64  `json:"-"`
 	Title       string  `json:"title"`
 	FileName    string  `json:"file_name"`
 	MediaType   string  `json:"media_type"` // "movie" | "tv" | "anime" | ""

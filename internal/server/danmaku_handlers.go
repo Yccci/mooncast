@@ -144,6 +144,7 @@ func (h *Handler) matchDanmaku(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	h.enrichDanmaku(r, &req)
 	resp, err := svc.Match(r.Context(), req)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "danmaku_failed", "匹配弹幕失败："+err.Error())

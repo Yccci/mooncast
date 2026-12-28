@@ -46,6 +46,7 @@ func sourceKey(provider, id string) int64 {
 
 func (h *Handler) loadDanmaku(w http.ResponseWriter, r *http.Request) {
 	var body struct {
+		MediaKey string `json:"media_key"`
 		Title string `json:"title"`
 		File string `json:"file_name"`
 		Offset int `json:"episode_offset"`
@@ -67,7 +68,15 @@ func (h *Handler) loadDanmaku(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	req := danmaku.MatchRequest{Title: strings.TrimSpace(body.Title), FileName: strings.TrimSpace(body.File), DurationSec: body.Duration}
+	req := danmaku.MatchRequest{MediaKey: strings.TrimSpace(body.MediaKey), Title: strings.TrimSpace(body.Title), FileName: strings.TrimSpace(body.File), DurationSec: body.Duration}
+	h.enrichDanmaku(r, &req)
+	if body.ID == 0 && !body.List && req.Viewer > 0 && req.MediaKey != "" {
+		if bind, err := h.db.GetDanmakuBinding(r.Context(), req.Viewer, req.MediaKey); err == nil && bind != nil {
+			req.BindProvider, req.BindExternalID = bind.Provider, bind.ExternalID
+			req.BindTitle, req.BindYear = bind.Title, bind.Year
+			req.BindOffsetSec, req.BindEpisodeOffset = bind.OffsetSec, bind.EpisodeOffset
+		}
+	}
 	pq := danmaku.ParseMatchQuery(req)
 	if body.Offset != 0 {
 		if pq.Episode < 1 || pq.Episode+body.Offset < 1 {

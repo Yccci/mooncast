@@ -44,6 +44,11 @@ var junkKeywords = []string{
 
 // ParsedQuery 保存清洗后的标准化检索要素。
 type ParsedQuery struct {
+	edition episodeEdition
+	original string
+	absolute int
+	part int
+	manualEpisode bool
 	RawTitle    string
 	CleanTitle  string
 	SearchQuery string // 带季号/后缀的友好搜索词（如 "庆余年第二季" / "流浪地球2"）
@@ -146,6 +151,7 @@ func ParseMatchQuery(req MatchRequest) ParsedQuery {
 			pq.MediaType = "movie"
 		}
 	}
+	addEpisodeHints(&pq, req)
 	return pq
 }
 

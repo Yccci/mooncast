@@ -22,6 +22,7 @@ type epListCacheEntry struct {
 
 // Service 是月映纯 Go 内置零配置弹幕引擎总调度器。
 type Service struct {
+	scheduler matchScheduler
 	hc        *http.Client
 	log       *slog.Logger
 	cache     *Cache
@@ -60,11 +61,9 @@ func preferredDuration(player float64, platform int) float64 {
 }
 
 func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
-	if req.BindProvider != "" && req.BindExternalID != "" {
-		return fmt.Sprintf("density2|bind|%s|%s|ep=%d|duration=%d", req.BindProvider, req.BindExternalID, pq.Episode, int(req.DurationSec))
-	}
-	// 首次加载可能还未拿到时长，不能复用未经时长校验的匹配。
-	return fmt.Sprintf("density2|auto|%s|%s|y=%d|s=%d|e=%d|duration=%d|special=%t", pq.NormCore, pq.MediaType, pq.Year, pq.Season, pq.Episode, int(req.DurationSec), pq.IsSpecial)
+	return fmt.Sprintf("rank3|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|edition=%v|abs=%d|manual=%t",
+		seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
+		int(req.DurationSec), pq.IsSpecial, pq.edition, pq.absolute, pq.manualEpisode)
 }
 
 // Match 执行自动匹配或手选绑定拉取（内置 3 级缓存 + singleflight + 多源并发竞速 + 四重防错配校验）。
@@ -90,7 +89,7 @@ func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchRes
 		}
 	}
 
-	val, err, _ := s.sf.Do(cKey, func() (any, error) {
+	flight := s.sf.DoChan(cKey, func() (any, error) {
 		if !req.Force {
 			if cached, ok := s.cache.Get(cKey); ok {
 				return cached, nil
@@ -102,6 +101,9 @@ func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchRes
 		} else {
 			resp = s.matchAuto(ctx, pq, req)
 		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		resp.Meta.OffsetSec = req.BindOffsetSec
 		resp.Meta.ElapsedMs = time.Since(t0).Milliseconds()
 		// 首播 duration_sec == 0 时防错配门禁未完全生效，仅写 5 分钟短内存缓存，绝不污染 30 天磁盘缓存
@@ -112,10 +114,17 @@ func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchRes
 		}
 		return resp, nil
 	})
-	if err != nil {
-		return nil, err
+	var shared singleflight.Result
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case shared = <-flight:
 	}
-	res := cloneMatchResp(val.(*MatchResponse), val.(*MatchResponse).Meta.Cached)
+	if shared.Err != nil {
+		return nil, shared.Err
+	}
+	val := shared.Val.(*MatchResponse)
+	res := cloneMatchResp(val, val.Meta.Cached)
 	res.Meta.OffsetSec = req.BindOffsetSec
 	res.Meta.ElapsedMs = time.Since(t0).Milliseconds()
 	return res, nil
@@ -148,7 +157,7 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 			Items:       []Comment{},
 		}
 	}
-	ep, ok := PickTargetEpisode(eps, pq)
+	ep, ok := PickTargetEpisode(eps, episodeQuery(pq, cand))
 	if !ok {
 		return &MatchResponse{
 			Matched:     false,
@@ -202,146 +211,73 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 }
 
 func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchRequest) *MatchResponse {
-	searchStart := time.Now()
-	// 1. 并发搜索（360聚合 + 五大平台直搜，3.8秒超时）
-	searchCtx, cancel := context.WithTimeout(ctx, 3800*time.Millisecond)
-	cands := s.searchAllRaw(searchCtx, pq.SearchQuery, false)
-	cancel()
-
-	// 若带季号搜索词无高分候选，回退用干净主片名补搜一次
-	scored := s.filterAndRankCandidates(pq, cands)
-	if len(scored) == 0 && pq.SearchQuery != pq.CleanTitle && pq.CleanTitle != "" {
-		searchCtx2, cancel2 := context.WithTimeout(ctx, 3500*time.Millisecond)
-		cands2 := s.searchAllRaw(searchCtx2, pq.CleanTitle, false)
-		cancel2()
-		scored = s.filterAndRankCandidates(pq, cands2)
-	}
-	if s.log != nil && ctx.Err() == nil {
-		s.log.Info(fmt.Sprintf("[弹幕] 自动搜索完成 | %s | 有效候选=%d | %dms",
-			logTitle(pq.CleanTitle), len(scored), time.Since(searchStart).Milliseconds()))
-	}
-	if len(scored) == 0 {
-		return &MatchResponse{
-			Matched:     false,
-			EmptyKind:   "no_match",
-			EmptyReason: "未找到高置信度匹配弹幕，可点击「换弹幕」手动搜索",
-			Items:       []Comment{},
-		}
-	}
-
-	// 2. 优先挑各平台最高分候选，同时保留 kan360 同平台兜底（最多 6 个候选，分两批并发竞速）
-	topCands := pickTopCandidates(scored, 6)
-
-	type fetchOutcome struct {
-		rawCount int
-		cand   AnimeCandidate
-		ep     EpisodeCandidate
-		items  []Comment
-		stats  QualityStats
-		ok     bool
-		reason string
-	}
-
-	runBatch := func(batch []AnimeCandidate) *fetchOutcome {
-		if len(batch) == 0 {
-			return nil
-		}
-		batchCtx, batchCancel := context.WithTimeout(ctx, 7*time.Second)
-		defer batchCancel()
-
-		ch := make(chan fetchOutcome, len(batch))
-		for _, c := range batch {
-			cand := c
-			go func() {
-				prov, ok := s.providers[cand.Provider]
-				if !ok {
-					ch <- fetchOutcome{cand: cand, reason: "no_provider"}
-					return
+	series := seriesIdentity(pq, req)
+	reusable := pq.Episode > 0 && !pq.IsSpecial && !pq.manualEpisode && (pq.MediaType == "tv" || pq.MediaType == "anime")
+	var winner *matchOutcome
+	if reusable && !req.Force {
+		if prev, ok := s.scheduler.recall(series); ok {
+			if confidence, reject := candidateConfidence(pq, prev); reject == "" && confidence >= 80 {
+				prev.Score = min(100, confidence+5)
+				short, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+				winner = s.raceSources(short, series, pq, []AnimeCandidate{prev})
+				cancel()
+				if winner != nil && winner.quality < 45 {
+					winner = nil
 				}
-				eps, err := s.listEpisodes(batchCtx, prov, cand)
-				if err != nil || len(eps) == 0 {
-					ch <- fetchOutcome{cand: cand, reason: "no_episodes"}
-					return
-				}
-				ep, found := PickTargetEpisode(eps, pq)
-				if !found {
-					ch <- fetchOutcome{cand: cand, reason: "episode_not_found"}
-					return
-				}
-				if ep.DurationSec <= 0 && req.DurationSec > 0 {
-					ep.DurationSec = int(req.DurationSec)
-				}
-				raw, ferr := s.fetchComments(batchCtx, prov, ep)
-				if ferr != nil {
-					ch <- fetchOutcome{cand: cand, ep: ep, reason: "fetch_err"}
-					return
-				}
-				cleaned := cleanEpisode(raw, 0, preferredDuration(req.DurationSec, ep.DurationSec))
-				stats, valid, vreason := ValidateCommentStream(cleaned, pq, req.DurationSec)
-				if s.log != nil && s.log.Enabled(batchCtx, slog.LevelDebug) && batchCtx.Err() == nil {
-					s.log.Debug(fmt.Sprintf("[弹幕] %s 校验 | 原始=%d | 清洗后=%d | 通过=%t | 原因=%s",
-						prov.DisplayName(), len(raw), len(cleaned), valid, vreason))
-				}
-				ch <- fetchOutcome{
-					rawCount: len(raw),
-					cand:   cand,
-					ep:     ep,
-					items:  cleaned,
-					stats:  stats,
-					ok:     valid,
-					reason: vreason,
-				}
-			}()
-		}
-
-		batchMaxScore := 0
-		for _, bc := range batch {
-			if bc.Score > batchMaxScore {
-				batchMaxScore = bc.Score
-			}
-		}
-		var bestValid *fetchOutcome
-		var bestFallback *fetchOutcome
-		for i := 0; i < len(batch); i++ {
-			res := <-ch
-			r := res
-			if r.ok {
-				// Fast-First：仅当已拿到本批最高分梯队（>= batchMaxScore-5 且 >=110）且条数充足时才提前返回，防止低分快源抢跑高分正片源
-				if bestValid == nil || r.cand.Score > bestValid.cand.Score || (r.cand.Score == bestValid.cand.Score && r.stats.Count > bestValid.stats.Count) {
-					bestValid = &r
-				}
-				if bestValid.stats.Count >= 120 && bestValid.cand.Score >= 110 && bestValid.cand.Score >= batchMaxScore-5 {
-					return bestValid
-				}
-			} else if len(r.items) > 0 && r.reason == "no_comments" {
-				if bestFallback == nil {
-					bestFallback = &r
+				if s.log != nil {
+					s.log.Info(fmt.Sprintf("[弹幕] 历史来源 | %s | %s | 命中=%t", logTitle(pq.CleanTitle), ProviderLabel(prev.Provider), winner != nil))
 				}
 			}
 		}
-		if bestValid != nil {
-			return bestValid
+	}
+	if winner == nil {
+		start := time.Now()
+		searchCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		var raw, ranked []AnimeCandidate
+		for _, term := range searchTerms(pq) {
+			if searchCtx.Err() != nil {
+				break
+			}
+			part, stop := context.WithTimeout(searchCtx, 3800*time.Millisecond)
+			raw = append(raw, s.searchAllRaw(part, term, animeQuery(pq), &pq)...)
+			stop()
+			ranked = s.filterAndRankCandidates(pq, raw)
+			if len(ranked) > 0 && ranked[0].Score >= 80 {
+				break
+			}
 		}
-		return bestFallback
-	}
-
-	split := 3
-	if len(topCands) < split {
-		split = len(topCands)
-	}
-	winner := runBatch(topCands[:split])
-	if (winner == nil || !winner.ok) && len(topCands) > split {
-		if second := runBatch(topCands[split:]); second != nil && second.ok {
-			winner = second
+		cancel()
+		if s.log != nil && ctx.Err() == nil {
+			s.log.Info(fmt.Sprintf("[弹幕] 自动搜索完成 | %s | 有效候选=%d | %dms",
+				logTitle(pq.CleanTitle), len(ranked), time.Since(start).Milliseconds()))
+		}
+		if len(ranked) == 0 {
+			return &MatchResponse{EmptyKind: "no_match", EmptyReason: "未找到高置信度匹配弹幕，可点击「换弹幕」手动搜索", Items: []Comment{}}
+		}
+		top := pickTopCandidates(ranked, 6)
+		for len(top) != 0 && ctx.Err() == nil {
+			n := min(3, len(top))
+			candidate := s.raceSources(ctx, series, pq, top[:n])
+			if candidate != nil && (winner == nil || candidate.rank() > winner.rank()) {
+				winner = candidate
+			}
+			if winner != nil && winner.cand.Score >= 80 && winner.quality >= 55 {
+				break
+			}
+			top = top[n:]
 		}
 	}
-
-	if winner == nil || !winner.ok || len(winner.items) == 0 {
-		return &MatchResponse{
-			Matched:     false,
-			EmptyKind:   "no_data",
-			EmptyReason: "已匹配到影视条目，但暂无符合时长的有效弹幕",
-			Items:       []Comment{},
+	if winner == nil {
+		return &MatchResponse{EmptyKind: "no_data", EmptyReason: "已匹配到影视条目，但暂无符合时长的有效弹幕", Items: []Comment{}}
+	}
+	if s.log != nil {
+		s.log.Info(fmt.Sprintf("[弹幕] 最终选择 | %s | 匹配分=%d | 质量分=%d",
+			ProviderLabel(winner.cand.Provider), winner.cand.Score, winner.quality))
+	}
+	if reusable && winner.cand.Score >= 80 && winner.quality >= 45 && ctx.Err() == nil {
+		s.scheduler.remember(series, winner.cand)
+		if req.Viewer > 0 && pq.DurationSec > 0 {
+			s.scheduleNext(series, winner.cand, winner.next)
 		}
 	}
 
@@ -366,56 +302,49 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	}
 }
 
-func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime bool) []AnimeCandidate {
+func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime bool, auto *ParsedQuery) []AnimeCandidate {
 	kw := strings.TrimSpace(keyword)
 	if kw == "" {
 		return nil
 	}
-	var (
-		mu  sync.Mutex
-		all []AnimeCandidate
-		wg  sync.WaitGroup
-	)
-	// 1. 360 影视聚合搜索（高准确度年份/类型/多平台官链）
-	wg.Add(1)
+	work, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan []AnimeCandidate, len(s.providers)+1)
+	count := 1
 	go func() {
-		defer wg.Done()
-		start := time.Now()
-		list, err := SearchKan360(ctx, s.hc, kw)
-		s.logStage(ctx, "360影视", "搜索", start, len(list), err)
-		if err == nil && len(list) > 0 {
-			mu.Lock()
-			all = append(all, list...)
-			mu.Unlock()
-		}
+		results <- s.searchSource(work, "360影视", kw, func(w context.Context, term string) ([]AnimeCandidate, error) {
+			return SearchKan360(w, s.hc, term)
+		})
 	}()
-	// 2. 新番剧源只参与兼容类型的手动搜索。
-	for _, prov := range s.providers {
-		_, extra := prov.(animeSource)
-		if extra && !includeAnime {
+	for _, p := range s.providers {
+		if _, extra := p.(animeSource); extra && !includeAnime {
 			continue
 		}
-		p := prov
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			sourceCtx := ctx
-			if extra {
-				var cancel context.CancelFunc
-				sourceCtx, cancel = context.WithTimeout(ctx, 2200*time.Millisecond)
-				defer cancel()
-			}
-			start := time.Now()
-			list, err := p.Search(sourceCtx, kw)
-			s.logStage(sourceCtx, p.Name(), "搜索", start, len(list), err)
-			if err == nil && len(list) > 0 {
-				mu.Lock()
-				all = append(all, list...)
-				mu.Unlock()
-			}
-		}()
+		count++
+		go func() { results <- s.searchSource(work, p.Name(), kw, p.Search) }()
 	}
-	wg.Wait()
+	var all []AnimeCandidate
+	var grace <-chan time.Time
+	for range count {
+		select {
+		case <-ctx.Done():
+			return all
+		case <-grace:
+			return all
+		case list := <-results:
+			all = append(all, list...)
+			if auto != nil && grace == nil && len(list) > 0 {
+				for _, c := range list {
+					if score, reject := candidateConfidence(*auto, c); reject == "" && score >= 90 {
+						timer := time.NewTimer(280*time.Millisecond)
+						defer timer.Stop()
+						grace = timer.C
+						break
+					}
+				}
+			}
+		}
+	}
 	return all
 }
 
@@ -426,15 +355,15 @@ func (s *Service) filterAndRankCandidates(pq ParsedQuery, raw []AnimeCandidate) 
 	}
 	bestByKey := make(map[dedupKey]AnimeCandidate, len(raw))
 	for _, c := range raw {
-		score, reject := ScoreCandidate(pq, c)
-		if reject != "" || score < MinCandidateScore {
+		score, reject := candidateConfidence(pq, c)
+		if reject != "" || score < 70 {
+			if s.log != nil && s.log.Enabled(context.Background(), slog.LevelDebug) {
+				reason, _, _ := strings.Cut(reject, "(")
+				s.log.Debug("[弹幕] 候选未通过", "provider", c.Provider, "reason", reason, "score", score)
+			}
 			continue
 		}
 		c.Score = score
-		// 原生直搜比 kan360 多微弱优先分（少一跳 detail 请求），但若 kan360 带年份且分数更高仍优胜
-		if !strings.HasPrefix(c.ExternalID, "kan360:") {
-			c.Score += 3
-		}
 		k := dedupKey{provider: c.Provider, extID: c.ExternalID}
 		if prev, exists := bestByKey[k]; !exists || c.Score > prev.Score {
 			bestByKey[k] = c
@@ -448,7 +377,10 @@ func (s *Service) filterAndRankCandidates(pq ParsedQuery, raw []AnimeCandidate) 
 		if out[i].Score != out[j].Score {
 			return out[i].Score > out[j].Score
 		}
-		return out[i].EpisodeCount > out[j].EpisodeCount
+		if out[i].EpisodeCount != out[j].EpisodeCount {
+			return out[i].EpisodeCount > out[j].EpisodeCount
+		}
+		return out[i].Provider+"|"+out[i].ExternalID < out[j].Provider+"|"+out[j].ExternalID
 	})
 	return out
 }
@@ -491,7 +423,7 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 	searchCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
 	defer cancel()
 	wantType := normalizeMediaType(mediaType)
-	raw := s.searchAllRaw(searchCtx, kw, manualSearchTypeAllowed(wantType, "anime"))
+	raw := s.searchAllRaw(searchCtx, kw, manualSearchTypeAllowed(wantType, "anime"), nil)
 	wantCore := normalizeTitleCore(cleanMediaTitle(kw))
 	if wantCore == "" {
 		wantCore = normalizeTitleCore(kw)
