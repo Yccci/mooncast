@@ -129,15 +129,15 @@ jobs:
           FLAVOR="${{ steps.resolve.outputs.flavor }}"
           TASKS=""
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "mobile" ]; then
-            TASKS="$TASKS :app:assembleMobileRelease"
+            TASKS="$TASKS :app:testMobileDebugUnitTest :app:assembleMobileRelease"
           fi
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ]; then
-            TASKS="$TASKS :app:assembleTvRelease"
+            TASKS="$TASKS :app:testTvDebugUnitTest :app:assembleTvRelease"
           fi
           if [ "$FLAVOR" = "all" ] || [ "$FLAVOR" = "tv" ] || [ "$FLAVOR" = "tv_legacy" ]; then
-            TASKS="$TASKS :app:assembleTvLegacyRelease"
+            TASKS="$TASKS :app:testTvLegacyDebugUnitTest :app:assembleTvLegacyRelease"
           fi
-          ./gradlew :app:testMobileDebugUnitTest $TASKS --no-daemon
+          ./gradlew $TASKS --parallel --max-workers=2 --build-cache --no-daemon
 
       - name: Cleanup Keystore
         if: always()
