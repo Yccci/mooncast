@@ -47,6 +47,10 @@ class TvPairingActivity : AppCompatActivity() {
     private var pairingServer: TvPairingServer? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(TvDisplayScale.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_pairing)

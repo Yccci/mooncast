@@ -94,6 +94,7 @@ type Service struct {
 
 	transferLocks [64]sync.Mutex
 
+	sweepMu sync.Mutex
 	orphanMu          sync.Mutex
 	lastOrphanSweepAt time.Time
 	orphanFirstSeen   map[string]time.Time
@@ -1164,6 +1165,8 @@ func (s *Service) reconcileOrphanTmpDirs(ctx context.Context, force bool) {
 }
 
 func (s *Service) SweepExpired(ctx context.Context) {
+	if !s.sweepMu.TryLock() { return }
+	defer s.sweepMu.Unlock()
 	now := time.Now()
 	_, _ = s.db.DowngradeStaleActivePreviews(ctx, now.Add(-15*time.Minute).Unix())
 
@@ -1333,7 +1336,7 @@ func (s *Service) StartSweeper(ctx context.Context) {
 }
 
 func (s *Service) runMaintenance(ctx context.Context, key string, fallback, maximum int, run func(context.Context)) {
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(15*time.Second + time.Duration(time.Now().UnixNano()%3000)*time.Millisecond)
 	defer ticker.Stop()
 	var last time.Time
 	for {

@@ -221,6 +221,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     override fun onStart() {
         super.onStart()
         playerStarted = true
+        scheduleSkip()
         resetMonitor()
         if (BuildConfig.IS_TV) engine?.getMediaInfo()?.let { matchDisplay(it.frameRate) }
         tvHud?.setHostStarted(true)
@@ -229,6 +230,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     override fun onStop() {
         playerStarted = false
+        uiHandler.removeCallbacks(skipTick)
+        danmakuOverlay?.setPlayback((engine?.getCurrentPositionMs() ?: 0L) / 1000.0, true)
         resetMonitor()
         restoreDisplay()
         uiHandler.removeCallbacks(danmakuTick)
@@ -237,6 +240,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         super.onStop()
     }
 
+    private var bufferingMotion = false
     private val danmakuTick = object : Runnable {
         override fun run() {
             val overlay = danmakuOverlay ?: return
@@ -250,9 +254,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                         overlay.showOpeningNotice(it)
                     }
                 }
-                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing)
+                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing && !bufferingMotion, bufferingMotion)
+                if (!playing && !bufferingMotion) return
             }
-            uiHandler.postDelayed(this, 80)
+            if (playerStarted && eng != null) uiHandler.postDelayed(this, if (overlay.hasPendingComments()) 100L else 750L)
         }
     }
 
@@ -501,6 +506,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         created.listener = object : PlayerEngineListener {
             override fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
                 hudListener?.onPlaybackStateChanged(isPlaying, isBuffering)
+                bufferingMotion = isBuffering && danmakuStreamStarted && engine?.expectsProgress() == true
+                syncDanmakuTick()
+                scheduleSkip()
             }
 
             override fun onTracksChanged(tracks: List<TrackItem>) {
@@ -850,6 +858,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
         }
 
+        introChecked = false
+        outroChecked = false
+        uiHandler.removeCallbacks(skipTick)
         resetDanmakuEpisode(launchArgs.title.ifBlank { currentTitle },
             ep?.fileName?.takeIf { it.isNotBlank() }
                 ?: if (!isExplicitSwitch) playInfo?.fileName.orEmpty() else "")
@@ -1080,7 +1091,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         sourceRefreshPosition = positionMs
         sourceRefreshJob = lifecycleScope.launch {
             try {
-                val info = api.resolvePlay(fid)
+                val info = api.resolvePlay(fid, refresh = true)
                 if (generation != streamLoadGen || fid != currentFid.ifBlank { launchArgs.fid } || quality != currentQualityKey || isDestroyed || isFinishing) return@launch
                 val url = if (quality == "original") {
                     info.original?.let { it.directUrl.takeIf { direct -> direct.startsWith("http") }.orEmpty().ifBlank { it.stream302Url.ifBlank { it.url } } }.orEmpty()
@@ -1179,6 +1190,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             )
             if (targetEngine != null) {
                 danmakuStreamStarted = true
+                syncDanmakuTick()
+                scheduleSkip()
                 if (resumeAfterQualityChoice) {
                     resumeAfterQualityChoice = false
                     targetEngine.play()
@@ -1646,6 +1659,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         danmakuJob = null
         danmakuLoaded = false
         danmakuStreamStarted = false
+        bufferingMotion = false
+        sourceChoice?.cancel()
         danmakuNoticeIssued = false
         danmakuPendingNotice = null
         danmakuOverlay?.clearOpeningNotice()
@@ -1664,7 +1679,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val file = danmakuFile
         danmakuJob = lifecycleScope.launch {
             val res = try {
-                api.loadDanmaku(title, file)
+                api.loadDanmaku(title, file, offset = if (BuildConfig.IS_TV) episodeOffset() else 0)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (err: Exception) {
@@ -1698,6 +1713,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 !danmakuStreamStarted || engine?.isPlaying() != true ||
                     (!danmakuNoticeIssued && danmakuPendingNotice != null))
             danmakuOverlay?.setComments(items, alreadySorted = true)
+            syncDanmakuTick()
         }
     }
 
@@ -1774,8 +1790,165 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
     }
 
+    private val seriesPrefs by lazy { getSharedPreferences("tv_series_playback", MODE_PRIVATE) }
+    private val seriesKey by lazy { audioMemoryKey().ifBlank { launchArgs.title.trim() } }
+    private fun episodeOffset() = seriesPrefs.getInt("offset:$seriesKey", 0)
+    private var sourceChoice: Job? = null
+    private var introChecked = false
+    private var outroChecked = false
+    private var introMs = 0L
+    private var outroMs = 0L
+
+    private fun scheduleSkip() {
+        uiHandler.removeCallbacks(skipTick)
+        if (!BuildConfig.IS_TV || !playerStarted || !danmakuStreamStarted || !::launchArgs.isInitialized ||
+            seriesKey.isBlank() || engine?.isPlaying() != true) return
+        introMs = seriesPrefs.getLong("intro:$seriesKey", 0L)
+        outroMs = seriesPrefs.getLong("outro:$seriesKey", 0L)
+        if ((introMs > 0 && !introChecked) || (outroMs > 0 && !outroChecked && hasNext())) {
+            uiHandler.postDelayed(skipTick, 500L)
+        }
+    }
+
+    private val skipTick = object : Runnable {
+        override fun run() {
+            val player = engine ?: return
+            if (!playerStarted || !danmakuStreamStarted || !player.isPlaying()) return
+            val duration = player.getDurationMs()
+            val pos = player.getCurrentPositionMs()
+            if (duration > 0 && pos > 0) {
+                if (introMs + outroMs >= duration) return
+                if (!introChecked) {
+                    introChecked = true
+                    if (pos < introMs && pendingSeekMs < introMs) player.seekTo(introMs)
+                }
+                if (outroMs <= 0 || outroChecked || !hasNext() || player.isLooping()) return
+                if (pos >= duration - outroMs) {
+                    outroChecked = true
+                    switchToEpisode(currentIndex + 1)
+                    return
+                }
+            }
+            uiHandler.postDelayed(this, 500L)
+        }
+    }
+
+    private fun tvNotice(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    private fun showSkipMarks() {
+        val player = engine ?: return
+        val duration = player.getDurationMs()
+        val pos = player.getCurrentPositionMs()
+        val generation = episodeLoadGen
+        if (seriesKey.isBlank() || duration <= 0L) {
+            tvNotice("请等待正片开始播放")
+            return
+        }
+        val intro = seriesPrefs.getLong("intro:$seriesKey", 0L)
+        val outro = seriesPrefs.getLong("outro:$seriesKey", 0L)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("本剧自动跳过 · 片头 ${intro / 1000} 秒 · 片尾 ${outro / 1000} 秒")
+            .setItems(arrayOf("片头结束于 ${pos / 1000} 秒", "片尾剩余 ${(duration - pos) / 1000} 秒时播下一集", "清除本剧标记")) { _, index ->
+                if (generation != episodeLoadGen) return@setItems
+                val start = when (index) { 0 -> pos; 1 -> intro; else -> 0L }
+                val end = when (index) { 0 -> outro; 1 -> duration - pos; else -> 0L }
+                if (start < 0 || end < 0 || start + end >= duration / 2) {
+                    tvNotice("片头片尾合计须少于全片的一半")
+                    return@setItems
+                }
+                seriesPrefs.edit().putLong("intro:$seriesKey", start).putLong("outro:$seriesKey", end).apply()
+                introChecked = true
+                outroChecked = true
+                scheduleSkip()
+                tvNotice(if (index == 2) "已清除标记" else "已保存，下次播放生效")
+            }.show()
+    }
+
     override fun onDanmakuSettings() {
-        showDanmakuSettings()
+        if (!BuildConfig.IS_TV) {
+            showDanmakuSettings()
+            return
+        }
+        MaterialAlertDialogBuilder(this).setTitle("弹幕与跳过")
+            .setItems(arrayOf("弹幕显示设置", "本集更换弹幕源", "本剧集数校准 · ${episodeOffset()}", "自动跳过片头片尾")) { _, index ->
+                when (index) {
+                    0 -> showDanmakuSettings()
+                    1 -> chooseSource()
+                    2 -> {
+                        val offset = episodeOffset()
+                        MaterialAlertDialogBuilder(this).setTitle("弹幕集数偏移 · $offset")
+                            .setItems(arrayOf("减一集", "加一集", "重置为 0")) { _, choice ->
+                                val next = when (choice) { 0 -> offset - 1; 1 -> offset + 1; else -> 0 }
+                                if (choice == 2) seriesPrefs.edit().remove("offset:$seriesKey").apply()
+                                replaceComments(0L, next)
+                            }.show()
+                    }
+                    else -> showSkipMarks()
+                }
+            }.show()
+    }
+
+    private fun chooseSource() {
+        if (!prefs.danmakuEnabled || danmakuFile.isBlank()) {
+            tvNotice("请先开启弹幕并等待视频加载")
+            return
+        }
+        val generation = danmakuGeneration
+        val offset = episodeOffset()
+        sourceChoice?.cancel()
+        sourceChoice = lifecycleScope.launch {
+            try {
+                val choices = api.danmakuSources(danmakuTitle, danmakuFile, offset)
+                if (!isActive || generation != danmakuGeneration || !playerStarted) return@launch
+                if (choices.isEmpty()) {
+                    tvNotice("当前集没有可选弹幕源")
+                    return@launch
+                }
+                MaterialAlertDialogBuilder(this@MoonCastPlayerActivity).setTitle("选择本集弹幕")
+                    .setItems(choices.map { it.second }.toTypedArray()) { _, index ->
+                        if (generation == danmakuGeneration) replaceComments(choices[index].first, offset)
+                    }.show()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                tvNotice("弹幕源查询失败")
+            }
+        }
+    }
+
+    private fun replaceComments(id: Long, offset: Int) {
+        if (!prefs.danmakuEnabled || danmakuFile.isBlank() || seriesKey.isBlank() || offset !in -100..100) {
+            tvNotice("请检查弹幕开关、视频和集数")
+            return
+        }
+        val generation = danmakuGeneration
+        sourceChoice?.cancel()
+        sourceChoice = lifecycleScope.launch {
+            try {
+                val response = api.loadDanmaku(danmakuTitle, danmakuFile, id, offset)
+                val items = withContext(Dispatchers.Default) {
+                    response.comments.map {
+                        com.mooncast.player.danmaku.DanmakuComment(it.time, it.mode, it.color, it.text)
+                    }.sortedBy { it.time }
+                }
+                if (!isActive || generation != danmakuGeneration || !prefs.danmakuEnabled) return@launch
+                if (items.isEmpty()) {
+                    tvNotice("未找到弹幕，保留当前内容")
+                    return@launch
+                }
+                danmakuJob?.cancel()
+                danmakuLoaded = true
+                danmakuPendingNotice = null
+                seriesPrefs.edit().putInt("offset:$seriesKey", offset).apply()
+                danmakuOverlay?.setComments(items, alreadySorted = true)
+                syncDanmakuTick()
+                tvNotice("已载入 ${items.size} 条弹幕")
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                tvNotice("加载失败，保留当前弹幕")
+            }
+        }
     }
 
     private fun applyDanmakuOverlayPrefs() {

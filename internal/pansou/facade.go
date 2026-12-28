@@ -126,6 +126,21 @@ func (f *Facade) MarkLinkInvalid(rawURL, password, reason string) {
 	if f.checker != nil {
 		f.checker.MarkInvalid(rawURL, password, reason)
 	}
+	f.poolMu.Lock()
+	defer f.poolMu.Unlock()
+	for key, pool := range f.pools {
+		if pool == nil { continue }
+		for i, item := range pool.items {
+			if item.URL != rawURL || item.Password != password { continue }
+			replacement := *pool
+			replacement.items = append([]SearchItem(nil), pool.items[:i]...)
+			for _, next := range pool.items[i+1:] {
+				if next.URL != rawURL || next.Password != password { replacement.items = append(replacement.items, next) }
+			}
+			f.pools[key] = &replacement
+			break
+		}
+	}
 }
 
 // defaultExcludedNonQuarkPlugins 列出源码证实 100% 仅产非夸克链接（纯磁力 BT / 天翼 / UC）的插件，默认跳过以避免无效超时拖慢冷搜。
@@ -571,7 +586,7 @@ func (f *Facade) SearchQuarkPaged(ctx context.Context, keyword string, forceRefr
 		st.VerifiedCount = verifiedCount
 		st.FilteredInvalid = filteredInvalid
 		return &SearchOutput{
-			Items:      batch,
+			Items:      verifiedFirst(batch),
 			Stats:      st,
 			NextCursor: nextCursor,
 			HasMore:    nextCursor < len(pool.items),

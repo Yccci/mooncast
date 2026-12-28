@@ -82,6 +82,8 @@ class TvSearchActivity : AppCompatActivity() {
     private lateinit var dirGrid: VerticalGridView
     private lateinit var dirActions: View
     private lateinit var dirRetry: Button
+    private lateinit var collectButton: Button
+    private var collecting = false
     private lateinit var dirPlay: Button
     private var dirJob: Job? = null
 
@@ -117,6 +119,10 @@ class TvSearchActivity : AppCompatActivity() {
     private var initialKeyword = ""
     /** 首次搜索完成后把焦点交给结果墙，方便遥控器直接选片。 */
     private var pendingAutoFocusResults = false
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(TvDisplayScale.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -209,6 +215,8 @@ class TvSearchActivity : AppCompatActivity() {
         dirGrid = findViewById(R.id.search_dir_grid)
         dirActions = findViewById(R.id.search_dir_actions)
         dirRetry = findViewById(R.id.search_dir_retry)
+        collectButton = findViewById(R.id.search_dir_collect)
+        collectButton.setOnClickListener { dirItem?.let(::confirmCollection) }
         dirPlay = findViewById(R.id.search_dir_play)
         dirRetry.setOnClickListener { dirItem?.let(::showDirectory) }
         dirPlay.setOnClickListener { dirItem?.let { startFromDirectory(null, it) } }
@@ -637,7 +645,7 @@ class TvSearchActivity : AppCompatActivity() {
                 }
                 return@launch
             }
-            allResults = list
+            allResults = list.sortedByDescending { it.verified }
             empty.visibility = View.GONE
             val sourceCount = list.map { it.source }.filter { it.isNotBlank() }.distinct().size
             statusLine.text = "${sourceCount} 个来源 · ${list.count { it.verified }} 个链接已验证"
@@ -1013,6 +1021,9 @@ class TvSearchActivity : AppCompatActivity() {
         dirStatus.visibility = View.VISIBLE
         dirGrid.visibility = View.GONE
         dirActions.visibility = View.GONE
+        collectButton.visibility = View.GONE
+        dirPlay.visibility = View.VISIBLE
+        dirRetry.visibility = View.VISIBLE
         (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         dirOverlay.visibility = View.VISIBLE
         dirOverlay.requestFocus()
@@ -1046,6 +1057,10 @@ class TvSearchActivity : AppCompatActivity() {
                 dirRetry.requestFocus()
             } else {
                 dirStatus.text = "共 ${videos.size} 个文件 · 方向键选择，确认播放"
+                dirActions.visibility = View.VISIBLE
+                dirRetry.visibility = View.GONE
+                dirPlay.visibility = View.GONE
+                collectButton.visibility = View.VISIBLE
                 dirGrid.visibility = View.VISIBLE
                 resizeDirectoryGrid()
                 (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
@@ -1080,7 +1095,36 @@ class TvSearchActivity : AppCompatActivity() {
         return dirGrid.getChildAdapterPosition(child).takeIf { it >= 0 } ?: -1
     }
 
+    private fun confirmCollection(item: SearchItem) {
+        if (collecting) return
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("加入影库 · ${item.title}")
+            .setItems(arrayOf("按剧集收藏整个分享", "按电影收藏整个分享")) { _, which ->
+                if (collecting || dirItem !== item) return@setItems
+                collecting = true
+                collectButton.text = "正在加入…"
+                lifecycleScope.launch {
+                    try {
+                        services.api.collectShare(item, which == 0)
+                        showToast("已加入影库 · ${item.title}")
+                    } catch (err: CancellationException) {
+                        throw err
+                    } catch (err: Exception) {
+                        showToast(err.message ?: "收藏失败，请检查登录状态")
+                    } finally {
+                        collecting = false
+                        collectButton.text = "加入影库"
+                    }
+                }
+            }.setNegativeButton("取消", null).show()
+    }
+
     private fun handleDirectoryKey(event: KeyEvent): Boolean {
+        if (collectButton.hasFocus()) {
+            if (event.keyCode != KeyEvent.KEYCODE_DPAD_UP) return false
+            if (event.action == KeyEvent.ACTION_DOWN) focusDirFile(dirGrid.selectedPosition.coerceAtLeast(0))
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && dirAdapter.itemCount > 0 && dirGrid.visibility == View.VISIBLE) {
             val pos = dirPosition()
             when (event.keyCode) {
@@ -1090,6 +1134,10 @@ class TvSearchActivity : AppCompatActivity() {
                     if (pos < 0) focusDirFile(0)
                     else {
                         val start = pos / dirColumns * dirColumns
+                        if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && start + dirColumns >= count) {
+                            collectButton.requestFocus()
+                            return true
+                        }
                         val end = (start + dirColumns - 1).coerceAtMost(count - 1)
                         val next = when (event.keyCode) {
                             KeyEvent.KEYCODE_DPAD_UP -> (pos - dirColumns).takeIf { it >= 0 } ?: pos

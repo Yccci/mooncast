@@ -104,10 +104,18 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setPlayback(timeSec: Double, isPaused: Boolean) {
+    fun hasPendingComments(): Boolean = cursor < comments.size || live.isNotEmpty() || openingText != null
+
+    private var buffering = false
+
+    fun setPlayback(timeSec: Double, isPaused: Boolean, isBuffering: Boolean = false) {
+        val changed = paused != isPaused || buffering != isBuffering
+        buffering = isBuffering
+        if (!changed && playbackTime == timeSec) return
         playbackTime = timeSec
         paused = isPaused
-        if (overlayEnabled && (comments.isNotEmpty() || openingText != null)) invalidate()
+        if (overlayEnabled && (changed || resetPending || live.isNotEmpty() || openingText != null ||
+                timeSec + 0.08 < lastTime || (cursor < comments.size && comments[cursor].time <= timeSec))) invalidate()
     }
 
     fun setOverlayEnabled(on: Boolean) {
@@ -198,9 +206,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 }
             }
             // Let the notice enter first; other lanes can then carry normal comments.
-            if (openingText == null || (!openingX.isNaN() && openingX < width - 24f)) {
+            if (!buffering && (openingText == null || (!openingX.isNaN() && openingX < width - 24f))) {
                 spawn(SystemClock.elapsedRealtime())
-            } else {
+            } else if (!buffering) {
                 // Drop elapsed comments rather than releasing them in a burst later.
                 while (cursor < comments.size && comments[cursor].time <= playbackTime) cursor++
             }
@@ -221,7 +229,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 canvas.drawText(message, openingX, 8f + rowH, textPaint)
             }
         }
-        if (!paused && (comments.isNotEmpty() || openingText != null)) {
+        if (!paused && (live.isNotEmpty() || openingText != null)) {
             postInvalidateOnAnimation()
         }
         lastTime = playbackTime

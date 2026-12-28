@@ -40,6 +40,10 @@ class TvDetailActivity : AppCompatActivity() {
     private var resumeSec = 0.0
     private var resumeIndex = 0
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(TvDisplayScale.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_detail)

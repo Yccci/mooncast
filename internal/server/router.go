@@ -61,9 +61,28 @@ func requestErrorMetaMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+const (
+	defaultMaxRequestBodyBytes  int64 = 1 << 20 // 1 MB 常规 API 上限，防单请求 OOM
+	subtitleMaxRequestBodyBytes int64 = 4 << 20 // 4 MB 字幕上传/采纳放宽
+)
+
+func maxRequestBodyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions {
+			limit := defaultMaxRequestBodyBytes
+			if strings.HasPrefix(r.URL.Path, "/api/v1/subtitles/") {
+				limit = subtitleMaxRequestBodyBytes
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func NewRouter(h *Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
+	r.Use(maxRequestBodyMiddleware)
 	r.Use(requestErrorMetaMiddleware)
 	r.Use(trustedRealIPMiddleware)
 	if h.ipLimiter != nil {

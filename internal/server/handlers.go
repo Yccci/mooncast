@@ -343,6 +343,13 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
 		return
 	}
+	if h.loginLimiter != nil {
+		if locked, wait := h.loginLimiter.IsAccountLocked(body.Username, time.Now()); locked {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			writeJSONError(w, http.StatusTooManyRequests, "login_locked", "请稍后再试")
+			return
+		}
+	}
 	u, err := h.auth.VerifyCredentials(r.Context(), body.Username, body.Password)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
@@ -351,6 +358,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		if h.loginLimiter != nil {
 			h.loginLimiter.RecordFailure(ip, time.Now())
+		h.loginLimiter.RecordAccountFailure(body.Username, time.Now())
 		}
 		h.logSecurityBlock(r, "login_failed", "用户登录失败（凭证错误或账号已停用）", "username="+strings.TrimSpace(body.Username))
 		writeJSONError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码错误，或账号已停用")
@@ -358,6 +366,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.loginLimiter != nil {
 		h.loginLimiter.RecordSuccess(ip)
+		h.loginLimiter.RecordAccountSuccess(body.Username)
 	}
 	tokenTTL := 7 * 24 * time.Hour
 	switch strings.ToLower(strings.TrimSpace(body.ClientType)) {
@@ -962,7 +971,9 @@ func (h *Handler) resolvePlay(w http.ResponseWriter, r *http.Request) {
 	var res *quark.PlayResponse
 	var err error
 	if trustedDirect {
-		res, err = h.play.ResolvePlayForNative(r.Context(), fid, clientType, r.UserAgent(), true)
+		ctx := r.Context()
+		if r.URL.Query().Get("refresh") == "1" { ctx = quark.WithFreshPlayback(ctx) }
+		res, err = h.play.ResolvePlayForNative(ctx, fid, clientType, r.UserAgent(), true)
 	} else {
 		res, err = h.play.ResolvePlay(r.Context(), fid, clientType, r.UserAgent())
 	}
@@ -3018,6 +3029,7 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"guest_max_resolution":  all["guest_max_resolution"],
 		"preview_cache_hours":   all["preview_cache_hours"],
 		"preview_cache_max_gb":  all["preview_cache_max_gb"],
+		"track_auto_find_enabled": all["track_auto_find_enabled"] == "1",
 		"preview_cleanup_interval_minutes": all["preview_cleanup_interval_minutes"],
 		"history_max_entries": all["history_max_entries"],
 		"history_retention_days": all["history_retention_days"],
@@ -3111,6 +3123,7 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		GuestMaxResolution   *string   `json:"guest_max_resolution"`
 		PreviewCacheHours    *string   `json:"preview_cache_hours"`
 		PreviewCacheMaxGB    *string   `json:"preview_cache_max_gb"`
+		TrackAutoFind *bool `json:"track_auto_find_enabled"`
 		PreviewCleanupInterval *string `json:"preview_cleanup_interval_minutes"`
 		HistoryMaxEntries *string `json:"history_max_entries"`
 		HistoryRetentionDays *string `json:"history_retention_days"`
@@ -3192,6 +3205,10 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		if r == "4k" || r == "super" || r == "high" || r == "low" {
 			kv["guest_max_resolution"] = r
 		}
+	}
+	if body.TrackAutoFind != nil {
+		kv["track_auto_find_enabled"] = "0"
+		if *body.TrackAutoFind { kv["track_auto_find_enabled"] = "1" }
 	}
 	if body.PreviewCacheHours != nil {
 		n, err := strconv.Atoi(strings.TrimSpace(*body.PreviewCacheHours))
@@ -3544,6 +3561,10 @@ func (h *Handler) serveDoubanPoster(w http.ResponseWriter, r *http.Request) {
 	}
 	rawURL := r.URL.Query().Get("u")
 	h.douban.ServePoster(w, r, rawURL)
+	h.douban.ScheduleTrim(func() map[string]struct{} {
+		_, protected := h.collectProtectedPosters(context.Background())
+		return protected
+	})
 }
 
 // ---- Player Error Reporting & Daily Log Management ----
