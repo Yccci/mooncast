@@ -119,6 +119,8 @@ type Service struct {
 	cacheDir    string
 	log         *slog.Logger
 	posterGroup singleflight.Group
+	trimMu sync.Mutex
+	nextTrim time.Time
 
 	mu       sync.RWMutex
 	cache    map[string]cacheEntry

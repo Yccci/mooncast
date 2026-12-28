@@ -155,7 +155,7 @@ func (c *Client) ResolveDownload(ctx context.Context, fileID string, ua string) 
 }
 
 func (c *Client) requestDownloadOnce(ctx context.Context, fileID string) (*downloadEntry, error) {
-	return c.requestDownloadOnceTo(ctx, baseURL, fileID)
+	return c.cachedDownload(ctx, baseURL, fileID)
 }
 
 func (c *Client) requestDownloadOnceTo(ctx context.Context, apiBase, fileID string) (*downloadEntry, error) {
@@ -176,7 +176,7 @@ func (c *Client) ResolvePCDownload(ctx context.Context, fileID string) (*domain.
 	if id == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "file_id 不能为空")
 	}
-	entry, err := c.requestDownloadOnceTo(ctx, profileMemberURL, id)
+	entry, err := c.cachedDownload(ctx, profileMemberURL, id)
 	if err != nil && c.consumeCookieChanged() {
 		entry, err = c.requestDownloadOnceTo(ctx, profileMemberURL, id)
 	}

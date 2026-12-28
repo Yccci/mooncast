@@ -363,6 +363,7 @@ class TvVodController(
         btnSettings.setOnClickListener { toggleSettings() }
         btnInfo.setOnClickListener { showMediaInfo() }
         btnDelay.setOnClickListener { callbacks?.onAudioDelay() }
+        btnDanmakuSettings.text = "弹幕与跳过"
         btnDanmakuSettings.setOnClickListener { callbacks?.onDanmakuSettings() }
         btnKernel?.setOnClickListener { engine?.kernel?.let { callbacks?.onKernelToggle(it) } }
         btnDecode?.setOnClickListener { toggleDecode() }

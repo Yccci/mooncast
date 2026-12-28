@@ -42,13 +42,11 @@ const (
 	readLimit           = 8 << 20
 )
 
-type cachedOriginalDownload struct {
-	info      *domain.DownloadInfo
-	expiresAt time.Time
-}
-
 // Client 是夸克 TV 开放接口的最小客户端，只承载播放接管所需能力。
 type TVClient struct {
+	gate cooldown
+	qualities playCache[qualitySet]
+	originals playCache[*domain.DownloadInfo]
 	http *http.Client
 	log  *slog.Logger
 
@@ -63,8 +61,6 @@ type TVClient struct {
 	accessToken    string
 	tokenExpiresAt time.Time
 
-	origMu    sync.Mutex
-	origCache map[string]cachedOriginalDownload
 }
 
 // NewClient 以持久化的 TV 凭证构造客户端。deviceID 为空时自动生成。
@@ -80,7 +76,6 @@ func NewTVClient(deviceID, refreshToken, accessToken string, tokenExpiresAt time
 		refreshToken:   refreshToken,
 		accessToken:    accessToken,
 		tokenExpiresAt: tokenExpiresAt,
-		origCache:      make(map[string]cachedOriginalDownload),
 	}
 }
 
@@ -170,6 +165,7 @@ func (c *TVClient) deviceIDValue() string {
 
 // do 发送一个受签名与 token 刷新保护的接口请求。
 func (c *TVClient) do(ctx context.Context, method, pathname string, extra url.Values, out any) error {
+	if c.gate.IsOpen() && pathname == "/file" { return domain.Errorf(domain.CodeDriverError, "夸克 TV HTTP 429，稍后重试") }
 	_, err := c.doOnce(ctx, method, pathname, extra, out, false)
 	return err
 }
@@ -207,6 +203,11 @@ func (c *TVClient) doOnce(ctx context.Context, method, pathname string, extra ur
 		return c.doOnce(ctx, method, pathname, extra, out, true)
 	}
 
+	if resp.StatusCode == http.StatusTooManyRequests || env.Status == http.StatusTooManyRequests ||
+		env.Errno == http.StatusTooManyRequests || rateLimitedMessage(env.ErrorInfo) {
+		c.gate.trip()
+		return nil, domain.Errorf(domain.CodeDriverError, "夸克 TV HTTP 429，稍后重试")
+	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		c.logError("夸克 TV 接口请求失败", method, pathname, resp.StatusCode, body)
 		msg := parseQuarkTVHTTPErrorMessage(body)
@@ -774,7 +775,7 @@ func qualityLabel(res string) string {
 }
 
 // ListStreamingQualities 调用夸克 TV method=streaming 并按 LitePan 同款优先级返回全部可用档位。
-func (c *TVClient) ListStreamingQualities(ctx context.Context, fid string, pref StreamingPreference) ([]StreamingQuality, *streamingResult, error) {
+func (c *TVClient) fetchQualities(ctx context.Context, fid string, pref StreamingPreference) ([]StreamingQuality, *streamingResult, error) {
 	var out streamingResp
 	if err := c.do(ctx, http.MethodGet, "/file", url.Values{
 		"method":     {"streaming"},
@@ -842,22 +843,11 @@ func (c *TVClient) ListStreamingQualities(ctx context.Context, fid string, pref 
 }
 
 // ResolveOriginalDownload 获取夸克 TV 免 Cookie 原画直链，并在内存中缓存 30 分钟。
-func (c *TVClient) ResolveOriginalDownload(ctx context.Context, fid string) (*domain.DownloadInfo, error) {
+func (c *TVClient) fetchOriginal(ctx context.Context, fid string) (*domain.DownloadInfo, error) {
 	fid = strings.TrimSpace(fid)
 	if fid == "" {
 		return nil, domain.Errorf(domain.CodeValidation, "file_id 不能为空")
 	}
-
-	now := time.Now()
-	c.origMu.Lock()
-	if c.origCache != nil {
-		if entry, ok := c.origCache[fid]; ok && entry.info != nil && now.Before(entry.expiresAt) {
-			copied := *entry.info
-			c.origMu.Unlock()
-			return &copied, nil
-		}
-	}
-	c.origMu.Unlock()
 
 	var out struct {
 		Data struct {
@@ -888,24 +878,6 @@ func (c *TVClient) ResolveOriginalDownload(ctx context.Context, fid string) (*do
 	if c.log != nil {
 		c.log.Debug("夸克 TV 原画直链解析", "fid", fid, "size", info.Size)
 	}
-
-	c.origMu.Lock()
-	if c.origCache == nil {
-		c.origCache = make(map[string]cachedOriginalDownload)
-	}
-	if len(c.origCache) > 512 {
-		expireNow := time.Now()
-		for k, v := range c.origCache {
-			if !expireNow.Before(v.expiresAt) {
-				delete(c.origCache, k)
-			}
-		}
-	}
-	c.origCache[fid] = cachedOriginalDownload{
-		info:      info,
-		expiresAt: time.Now().Add(originalDownloadTTL),
-	}
-	c.origMu.Unlock()
 
 	copied := *info
 	return &copied, nil

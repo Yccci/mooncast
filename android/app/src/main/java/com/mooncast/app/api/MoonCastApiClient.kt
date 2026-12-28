@@ -490,8 +490,8 @@ class MoonCastApiClient(
     }
 
 
-    suspend fun resolvePlay(fid: String): PlayInfo = withContext(Dispatchers.IO) {
-        val obj = playbackGet("/api/v1/play/${encode(fid)}?client=apk") as? JSONObject
+    suspend fun resolvePlay(fid: String, refresh: Boolean = false): PlayInfo = withContext(Dispatchers.IO) {
+        val obj = playbackGet("/api/v1/play/${encode(fid)}?client=apk" + if (refresh) "&refresh=1" else "") as? JSONObject
             ?: JSONObject()
         val info = parsePlayInfo(obj)
         val tcSummary = info.transcodes.joinToString { tc ->
@@ -512,10 +512,34 @@ class MoonCastApiClient(
      * only in web admin settings; this client never talks to it directly, and never
      * requests ASS.
      */
-    suspend fun loadDanmaku(title: String, fileName: String): DanmakuLoadResult = withContext(Dispatchers.IO) {
+    suspend fun collectShare(item: SearchItem, series: Boolean) = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("share_url", item.url).put("share_pwd", item.password)
+            .put("title", item.title).put("media_type", if (series) "tv" else "movie")
+        requestJson("POST", "/api/v1/share/collect", body, 90L)
+        Unit
+    }
+
+    suspend fun danmakuSources(title: String, fileName: String, offset: Int): List<Pair<Long, String>> =
+        withContext(Dispatchers.IO) {
+            val body = JSONObject().put("title", title).put("file_name", fileName)
+                .put("episode_offset", offset).put("list_sources", true)
+            val data = requestJson("POST", "/api/v1/danmaku/load", body, 20L) as? JSONObject
+            val rows = data?.optJSONArray("sources") ?: return@withContext emptyList<Pair<Long, String>>()
+            buildList {
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val id = row.optLong("EpisodeID")
+                    if (id > 0L) add(id to (row.optString("AnimeTitle") + " · " + row.optString("EpisodeTitle")))
+                }
+            }
+        }
+
+    suspend fun loadDanmaku(title: String, fileName: String, sourceId: Long = 0L, offset: Int = 0): DanmakuLoadResult = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("title", title)
             put("file_name", fileName)
+            put("source_id", sourceId)
+            put("episode_offset", offset)
         }
         val data = suspendCancellableCoroutine<Any?> { continuation ->
             continuation.resumeWith(runCatching {

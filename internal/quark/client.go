@@ -45,6 +45,8 @@ const (
 )
 
 type Client struct {
+	gate cooldown
+	downloads playCache[*downloadEntry]
 	http    *http.Client
 	db      *database.DB
 	log     *slog.Logger
@@ -319,6 +321,7 @@ func isTransientNetErr(err error) bool {
 }
 
 func (c *Client) apiRequestTo(ctx context.Context, apiBase, method, path string, query url.Values, body, out any) (*quarkEnvelope, error) {
+	if c.gate.IsOpen() { return nil, domain.Errorf(domain.CodeDriverError, "夸克 HTTP 429，稍后重试") }
 	if err := c.waitLimit(ctx); err != nil {
 		return nil, err
 	}
@@ -372,6 +375,9 @@ func (c *Client) apiRequestTo(ctx context.Context, apiBase, method, path string,
 	c.absorbSetCookie(ctx, resp.Header)
 
 	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		c.gate.trip()
+		return nil, domain.Errorf(domain.CodeDriverError, "夸克 HTTP 429，稍后重试")
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, domain.Errorf(domain.CodeAuthExpired, "夸克 Cookie 认证失败，请重新获取 Cookie")
 	case resp.StatusCode == http.StatusForbidden:
@@ -383,6 +389,11 @@ func (c *Client) apiRequestTo(ctx context.Context, apiBase, method, path string,
 	var env quarkEnvelope
 	if err := json.Unmarshal(data, &env); err != nil {
 		return nil, domain.Errorf(domain.CodeDriverError, "夸克返回非 JSON 内容: %s", httpx.Truncate(data, 300))
+	}
+	if env.Status == http.StatusTooManyRequests || env.Code == http.StatusTooManyRequests ||
+		((env.Status >= 400 || env.Code != 0) && rateLimitedMessage(env.Message)) {
+		c.gate.trip()
+		return nil, domain.Errorf(domain.CodeDriverError, "夸克 HTTP 429，稍后重试")
 	}
 	if env.Status >= 400 || env.Code != 0 {
 		msg := strings.TrimSpace(env.Message)

@@ -41,12 +41,16 @@ type Comment struct {
 
 // LoadRequest is what every player posts to MoonCast.
 type LoadRequest struct {
+	SourceID int64 `json:"source_id,omitempty"`
+	ListSources bool `json:"list_sources,omitempty"`
+	EpisodeOffset int `json:"episode_offset,omitempty"`
 	Title    string `json:"title"`
 	FileName string `json:"file_name"`
 }
 
 // LoadResult is the unified JSON payload for Web / Android / desktop overlays.
 type LoadResult struct {
+	Sources []matchHit `json:"sources,omitempty"`
 	Enabled      bool      `json:"enabled"`
 	Configured   bool      `json:"configured"`
 	Matched      bool      `json:"matched"`
@@ -172,6 +176,14 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	searchName := searchAnimeName(title, fileName)
 	identity := makeMatchIdentity(title, fileName)
 	episode := identity.episode
+	if req.EpisodeOffset != 0 {
+		if episode < 1 || req.EpisodeOffset < -100 || req.EpisodeOffset > 100 || episode+req.EpisodeOffset < 1 {
+			empty.Message = "无法校准当前集数"
+			return empty
+		}
+		episode += req.EpisodeOffset
+		identity.episode = episode
+	}
 	// Avoid raw endpoint URLs, tokens, and unbounded user-supplied log values.
 	safe := func(value string) string { return safeDanmakuLogText(value, token, base, prefix) }
 	log = log.With("title", safe(title), "file", safe(fileName), "episode", episode, "season", identity.season, "part", identity.part, "edition", identity.special)
@@ -180,9 +192,34 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	// One overall budget, shorter match/search stages, and a longer comment download.
 	ctx, cancel := context.WithTimeout(ctx, 85*time.Second)
 	defer cancel()
-	matchKey := cacheKey("identity-v2", prefix, query, searchName, strconv.Itoa(identity.season), strconv.Itoa(episode), identity.part, identity.special, identity.date, strconv.Itoa(identity.year))
+	if req.ListSources {
+		searchCtx, stop := context.WithTimeout(ctx, 12*time.Second)
+		defer stop()
+		hits, err := s.searchEpisodes(searchCtx, prefix, searchName, episode)
+		if err != nil { empty.Message = "查询弹幕源失败"; return empty }
+		if len(hits) > 40 { hits = hits[:40] }
+		empty.Sources = hits
+		return empty
+	}
+	matchKey := cacheKey("identity-v3", strconv.FormatInt(req.SourceID, 10), strconv.Itoa(req.EpisodeOffset), prefix, query, searchName, strconv.Itoa(identity.season), strconv.Itoa(episode), identity.part, identity.special, identity.date, strconv.Itoa(identity.year))
 	matchStart := time.Now()
 	match, matchSource, err := s.matchCache.getWithSource(ctx, matchKey, 24*time.Second, 1024, 1<<20, func(work context.Context) (matchHit, int, bool, error) {
+		if req.SourceID > 0 || req.EpisodeOffset != 0 {
+			hits, err := s.searchEpisodes(work, prefix, searchName, episode)
+			if err != nil { return matchHit{}, 0, false, err }
+			if req.SourceID > 0 {
+				for _, hit := range hits {
+					if hit.EpisodeID == req.SourceID {
+						hit.Method = "manual"
+						return hit, 128 + len(hit.AnimeTitle) + len(hit.EpisodeTitle), true, nil
+					}
+				}
+				return matchHit{}, 0, false, nil
+			}
+			hit := chooseMatch(identity, hits)
+			hit.Method = "calibrated"
+			return hit, 128 + len(hit.AnimeTitle) + len(hit.EpisodeTitle), hit.EpisodeID != 0, nil
+		}
 		matchCtx, stop := context.WithTimeout(work, 12*time.Second)
 		candidates, err := s.matchEpisode(matchCtx, prefix, query)
 		stop()

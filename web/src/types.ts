@@ -446,6 +446,7 @@ export interface QuarkProfile {
 }
 
 export interface SettingsResponse {
+  track_auto_find_enabled?: boolean;
   proxy_fallback_enabled?: boolean;
   scraper_source_order?: string[];
   admin_username: string;

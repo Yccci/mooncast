@@ -494,6 +494,14 @@
                 android:visibility="gone">
 
                 <Button
+                    android:id="@+id/search_dir_collect"
+                    style="@style/Tv.PrimaryButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="加入影库"
+                    android:visibility="gone" />
+
+                <Button
                     android:id="@+id/search_dir_retry"
                     style="@style/Tv.SectionButton"
                     android:layout_width="wrap_content"

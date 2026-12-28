@@ -94,6 +94,7 @@ type Service struct {
 
 	transferLocks [64]sync.Mutex
 
+	sweepMu sync.Mutex
 	orphanMu          sync.Mutex
 	lastOrphanSweepAt time.Time
 	orphanFirstSeen   map[string]time.Time
@@ -1164,6 +1165,8 @@ func (s *Service) reconcileOrphanTmpDirs(ctx context.Context, force bool) {
 }
 
 func (s *Service) SweepExpired(ctx context.Context) {
+	if !s.sweepMu.TryLock() { return }
+	defer s.sweepMu.Unlock()
 	now := time.Now()
 	_, _ = s.db.DowngradeStaleActivePreviews(ctx, now.Add(-15*time.Minute).Unix())
 
@@ -1333,22 +1336,28 @@ func (s *Service) StartSweeper(ctx context.Context) {
 }
 
 func (s *Service) runMaintenance(ctx context.Context, key string, fallback, maximum int, run func(context.Context)) {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
 	var last time.Time
-	for {
+	for ctx.Err() == nil {
+		delay := 15 * time.Second
 		raw, err := s.db.GetSetting(ctx, key)
 		if err == nil {
 			minutes, parseErr := strconv.Atoi(strings.TrimSpace(raw))
 			if parseErr != nil || minutes < 1 || minutes > maximum { minutes = fallback }
-			if last.IsZero() || time.Since(last) >= time.Duration(minutes)*time.Minute {
+			interval := time.Duration(minutes) * time.Minute
+			if last.IsZero() || time.Since(last) >= interval {
 				run(ctx)
 				last = time.Now()
 			}
+			// 距离执行还很久时降低配置轮询频率，临近截止时间直接等待到期。
+			poll := time.Minute + time.Duration(time.Now().UnixNano()%3000)*time.Millisecond
+			delay = min(poll, time.Until(last.Add(interval)))
 		}
+		timer := time.NewTimer(delay)
 		select {
-		case <-ctx.Done(): return
-		case <-ticker.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
 		}
 	}
 }

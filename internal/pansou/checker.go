@@ -392,7 +392,7 @@ func (c *QuarkLinkChecker) CheckOneWithMeta(ctx context.Context, rawURL, passwor
 				PartialViolation bool  `json:"partial_violation"`
 				Size             int64 `json:"size"`
 				FileNum          int   `json:"file_num"`
-				FileOnlyNum      int   `json:"file_only_num"`
+				FileOnlyNum      *int   `json:"file_only_num"`
 				AllFileNum       int   `json:"all_file_num"`
 			} `json:"share"`
 			IsExpire bool `json:"is_expire"`
@@ -442,6 +442,8 @@ func (c *QuarkLinkChecker) CheckOneWithMeta(ctx context.Context, rawURL, passwor
 	}
 
 	share := detailResp.Data.Share
+	filesOnly := -1
+	if share.FileOnlyNum != nil { filesOnly = *share.FileOnlyNum }
 	if len(detailResp.Data.List) == 0 || detailResp.Data.IsExpire || (share.Status == 3 && share.PartialViolation) || (share.Status > 1 && share.Status != 3) {
 		reason := "分享链接已失效或文件列表为空"
 		if detailResp.Data.IsExpire {
@@ -476,7 +478,7 @@ func (c *QuarkLinkChecker) CheckOneWithMeta(ctx context.Context, rawURL, passwor
 	// 1. 顶层全是普通非视频文件（无子目录、无视频）→ 明确不含视频，直接剔除
 	// 2. 整份分享总大小 < 30MB 且顶层无视频文件（电子书合集/广告二维码/空文件夹等）→ 直接剔除
 	const minVideoShareBytes = 30 * 1024 * 1024
-	if (!hasDir && !hasVideo) || (!hasVideo && effectiveSize > 0 && effectiveSize < minVideoShareBytes) {
+	if (!hasDir && !hasVideo) || (!hasVideo && share.AllFileNum > 0 && filesOnly == 0) || (!hasVideo && effectiveSize > 0 && effectiveSize < minVideoShareBytes) {
 		reason := "分享内不含可播放视频文件"
 		c.setCached(pwdID, password, checkStateBad, reason)
 		return checkStateBad, reason, 0, 0
@@ -490,23 +492,23 @@ func (c *QuarkLinkChecker) CheckOneWithMeta(ctx context.Context, rawURL, passwor
 		}
 	} else if len(detailResp.Data.List) == 1 {
 		first := detailResp.Data.List[0]
-		if share.AllFileNum > 0 && share.FileOnlyNum >= 0 {
-			dirCount := share.AllFileNum - share.FileOnlyNum
+		if share.AllFileNum > 0 && filesOnly >= 0 {
+			dirCount := share.AllFileNum - filesOnly
 			if dirCount <= 1 {
 				// 整份分享仅含 1 个顶层目录、无子文件夹：IncludeItems 即为真实存活文件数（精准识破和谐后仅剩 1~5 集的虚标链）
 				if first.IncludeItems > 0 {
 					capItems = first.IncludeItems
-				} else if share.FileOnlyNum > 0 {
-					capItems = share.FileOnlyNum
+				} else if filesOnly > 0 {
+					capItems = filesOnly
 				}
-			} else if share.FileOnlyNum > 0 {
+			} else if filesOnly > 0 {
 				// 含多个画质/季子目录（dirCount > 1）：绝不拿顶层子目录数误压集数，仅以整份分享纯文件总数 FileOnlyNum 作绝对上限
-				capItems = share.FileOnlyNum
+				capItems = filesOnly
 			}
 		} else {
 			// 兼容精简 mock JSON（未返回 all_file_num）
-			if share.FileOnlyNum > 0 && first.IncludeItems == 0 {
-				capItems = share.FileOnlyNum
+			if filesOnly > 0 && first.IncludeItems == 0 {
+				capItems = filesOnly
 			} else if first.IncludeItems >= 5 {
 				capItems = first.IncludeItems
 			}
