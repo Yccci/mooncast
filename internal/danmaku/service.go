@@ -50,12 +50,19 @@ func NewService(dataDir string, log *slog.Logger) *Service {
 	}
 }
 
+func preferredDuration(player float64, platform int) float64 {
+	if player > 0 && player <= 86400 {
+		return player
+	}
+	return float64(platform)
+}
+
 func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
 	if req.BindProvider != "" && req.BindExternalID != "" {
-		return fmt.Sprintf("bind|%s|%s|ep=%d", req.BindProvider, req.BindExternalID, pq.Episode)
+		return fmt.Sprintf("density2|bind|%s|%s|ep=%d|duration=%d", req.BindProvider, req.BindExternalID, pq.Episode, int(req.DurationSec))
 	}
 	// 首次加载可能还未拿到时长，不能复用未经时长校验的匹配。
-	return fmt.Sprintf("auto|%s|%s|y=%d|s=%d|e=%d|duration=%d|special=%t", pq.NormCore, pq.MediaType, pq.Year, pq.Season, pq.Episode, int(req.DurationSec), pq.IsSpecial)
+	return fmt.Sprintf("density2|auto|%s|%s|y=%d|s=%d|e=%d|duration=%d|special=%t", pq.NormCore, pq.MediaType, pq.Year, pq.Season, pq.Episode, int(req.DurationSec), pq.IsSpecial)
 }
 
 // Match 执行自动匹配或手选绑定拉取（内置 3 级缓存 + singleflight + 多源并发竞速 + 四重防错配校验）。
@@ -159,7 +166,7 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 			Items:       []Comment{},
 		}
 	}
-	cleaned := CleanAndSampleComments(raw, maxCommentsPerEpisode)
+	cleaned := cleanEpisode(raw, 0, preferredDuration(req.DurationSec, ep.DurationSec))
 	if len(cleaned) == 0 {
 		return &MatchResponse{
 			Matched:     false,
@@ -259,7 +266,7 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 					ch <- fetchOutcome{cand: cand, ep: ep, reason: "fetch_err:" + ferr.Error()}
 					return
 				}
-				cleaned := CleanAndSampleComments(raw, maxCommentsPerEpisode)
+				cleaned := cleanEpisode(raw, 0, preferredDuration(req.DurationSec, ep.DurationSec))
 				stats, valid, vreason := ValidateCommentStream(cleaned, pq, req.DurationSec)
 				ch <- fetchOutcome{
 					cand:   cand,
@@ -579,7 +586,7 @@ func (s *Service) FetchByEpisode(ctx context.Context, provider, externalID, titl
 	if err != nil {
 		return nil, err
 	}
-	cleaned := CleanAndSampleComments(raw, maxCommentsPerEpisode)
+	cleaned := cleanEpisode(raw, 0, float64(ep.DurationSec))
 	stats := ComputeQualityStats(cleaned, float64(ep.DurationSec))
 	return &MatchResponse{
 		Matched: len(cleaned) > 0,

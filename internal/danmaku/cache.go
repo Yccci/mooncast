@@ -189,15 +189,26 @@ func (c *Cache) putMem(hash string, resp *MatchResponse, ttl time.Duration) {
 	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.mem) >= memCacheMaxEntries {
-		for k, v := range c.mem {
-			if !now.Before(v.expiresAt) {
-				delete(c.mem, k)
+	// 保持原有 200 × 6000 条的总容量，长视频按实际条数占用缓存。
+	const maxItems = memCacheMaxEntries * minEpisodeBudget
+	items := len(resp.Items)
+	for k, entry := range c.mem {
+		if k == hash || !now.Before(entry.expiresAt) {
+			delete(c.mem, k)
+			continue
+		}
+		items += len(entry.resp.Items)
+	}
+	for len(c.mem) > 0 && (len(c.mem) >= memCacheMaxEntries || items > maxItems) {
+		var victim string
+		var earliest time.Time
+		for k, entry := range c.mem {
+			if earliest.IsZero() || entry.expiresAt.Before(earliest) {
+				victim, earliest = k, entry.expiresAt
 			}
 		}
-		if len(c.mem) >= memCacheMaxEntries {
-			c.mem = make(map[string]memCacheEntry, 64)
-		}
+		items -= len(c.mem[victim].resp.Items)
+		delete(c.mem, victim)
 	}
 	c.mem[hash] = memCacheEntry{
 		resp:      cloneMatchResp(resp, true),

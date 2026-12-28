@@ -10,11 +10,14 @@ import (
 )
 
 const (
-	maxCommentsPerEpisode = 6000
+	minEpisodeBudget      = 6000
+	maxEpisodeBudget      = 30000
+	commentsPerSecond     = 4
 	maxCommentTextRunes   = 80
 )
 
 var (
+	commentWhitespace = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ")
 	reHTMLTag         = regexp.MustCompile(`<[^>]+>`)
 	reYearInText      = regexp.MustCompile(`(?:^|[\s._\-\(\[（【])((?:19[3-9]\d)|(?:20[0-3]\d))(?:$|[\s._\-\)\]）】])`)
 	reSeasonCN        = regexp.MustCompile(`第\s*([一二三四五六七八九十百\d]{1,3})\s*[季部]`)
@@ -419,21 +422,37 @@ func normalizeTitleCore(s string) string {
 	return b.String()
 }
 
-// CleanAndSampleComments 清洗弹幕文本、去重刷屏、排序并在超过上限时按时间片均匀抽样保留高赞弹幕。
-func CleanAndSampleComments(raw []Comment, maxCount int) []Comment {
-	if maxCount <= 0 {
-		maxCount = maxCommentsPerEpisode
+// episodeBudget 控制整集传输量，播放器仍独立控制同屏密度。
+func episodeBudget(duration float64, sorted []Comment) int {
+	if duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) {
+		duration = 0
+		if len(sorted) > 0 {
+			// 未知时长时忽略末端离群时间戳。
+			duration = sorted[(len(sorted)-1)*99/100].TimeSec
+		}
 	}
+	if duration >= maxEpisodeBudget/commentsPerSecond {
+		return maxEpisodeBudget
+	}
+	return max(minEpisodeBudget, int(math.Ceil(duration*commentsPerSecond)))
+}
+
+// CleanAndSampleComments 保留显式指定数量的调用方式。
+func CleanAndSampleComments(raw []Comment, maxCount int) []Comment {
+	return cleanEpisode(raw, maxCount, 0)
+}
+
+func cleanEpisode(raw []Comment, maxCount int, duration float64) []Comment {
 	if len(raw) == 0 {
 		return []Comment{}
 	}
 
 	cleaned := make([]Comment, 0, len(raw))
 	for _, c := range raw {
-		if c.TimeSec < 0 || math.IsNaN(c.TimeSec) || math.IsInf(c.TimeSec, 0) {
+		if c.TimeSec < 0 || c.TimeSec > 86400 || math.IsNaN(c.TimeSec) || math.IsInf(c.TimeSec, 0) {
 			continue
 		}
-		txt := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(c.Text))
+		txt := strings.TrimSpace(commentWhitespace.Replace(c.Text))
 		if txt == "" {
 			continue
 		}
@@ -484,58 +503,46 @@ func CleanAndSampleComments(raw []Comment, maxCount int) []Comment {
 		deduped = append(deduped, c)
 	}
 
+	if maxCount <= 0 {
+		maxCount = episodeBudget(duration, deduped)
+	}
 	if len(deduped) <= maxCount {
 		return deduped
 	}
 
-	// 按 10 秒时间片均匀配额抽样（每片优先保留高赞弹幕），保证全片从头到尾分布均匀
-	maxT := deduped[len(deduped)-1].TimeSec
-	if maxT <= 0 {
-		return deduped[:maxCount]
-	}
-	bucketSec := 10.0
-	numBuckets := int(math.Ceil(maxT/bucketSec)) + 1
-	if numBuckets < 1 {
-		numBuckets = 1
-	}
-	buckets := make([][]Comment, numBuckets)
-	for _, c := range deduped {
-		idx := int(c.TimeSec / bucketSec)
-		if idx < 0 {
-			idx = 0
+	// 只记录非空时间片的边界，避免按最大时间戳分配大量空桶。
+	ends := make([]int, 0, 256)
+	for i := 1; i < len(deduped); i++ {
+		if int(deduped[i].TimeSec/10) != int(deduped[i-1].TimeSec/10) {
+			ends = append(ends, i)
 		}
-		if idx >= numBuckets {
-			idx = numBuckets - 1
-		}
-		buckets[idx] = append(buckets[idx], c)
 	}
+	ends = append(ends, len(deduped))
 
-	// 按各桶占比分配预算，保证高能名场面依然更热闹、平淡段也不会变空
+	// 每片先保留一条，剩余按数量比例累计分配，避免独立取整后截断片尾。
+	reserve := 0
+	if len(ends) <= maxCount {
+		reserve = 1
+	}
+	budget := int64(maxCount - reserve*len(ends))
+	total := int64(len(deduped) - reserve*len(ends))
 	sampled := make([]Comment, 0, maxCount)
-	ratio := float64(maxCount) / float64(len(deduped))
-	for _, b := range buckets {
-		if len(b) == 0 {
+	start, assigned := 0, int64(0)
+	for i, end := range ends {
+		b := deduped[start:end]
+		start = end
+		target := (int64(end-reserve*(i+1))*budget + total/2) / total
+		quota := reserve + int(target-assigned)
+		assigned = target
+		if quota == 0 {
 			continue
 		}
-		quota := int(math.Round(float64(len(b)) * ratio))
-		if quota < 1 {
-			quota = 1
+		if quota < len(b) {
+			sort.SliceStable(b, func(i, j int) bool { return b[i].Like > b[j].Like })
+			b = b[:quota]
+			sort.SliceStable(b, func(i, j int) bool { return b[i].TimeSec < b[j].TimeSec })
 		}
-		if quota >= len(b) {
-			sampled = append(sampled, b...)
-			continue
-		}
-		sort.SliceStable(b, func(i, j int) bool {
-			return b[i].Like > b[j].Like
-		})
-		sampled = append(sampled, b[:quota]...)
-	}
-
-	sort.Slice(sampled, func(i, j int) bool {
-		return sampled[i].TimeSec < sampled[j].TimeSec
-	})
-	if len(sampled) > maxCount {
-		sampled = sampled[:maxCount]
+		sampled = append(sampled, b...)
 	}
 	return sampled
 }
