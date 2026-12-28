@@ -1547,9 +1547,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         onHardReload: handleHardReload,
       });
     } else if (activeStream && isHLS) {
-      const hlsSrc = proxyTransportEnabled
+      const hlsSrc = (proxyTransportEnabled
         ? activeStream.proxy_m3u8_url || activeStream.m3u8_url || activeStream.stream_302_url
-        : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url;
+        : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url) || '';
       if (route === 'mse') {
         const managedSrc = appendReloadCacheBust(hlsSrc, reloadNonce);
         const managed = attachManagedHls({
@@ -1612,9 +1612,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         hlsRef.current = managed.hls;
         destroyHls = managed.destroy;
       } else if (route === 'native-hls') {
-        const baseSafariSrc = proxyTransportEnabled
+        const baseSafariSrc = (proxyTransportEnabled
           ? activeStream.proxy_m3u8_url || activeStream.m3u8_url || activeStream.stream_302_url
-          : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url;
+          : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url) || '';
         const safariSrc = appendReloadCacheBust(baseSafariSrc, reloadNonce);
         video.src = safariSrc;
         video.play().catch(() => {});
