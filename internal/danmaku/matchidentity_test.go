@@ -31,3 +31,17 @@ func TestMatchIdentityAndCandidateSelection(t *testing.T) {
 	movie:=makeMatchIdentity("流浪地球 2","4K.mkv")
 	if got:=chooseMatch(movie,[]matchHit{hit(10,"流浪地球","正片"),hit(11,"流浪地球2","正片")});got.EpisodeID!=11 {t.Fatalf("movie sequel match=%+v",got)}
 }
+
+func TestIdentityTitleAdjacentProviderMetadata(t *testing.T) {
+	for _, title := range []string{
+		"现在就出发 第四季(2026)【综艺】from tencent",
+		"现在就出发 第四季【综艺】from tencent",
+		"现在就出发 第四季(2026)from tencent",
+		"现在就出发 第四季 from tencent",
+		"现在就出发 第四季",
+	} {
+		if got := identityTitle(title); got != "现在就出发" {
+			t.Errorf("identityTitle(%q) = %q", title, got)
+		}
+	}
+}

@@ -138,9 +138,11 @@ func compactIdentity(s string) string {
 // Remove only recognized provider metadata and season/episode markers before
 // comparing titles. Numeric movie sequel suffixes remain significant.
 func identityTitle(s string) string {
+	// Provider metadata can be adjacent: "(2026)【综艺】from tencent".
+	// Replace tags with a separator before stripping the source suffix.
+	s=sourceTagRe.ReplaceAllString(s," ")
+	s=yearTagRe.ReplaceAllString(s," ")
 	s=sourceTailRe.ReplaceAllString(s,"")
-	s=sourceTagRe.ReplaceAllString(s,"")
-	s=yearTagRe.ReplaceAllString(s,"")
 	s=cnSeasonRe.ReplaceAllString(s," ")
 	s=enSeasonRe.ReplaceAllString(s," ")
 	s=cnEpisodeRe.ReplaceAllString(s," ")
