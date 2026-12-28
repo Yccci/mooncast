@@ -523,3 +523,32 @@ func TestRejectedDanmakuMatchNeverDownloadsOrCaches(t *testing.T) {
 	}
 	if attempts.Load()!=2 {t.Fatal("rejected match was cached")}
 }
+
+
+func TestLogMatchCandidateDiagnosticsIncludesCandidateDetails(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	id := makeMatchIdentity("现在就出发 第四季", "第7期上.mkv")
+	candidates := []matchHit{
+		{EpisodeID: 11410, AnimeTitle: "现在就出发 第一季(2023)【综艺】from tencent", EpisodeTitle: "【qq】 第3期上：沈腾携显眼包开启水上大作战"},
+		{EpisodeID: 11411, AnimeTitle: "现在就出发 第四季(2026)【综艺】from tencent", EpisodeTitle: "第7期下"},
+		{EpisodeID: 11412, AnimeTitle: "现在就出发 第四季(2026)【综艺】from tencent", EpisodeTitle: "第7期上"},
+		{EpisodeID: 11413, AnimeTitle: "现在就出发 第四季(2026)【综艺】from tencent", EpisodeTitle: "第7期上"},
+	}
+	safe := func(value string) string { return safeDanmakuLogText(value) }
+	if got := logMatchCandidateDiagnostics(log, "title_episode", id, candidates, safe); got.EpisodeID != 0 {
+		t.Fatalf("ambiguous candidates unexpectedly selected: %+v", got)
+	}
+	output := logs.String()
+	for _, want := range []string{
+		"弹幕候选匹配诊断", "outcome=ambiguous", "candidate_count=4",
+		"expected_season=4", "expected_episode=7", "expected_part=上",
+		"episode_id=11410", "candidate_season=1", "candidate_episode=3",
+		"decision=season_mismatch", "episode_id=11411", "decision=part_mismatch",
+		"episode_id=11412", "decision=ambiguous", "episode_id=11413",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in logs:\n%s", want, output)
+		}
+	}
+}
