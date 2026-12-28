@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,7 @@ func (s *Service) ScheduleTrim(protected func() map[string]struct{}) {
 		var total int64
 		var files []os.FileInfo
 		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".jpg") { continue }
 			info, err := e.Info()
 			if err != nil || !info.Mode().IsRegular() { continue }
 			total += info.Size()
@@ -26,6 +28,7 @@ func (s *Service) ScheduleTrim(protected func() map[string]struct{}) {
 		}
 		if total <= 500<<20 { return }
 		keep := protected()
+		if keep == nil { return }
 		sort.Slice(files, func(i, j int) bool { return files[i].ModTime().Before(files[j].ModTime()) })
 		for _, file := range files {
 			if total <= 400<<20 { break }

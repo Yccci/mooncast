@@ -104,7 +104,10 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun hasPendingComments(): Boolean = cursor < comments.size || live.isNotEmpty() || openingText != null
+    fun hasContent(): Boolean = comments.isNotEmpty() || openingText != null || live.isNotEmpty()
+
+    fun hasPendingComments(): Boolean = live.isNotEmpty() || openingText != null ||
+        (cursor < comments.size && comments[cursor].time <= playbackTime + 1.5)
 
     private var buffering = false
 
@@ -114,7 +117,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (!changed && playbackTime == timeSec) return
         playbackTime = timeSec
         paused = isPaused
-        if (overlayEnabled && (changed || resetPending || live.isNotEmpty() || openingText != null ||
+        if (overlayEnabled && hasContent() && (changed || resetPending || live.isNotEmpty() || openingText != null ||
                 timeSec + 0.08 < lastTime || (cursor < comments.size && comments[cursor].time <= timeSec))) invalidate()
     }
 

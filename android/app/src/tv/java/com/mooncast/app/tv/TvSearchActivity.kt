@@ -1056,7 +1056,7 @@ class TvSearchActivity : AppCompatActivity() {
                 (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 dirRetry.requestFocus()
             } else {
-                dirStatus.text = "共 ${videos.size} 个文件 · 方向键选择，确认播放"
+                dirStatus.text = "共 ${videos.size} 个文件 · 确认播放，末行向下可加入影库"
                 dirActions.visibility = View.VISIBLE
                 dirRetry.visibility = View.GONE
                 dirPlay.visibility = View.GONE
@@ -1106,11 +1106,15 @@ class TvSearchActivity : AppCompatActivity() {
                 lifecycleScope.launch {
                     try {
                         services.api.collectShare(item, which == 0)
-                        showToast("已加入影库 · ${item.title}")
+                        if (dirItem === item && dirOverlay.visibility == View.VISIBLE) {
+                            dirStatus.text = "已加入影库 · ${item.title}"
+                        } else showToast("已加入影库 · ${item.title}")
                     } catch (err: CancellationException) {
                         throw err
                     } catch (err: Exception) {
-                        showToast(err.message ?: "收藏失败，请检查登录状态")
+                        val reason = err.message ?: "收藏失败，请检查登录状态"
+                        if (dirItem === item && dirOverlay.visibility == View.VISIBLE) dirStatus.text = reason
+                        else showToast(reason)
                     } finally {
                         collecting = false
                         collectButton.text = "加入影库"

@@ -570,6 +570,9 @@ func (s *Scheduler) runOne(ctx context.Context, subID int64, allowAutoFind, allo
 		return nil, fmt.Errorf("追更任务不存在")
 	}
 
+	if !sub.Enabled || !strings.Contains(strings.ToLower(sub.ShareURL), "pan.quark.cn/") {
+		allowAutoFind, allowProactiveAutoFind = false, false
+	}
 	targetPath := strings.TrimSpace(sub.TargetPath)
 	if targetPath == "" {
 		libRoot, _ := s.db.GetSetting(ctx, "library_quark_path")

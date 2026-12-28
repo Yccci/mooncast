@@ -257,7 +257,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing && !bufferingMotion, bufferingMotion)
                 if (!playing && !bufferingMotion) return
             }
-            if (playerStarted && eng != null) uiHandler.postDelayed(this, if (overlay.hasPendingComments()) 100L else 750L)
+            if (playerStarted && eng != null && (overlay.hasContent() || danmakuPendingNotice != null)) {
+                uiHandler.postDelayed(this, if (overlay.hasPendingComments()) 100L else 750L)
+            }
         }
     }
 
@@ -1687,6 +1689,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 if (!retryDanmakuWithResolvedFile(generation, file) &&
                     generation == danmakuGeneration && prefs.danmakuEnabled) {
                     danmakuPendingNotice = "弹幕加载失败，请稍后重试"
+                    syncDanmakuTick()
                 }
                 return@launch
             }
@@ -1734,6 +1737,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             startDanmakuLoad()
         } else {
             danmakuGeneration++
+            sourceChoice?.cancel()
             danmakuJob?.cancel()
             danmakuJob = null
             danmakuPendingNotice = null
@@ -1817,7 +1821,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             val duration = player.getDurationMs()
             val pos = player.getCurrentPositionMs()
             if (duration > 0 && pos > 0) {
-                if (introMs + outroMs >= duration) return
+                if (introMs + outroMs >= duration / 2) return
                 if (!introChecked) {
                     introChecked = true
                     if (pos < introMs && pendingSeekMs < introMs) player.seekTo(introMs)
@@ -1876,10 +1880,11 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     1 -> chooseSource()
                     2 -> {
                         val offset = episodeOffset()
+                        val markGeneration = episodeLoadGen
                         MaterialAlertDialogBuilder(this).setTitle("弹幕集数偏移 · $offset")
-                            .setItems(arrayOf("减一集", "加一集", "重置为 0")) { _, choice ->
+                            .setItems(arrayOf("减一集", "加一集", "重置为 0")) calibrate@{ _, choice ->
                                 val next = when (choice) { 0 -> offset - 1; 1 -> offset + 1; else -> 0 }
-                                if (choice == 2) seriesPrefs.edit().remove("offset:$seriesKey").apply()
+                                if (episodeLoadGen != markGeneration) return@calibrate
                                 replaceComments(0L, next)
                             }.show()
                     }
@@ -1977,8 +1982,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             isChecked = prefs.danmakuEnabled
             textSize = 16f
             setOnCheckedChangeListener { _, checked ->
-                prefs.danmakuEnabled = checked
-                applyDanmakuOverlayPrefs()
+                if (prefs.danmakuEnabled != checked) onDanmakuToggle()
             }
         }
         root.addView(

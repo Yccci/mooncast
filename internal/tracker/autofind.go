@@ -590,6 +590,14 @@ func (s *Scheduler) syncMediaItemShareSource(ctx context.Context, sub *database.
 
 func (s *Scheduler) tryApplyAutoSource(ctx context.Context, sub *database.TVSubscription, cand replacementCandidate, proactive bool) (*RunResult, error) {
 	old := *sub
+	rollback := func() error {
+		*sub = old
+		recoverCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, err := s.db.UpsertSubscription(recoverCtx, &old); err != nil { return err }
+		s.syncMediaItemShareSource(recoverCtx, &old, old.ShareURL, old.SharePwd, old.ShareSubPath)
+		return nil
+	}
 	sub.ShareURL = cand.URL
 	sub.SharePwd = cand.Pwd
 	sub.ShareSubPath = cand.SubPath
@@ -603,15 +611,11 @@ func (s *Scheduler) tryApplyAutoSource(ctx context.Context, sub *database.TVSubs
 
 	res, err := s.runOne(ctx, sub.ID, false, false)
 	if err != nil {
-		*sub = old
-		_, _ = s.db.UpsertSubscription(ctx, &old)
-		s.syncMediaItemShareSource(ctx, &old, old.ShareURL, old.SharePwd, old.ShareSubPath)
+		if restoreErr := rollback(); restoreErr != nil { return nil, restoreErr }
 		return nil, err
 	}
 	if proactive && (res == nil || res.AddedCount == 0) {
-		*sub = old
-		_, _ = s.db.UpsertSubscription(ctx, &old)
-		s.syncMediaItemShareSource(ctx, &old, old.ShareURL, old.SharePwd, old.ShareSubPath)
+		if restoreErr := rollback(); restoreErr != nil { return nil, restoreErr }
 		return nil, nil
 	}
 	if updated, gerr := s.db.GetSubscription(ctx, sub.ID); gerr == nil && updated != nil {

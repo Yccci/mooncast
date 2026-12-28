@@ -358,7 +358,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		if h.loginLimiter != nil {
 			h.loginLimiter.RecordFailure(ip, time.Now())
-		h.loginLimiter.RecordAccountFailure(body.Username, time.Now())
+			h.loginLimiter.RecordAccountFailure(body.Username, time.Now())
 		}
 		h.logSecurityBlock(r, "login_failed", "用户登录失败（凭证错误或账号已停用）", "username="+strings.TrimSpace(body.Username))
 		writeJSONError(w, http.StatusUnauthorized, "invalid_credentials", "用户名或密码错误，或账号已停用")
@@ -3562,7 +3562,9 @@ func (h *Handler) serveDoubanPoster(w http.ResponseWriter, r *http.Request) {
 	rawURL := r.URL.Query().Get("u")
 	h.douban.ServePoster(w, r, rawURL)
 	h.douban.ScheduleTrim(func() map[string]struct{} {
-		_, protected := h.collectProtectedPosters(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, protected := h.collectProtectedPosters(ctx)
 		return protected
 	})
 }
@@ -3770,11 +3772,11 @@ func (h *Handler) collectProtectedPosters(ctx context.Context) (rootProtected ma
 	rootProtected = make(map[string]struct{})
 	doubanProtected = make(map[string]struct{})
 	if h.db == nil {
-		return rootProtected, doubanProtected
+		return nil, nil
 	}
 	paths, err := h.db.ListReferencedPosterPaths(ctx)
 	if err != nil {
-		return rootProtected, doubanProtected
+		return nil, nil
 	}
 	for _, raw := range paths {
 		p := strings.TrimSpace(raw)
@@ -4178,6 +4180,10 @@ func (h *Handler) adminCacheClear(w http.ResponseWriter, r *http.Request) {
 			defer h.scraper.LockPosterCleanup()()
 		}
 		rootProtected, doubanProtected := h.collectProtectedPosters(r.Context())
+		if rootProtected == nil || doubanProtected == nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "internal", "无法确认海报引用，已暂停清理")
+			return
+		}
 		var deleted, kept int
 		if h.douban != nil {
 			dDeleted, dKept, err := h.douban.ClearPosterCacheProtected(doubanProtected)

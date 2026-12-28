@@ -63,9 +63,12 @@ func (c *playCache[T]) getFor(ctx context.Context, key string, ttl time.Duration
 	var zero T
 	if err := ctx.Err(); err != nil { return zero, err }
 	fresh, _ := ctx.Value(refreshPlaybackKey{}).(bool)
-	groupKey := key
-	if fresh { groupKey = "refresh:" + key }
-	ch := c.group.DoChan(groupKey, func() (any, error) {
+	if fresh {
+		c.mu.Lock()
+		delete(c.items, key)
+		c.mu.Unlock()
+	}
+	ch := c.group.DoChan(key, func() (any, error) {
 		c.mu.Lock()
 		entry, ok := c.items[key]
 		c.mu.Unlock()
