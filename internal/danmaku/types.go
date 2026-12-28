@@ -82,8 +82,8 @@ type MatchRequest struct {
 
 // AnimeCandidate 表示某个平台搜索到的作品候选。
 type AnimeCandidate struct {
-	Provider     string             `json:"provider"`       // tencent | iqiyi | bilibili | mango | youku
-	ProviderName string             `json:"provider_label"` // 腾讯视频 | 爱奇艺 | 哔哩哔哩 | 芒果TV | 优酷
+	Provider     string             `json:"provider"`       // tencent | iqiyi | bilibili | mango | youku | animeko | bahamut
+	ProviderName string             `json:"provider_label"` // 腾讯视频 | 爱奇艺 | 哔哩哔哩 | 芒果TV | 优酷 | Animeko | 巴哈姆特
 	ExternalID   string             `json:"external_id"`    // 平台作品ID或360聚合直链标识
 	PlayURL      string             `json:"play_url,omitempty"`
 	Title        string             `json:"title"`
@@ -167,6 +167,10 @@ func ProviderLabel(p string) string {
 		return "哔哩哔哩"
 	case "mango", "imgo", "mgtv":
 		return "芒果TV"
+	case "animeko":
+		return "Animeko"
+	case "bahamut":
+		return "巴哈姆特"
 	case "youku":
 		return "优酷"
 	default:

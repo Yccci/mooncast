@@ -40,6 +40,8 @@ func NewService(dataDir string, log *slog.Logger) *Service {
 		"bilibili": newBilibiliProvider(hc),
 		"mango":    newMangoProvider(hc),
 		"youku":    newYoukuProvider(hc),
+		"animeko":  animeSource{hc: hc, name: "animeko"},
+		"bahamut":  animeSource{hc: hc, name: "bahamut"},
 	}
 	return &Service{
 		hc:        hc,
@@ -200,14 +202,14 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchRequest) *MatchResponse {
 	// 1. 并发搜索（360聚合 + 五大平台直搜，3.8秒超时）
 	searchCtx, cancel := context.WithTimeout(ctx, 3800*time.Millisecond)
-	cands := s.searchAllRaw(searchCtx, pq.SearchQuery)
+	cands := s.searchAllRaw(searchCtx, pq.SearchQuery, false)
 	cancel()
 
 	// 若带季号搜索词无高分候选，回退用干净主片名补搜一次
 	scored := s.filterAndRankCandidates(pq, cands)
 	if len(scored) == 0 && pq.SearchQuery != pq.CleanTitle && pq.CleanTitle != "" {
 		searchCtx2, cancel2 := context.WithTimeout(ctx, 3500*time.Millisecond)
-		cands2 := s.searchAllRaw(searchCtx2, pq.CleanTitle)
+		cands2 := s.searchAllRaw(searchCtx2, pq.CleanTitle, false)
 		cancel2()
 		scored = s.filterAndRankCandidates(pq, cands2)
 	}
@@ -350,7 +352,7 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	}
 }
 
-func (s *Service) searchAllRaw(ctx context.Context, keyword string) []AnimeCandidate {
+func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime bool) []AnimeCandidate {
 	kw := strings.TrimSpace(keyword)
 	if kw == "" {
 		return nil
@@ -370,13 +372,23 @@ func (s *Service) searchAllRaw(ctx context.Context, keyword string) []AnimeCandi
 			mu.Unlock()
 		}
 	}()
-	// 2. 五大平台直搜
+	// 2. 新番剧源只参与兼容类型的手动搜索。
 	for _, prov := range s.providers {
+		_, extra := prov.(animeSource)
+		if extra && !includeAnime {
+			continue
+		}
 		p := prov
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if list, err := p.Search(ctx, kw); err == nil && len(list) > 0 {
+			sourceCtx := ctx
+			if extra {
+				var cancel context.CancelFunc
+				sourceCtx, cancel = context.WithTimeout(ctx, 2200*time.Millisecond)
+				defer cancel()
+			}
+			if list, err := p.Search(sourceCtx, kw); err == nil && len(list) > 0 {
 				mu.Lock()
 				all = append(all, list...)
 				mu.Unlock()
@@ -457,8 +469,8 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 	}
 	searchCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
 	defer cancel()
-	raw := s.searchAllRaw(searchCtx, kw)
 	wantType := normalizeMediaType(mediaType)
+	raw := s.searchAllRaw(searchCtx, kw, manualSearchTypeAllowed(wantType, "anime"))
 	wantCore := normalizeTitleCore(cleanMediaTitle(kw))
 	if wantCore == "" {
 		wantCore = normalizeTitleCore(kw)
