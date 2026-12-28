@@ -265,6 +265,8 @@ export interface TranscodeStream {
   url: string;
   stream_302_url: string;
   m3u8_url?: string;
+  proxy_url?: string;
+  proxy_m3u8_url?: string;
 }
 
 export interface OriginalStream {
@@ -272,6 +274,7 @@ export interface OriginalStream {
   headers?: Record<string, string>;
   web_playable?: boolean;
   stream_302_url: string;
+  proxy_url?: string;
 }
 
 export interface PlayResponse {
@@ -281,6 +284,7 @@ export interface PlayResponse {
   container: string;
   recommended_mode: 'transcode' | 'original';
   recommended_resolution?: string;
+  proxy_fallback_enabled?: boolean;
   original?: OriginalStream;
   transcodes: TranscodeStream[];
 }
@@ -442,6 +446,7 @@ export interface QuarkProfile {
 }
 
 export interface SettingsResponse {
+  proxy_fallback_enabled?: boolean;
   scraper_source_order?: string[];
   admin_username: string;
   allow_register: boolean;

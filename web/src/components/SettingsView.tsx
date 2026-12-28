@@ -170,6 +170,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [pansouProxy, setPansouProxy] = useState('');
   const [tgChannels, setTgChannels] = useState<TelegramChannelTag[]>([]);
   const [danmuEnabled, setDanmuEnabled] = useState(true);
+  const [proxyFallbackEnabled, setProxyFallbackEnabled] = useState(false);
   const [danmuApiBase, setDanmuApiBase] = useState('');
   const [danmuApiToken, setDanmuApiToken] = useState('');
   const [testingDanmu, setTestingDanmu] = useState(false);
@@ -331,6 +332,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         setTgChannels(known.map((name) => ({ name, enabled: on.has(name) })));
       }
       setDanmuEnabled(s.danmu_enabled !== false);
+      setProxyFallbackEnabled(s.proxy_fallback_enabled === true);
       setDanmuApiBase(s.danmu_api_base || '');
       setDanmuApiToken('');
       setDanmuTestResult(null);
@@ -830,6 +832,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         pansou_known_channels: tgChannels.map((ch) => ch.name),
         pansou_channels: tgChannels.filter((ch) => ch.enabled).map((ch) => ch.name),
         danmu_enabled: danmuEnabled,
+        proxy_fallback_enabled: proxyFallbackEnabled,
         danmu_api_base: danmuApiBase.trim(),
         danmu_api_token: danmuApiToken.trim() || undefined,
         log_retention_days: logRetentionDays,
@@ -1858,8 +1861,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
               </form>
             </section>
 
-            {/* 弹幕 API：只在网页管理端配置，三端播放器自动走月映代理 */}
+            {/* 播放策略与弹幕 API：备用代理由此处统一控制，无播放时弹窗 */}
             <section className={systemCategory === 'playback' ? "bento-card rounded-xl p-4 sm:p-6 space-y-4" : "hidden"}>
+              <div className="rounded-2xl border border-[var(--border-hairline)] p-3.5 sm:p-4 flex items-center justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <h4 className="text-[13px] font-semibold">允许备用代理播放</h4>
+                  <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                    默认关闭。开启后优先 CDN 直连；直连及自动重新取链仍失败时，自动改由 MoonCast 服务端代理视频数据，会占用 NAS 上传带宽。修改后点击下方保存系统配置。
+                  </p>
+                </div>
+                <MacSwitch checked={proxyFallbackEnabled} onChange={setProxyFallbackEnabled} />
+              </div>
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div className="w-10 h-10 rounded-2xl bg-sky-500/12 text-sky-500 flex items-center justify-center shrink-0">

@@ -219,6 +219,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const [playErr, setPlayErr] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [proxyTransportEnabled, setProxyTransportEnabled] = useState(false);
   const failedQualitiesRef = useRef<Set<string>>(new Set());
   const failedRoutesRef = useRef<Set<string>>(new Set());
   const fallbackPendingRef = useRef(false);
@@ -1100,6 +1101,29 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   }, []);
 
   useEffect(() => {
+    setProxyTransportEnabled(false);
+  }, [currentFid, selectedRes]);
+
+  const tryProxyFallback = useCallback((reason: string): boolean => {
+    if (!playData.proxy_fallback_enabled || proxyTransportEnabled || fallbackPendingRef.current) return false;
+    const proxyURL = isHlsStream(activeStream)
+      ? activeStream?.proxy_m3u8_url
+      : activeStream?.proxy_url || playData.original?.proxy_url;
+    if (!proxyURL) return false;
+    fallbackPendingRef.current = true;
+    rememberPlaybackPosition();
+    setProxyTransportEnabled(true);
+    setReloadNonce(n => n + 1);
+    playbackNotifyRef.current('CDN 直连恢复失败，已按设置自动切换服务器代理播放');
+    void api.reportPlayerLog({
+      level: 'WARN', stage: 'proxy_fallback', file_id: currentFid,
+      file_name: playData.file_name, resolution: activeStream?.resolution || 'original',
+      error_message: reason, detail: JSON.stringify({ transport: 'proxy', trigger: 'direct_recovery_exhausted' }),
+    }).catch(() => {});
+    return true;
+  }, [activeStream, currentFid, playData, proxyTransportEnabled, rememberPlaybackPosition]);
+
+  useEffect(() => {
     refreshedSourceRef.current.clear();
     setAudioTrackId(undefined);
     sourceRefreshGeneration.current++;
@@ -1393,7 +1417,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     const recoverSource = (reason: string) => {
       if (disposed || fallbackPendingRef.current) return;
       const finish = () => {
-        if (!disposed && !fallbackPlayback(reason)) {
+        if (!disposed && !tryProxyFallback(reason) && !fallbackPlayback(reason)) {
           setBuffering(false);
           setPlayErr(reason + '；所有可用播放路径均失败，请查看播放诊断或使用原生客户端。');
         }
@@ -1434,7 +1458,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     };
 
     if (!isHLS && route === 'mediabunny') {
-      const src = appendReloadCacheBust(activeStream?.stream_302_url || playData.original?.stream_302_url || '', reloadNonce);
+      const src = appendReloadCacheBust(
+        proxyTransportEnabled
+          ? activeStream?.proxy_url || playData.original?.proxy_url || ''
+          : activeStream?.stream_302_url || playData.original?.stream_302_url || '',
+        reloadNonce
+      );
       const canvas = enhancedCanvasRef.current;
       const enhancedFailure = (error: Error, phase: string, status?: number) => {
         if (disposed || fallbackPendingRef.current) return;
@@ -1447,7 +1476,12 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           error_message: message, page_origin: window.location.origin,
           detail: JSON.stringify({ engine: 'mediabunny', hardwarePreference: preferHardware, phase }),
         });
-        const finish = () => { if (!disposed && !fallbackPlayback(message, !status || status < 400)) setPlayErr(message + '；请查看播放诊断或使用原生客户端'); };
+        const finish = () => {
+          const canProxy = phase === 'source_network_or_cors' || status === 401 || status === 403 || status === 410;
+          if (!disposed && !(canProxy && tryProxyFallback(message)) && !fallbackPlayback(message, !status || status < 400)) {
+            setPlayErr(message + '；请查看播放诊断或使用原生客户端');
+          }
+        };
         if (status === 401 || status === 403 || status === 404 || status === 410) {
           if (refreshPlaybackSource(message, finish)) return;
         }
@@ -1480,7 +1514,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         }).catch(error => enhancedFailure(error instanceof Error ? error : new Error(String(error)), 'setup'));
       }
     } else if (!isHLS && route === 'remux') {
-      const src = activeStream?.stream_302_url || playData.original?.stream_302_url || '';
+      const src = proxyTransportEnabled
+        ? activeStream?.proxy_url || playData.original?.proxy_url || ''
+        : activeStream?.stream_302_url || playData.original?.stream_302_url || '';
       const onRemuxFailure = (error: Error) => {
         if (disposed || fallbackPendingRef.current) return;
         api.reportPlayerLog({ level: 'ERROR', stage: 'remux', file_id: currentFid, file_name: playData.file_name,
@@ -1499,7 +1535,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         });
       }).catch(error => onRemuxFailure(error instanceof Error ? error : new Error(String(error))));
     } else if (!activeStream && playData.original) {
-      const directSrc = appendReloadCacheBust(playData.original.stream_302_url, reloadNonce);
+      const directSrc = appendReloadCacheBust(
+        proxyTransportEnabled ? playData.original.proxy_url || playData.original.stream_302_url : playData.original.stream_302_url,
+        reloadNonce
+      );
       video.src = directSrc;
       video.play().catch(() => {});
       stopWatchdog = attachNativeStallWatchdog(video, {
@@ -1508,7 +1547,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         onHardReload: handleHardReload,
       });
     } else if (activeStream && isHLS) {
-      const hlsSrc = activeStream.m3u8_url || activeStream.stream_302_url;
+      const hlsSrc = proxyTransportEnabled
+        ? activeStream.proxy_m3u8_url || activeStream.m3u8_url || activeStream.stream_302_url
+        : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url;
       if (route === 'mse') {
         const managedSrc = appendReloadCacheBust(hlsSrc, reloadNonce);
         const managed = attachManagedHls({
@@ -1559,7 +1600,11 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
               http_status: data.response?.code,
               detail: JSON.stringify({kind, details:data.details, readyState:video.readyState, buffered:bufferedAheadSec(video)}),
             });
-            const finish = () => { if (!disposed && !fallbackPlayback(msg)) {setBuffering(false);setPlayErr(msg);} };
+            const finish = () => {
+              if (disposed) return;
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && tryProxyFallback(msg)) return;
+              if (!fallbackPlayback(msg)) { setBuffering(false); setPlayErr(msg); }
+            };
             if (data.type === Hls.ErrorTypes.NETWORK_ERROR && refreshPlaybackSource(msg, finish, kind === 'network_or_cors' ? 1 : 2)) return;
             finish();
           },
@@ -1567,7 +1612,9 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         hlsRef.current = managed.hls;
         destroyHls = managed.destroy;
       } else if (route === 'native-hls') {
-        const baseSafariSrc = activeStream.m3u8_url || activeStream.stream_302_url;
+        const baseSafariSrc = proxyTransportEnabled
+          ? activeStream.proxy_m3u8_url || activeStream.m3u8_url || activeStream.stream_302_url
+          : activeStream.url || activeStream.stream_302_url || activeStream.m3u8_url;
         const safariSrc = appendReloadCacheBust(baseSafariSrc, reloadNonce);
         video.src = safariSrc;
         video.play().catch(() => {});
@@ -1580,7 +1627,10 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         if (!fallbackPlayback('当前环境没有可用的 HLS 播放路径', false)) setPlayErr('当前环境没有可用的 HLS 播放路径，且其他档位均不可用');
       }
     } else if (activeStream) {
-      const directSrc = appendReloadCacheBust(activeStream.stream_302_url, reloadNonce);
+      const directSrc = appendReloadCacheBust(
+        proxyTransportEnabled ? activeStream.proxy_url || activeStream.stream_302_url : activeStream.stream_302_url,
+        reloadNonce
+      );
       video.src = directSrc;
       video.play().catch(() => {});
       stopWatchdog = attachNativeStallWatchdog(video, {
@@ -1600,7 +1650,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       hlsRef.current = null;
       resetVideoElement(video);
     };
-  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, flashOSD, hlsRoute, fallbackPlayback, decodeMode, preferHardware, audioTrackId, refreshPlaybackSource]);
+  }, [activeStream, playData.original, reloadNonce, currentFid, playData.file_name, playData.transcodes, flashOSD, hlsRoute, fallbackPlayback, decodeMode, preferHardware, audioTrackId, refreshPlaybackSource, proxyTransportEnabled, tryProxyFallback]);
 
   // Apply volume, muted, rate
   useEffect(() => {
