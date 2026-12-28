@@ -1130,7 +1130,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     return () => { sourceRefreshGeneration.current++; };
   }, [currentFid]);
 
-  // Refresh signed playback URLs with a bounded consecutive-failure budget. Never proxy video bytes.
+  // Refresh signed CDN URLs with a bounded retry budget before optional, setting-controlled server proxy fallback.
   const refreshPlaybackSource = useCallback((reason: string, onExhausted: () => void, limit = 2): boolean => {
     const key = currentFid + ':' + selectedRes;
     if (fallbackPendingRef.current || !refreshedSourceRef.current.take(key, limit)) return false;
