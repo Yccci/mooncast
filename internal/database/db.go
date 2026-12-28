@@ -217,11 +217,37 @@ func (d *DB) migrate() error {
 			UNIQUE(norm_title, season_ep, content_hash)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_online_sub_lookup ON online_subtitle_cache(norm_title, season_ep, updated_at DESC);`,
+		`CREATE TABLE IF NOT EXISTS user_danmaku_prefs (
+			user_id INTEGER PRIMARY KEY,
+			enabled INTEGER NOT NULL DEFAULT 0,
+			font_scale REAL NOT NULL DEFAULT 1.0,
+			speed REAL NOT NULL DEFAULT 1.0,
+			opacity REAL NOT NULL DEFAULT 0.8,
+			area REAL NOT NULL DEFAULT 0.5,
+			updated_at INTEGER NOT NULL DEFAULT 0
+		);`,
+		`CREATE TABLE IF NOT EXISTS danmaku_bindings (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL,
+			media_key TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			external_id TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT "",
+			year INTEGER NOT NULL DEFAULT 0,
+			offset_sec REAL NOT NULL DEFAULT 0,
+			episode_offset INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(user_id, media_key)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_danmaku_bindings_user ON danmaku_bindings(user_id, updated_at DESC);`,
 	}
 	for _, s := range stmts {
 		if _, err := d.sql.Exec(s); err != nil {
 			return err
 		}
+	}
+	if err := d.ensureColumn("danmaku_bindings", "episode_offset", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
 	}
 	// Guest preview rate-limit event log
 	_, _ = d.sql.Exec(`CREATE TABLE IF NOT EXISTS guest_preview_events (

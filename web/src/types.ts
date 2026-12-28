@@ -494,9 +494,6 @@ export interface SettingsResponse {
   pansou_channels?: string[];
   pansou_channels_count: number;
   danmu_enabled?: boolean;
-  danmu_api_base?: string;
-  has_danmu_token?: boolean;
-  danmu_token_preview?: string;
 }
 
 export interface DanmakuComment {

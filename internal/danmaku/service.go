@@ -1,701 +1,622 @@
 package danmaku
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
-	"strconv"
+	"sort"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
 
-	"mooncast/internal/database"
+	"golang.org/x/sync/singleflight"
+
 	"mooncast/internal/httpx"
-	"mooncast/internal/logger"
 )
 
-const (
-	settingEnabled = "danmu_enabled"
-	settingBase    = "danmu_api_base"
-	settingToken   = "danmu_api_token"
-
-	defaultTimeout = 30 * time.Second
-	commentJSONFmt = "json"
-	maxBodyBytes   = 32 << 20
-)
-
-// Comment is one overlay item after dandanplay `p` parsing.
-type Comment struct {
-	Time  float64 `json:"time"`
-	Mode  int     `json:"mode"`
-	Color int     `json:"color"`
-	Text  string  `json:"text"`
+type epListCacheEntry struct {
+	items     []EpisodeCandidate
+	expiresAt time.Time
 }
 
-// LoadRequest is what every player posts to MoonCast.
-type LoadRequest struct {
-	SourceID int64 `json:"source_id,omitempty"`
-	ListSources bool `json:"list_sources,omitempty"`
-	EpisodeOffset int `json:"episode_offset,omitempty"`
-	Title    string `json:"title"`
-	FileName string `json:"file_name"`
-}
-
-// LoadResult is the unified JSON payload for Web / Android / desktop overlays.
-type LoadResult struct {
-	Sources []matchHit `json:"sources,omitempty"`
-	Enabled      bool      `json:"enabled"`
-	Configured   bool      `json:"configured"`
-	Matched      bool      `json:"matched"`
-	AnimeTitle   string    `json:"anime_title,omitempty"`
-	EpisodeTitle string    `json:"episode_title,omitempty"`
-	EpisodeID    int64     `json:"episode_id,omitempty"`
-	Count        int       `json:"count"`
-	Comments     []Comment `json:"comments"`
-	Message      string    `json:"message,omitempty"`
-}
-
-// Status is a token-free snapshot for players and the admin form.
-type Status struct {
-	Enabled      bool   `json:"enabled"`
-	Configured   bool   `json:"configured"`
-	APIBase      string `json:"api_base,omitempty"`
-	HasToken     bool   `json:"has_token"`
-	TokenPreview string `json:"token_preview,omitempty"`
-}
-
+// Service 是月映纯 Go 内置零配置弹幕引擎总调度器。
 type Service struct {
-	db     *database.DB
-	log    *slog.Logger
-	client *http.Client
-	matchCache flightCache[matchHit]
-	commentCache flightCache[[]Comment]
+	hc        *http.Client
+	log       *slog.Logger
+	cache     *Cache
+	providers map[string]Provider
+	sf        singleflight.Group
+
+	epCacheMu sync.RWMutex
+	epCache   map[string]epListCacheEntry
 }
 
-func NewService(db *database.DB, log *slog.Logger) *Service {
-	if log == nil {
-		log = slog.Default()
+func NewService(dataDir string, log *slog.Logger) *Service {
+	hc := httpx.NewClient(httpx.ClientOptions{Timeout: 8 * time.Second})
+	provs := map[string]Provider{
+		"tencent":  newTencentProvider(hc),
+		"iqiyi":    newIqiyiProvider(hc),
+		"bilibili": newBilibiliProvider(hc),
+		"mango":    newMangoProvider(hc),
+		"youku":    newYoukuProvider(hc),
 	}
 	return &Service{
-		db:  db,
-		log: log,
-		// PanSou modifies http.DefaultTransport.Proxy at runtime. A separate
-		// transport with no proxy keeps danmu-api reachable on the LAN and
-		// Docker service network, regardless of the search proxy settings.
-		client: httpx.NewClient(httpx.ClientOptions{
-			Timeout: defaultTimeout,
-		}),
+		hc:        hc,
+		log:       log,
+		cache:     NewCache(dataDir, log),
+		providers: provs,
+		epCache:   make(map[string]epListCacheEntry, 32),
 	}
 }
 
-func (s *Service) Status(ctx context.Context) Status {
-	all, err := s.db.GetAllSettings(ctx)
-	if err != nil {
-		return Status{}
+func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
+	if req.BindProvider != "" && req.BindExternalID != "" {
+		return fmt.Sprintf("bind|%s|%s|ep=%d", req.BindProvider, req.BindExternalID, pq.Episode)
 	}
-	base := strings.TrimRight(strings.TrimSpace(all[settingBase]), "/")
-	token := strings.TrimSpace(all[settingToken])
-	enabled := all[settingEnabled] != "0" && base != ""
-	st := Status{
-		Enabled:    enabled,
-		Configured: base != "",
-		HasToken:   token != "",
-	}
-	return st
+	// 首次加载可能还未拿到时长，不能复用未经时长校验的匹配。
+	return fmt.Sprintf("auto|%s|%s|y=%d|s=%d|e=%d|duration=%d|special=%t", pq.NormCore, pq.MediaType, pq.Year, pq.Season, pq.Episode, int(req.DurationSec), pq.IsSpecial)
 }
 
-// AdminStatus includes the stored base URL and a masked token for the web settings form.
-func (s *Service) AdminStatus(ctx context.Context) Status {
-	all, err := s.db.GetAllSettings(ctx)
-	if err != nil {
-		return Status{}
-	}
-	base := strings.TrimRight(strings.TrimSpace(all[settingBase]), "/")
-	token := strings.TrimSpace(all[settingToken])
-	st := s.Status(ctx)
-	st.APIBase = base
-	st.TokenPreview = maskSecret(token)
-	return st
-}
-
-func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
-	empty := LoadResult{Comments: []Comment{}}
-	user, ip := logger.RequestActorFromContext(ctx)
-	if user == "" { user = "system" }
-	if ip == "" { ip = "local" }
-	log := s.log.With("module", "弹幕服务", "user", user, "ip", ip)
-	started := time.Now()
-	all, err := s.db.GetAllSettings(ctx)
-	if err != nil {
-		logLoadError(log, "读取弹幕配置失败", err)
-		empty.Message = "读取弹幕配置失败"
-		return empty
-	}
-	base := strings.TrimRight(strings.TrimSpace(all[settingBase]), "/")
-	token := strings.TrimSpace(all[settingToken])
-	if all[settingEnabled] == "0" {
-		empty.Configured = base != ""
-		empty.Message = "弹幕已关闭"
-		log.Debug("跳过弹幕匹配", "reason", "disabled")
-		return empty
-	}
-	if base == "" {
-		empty.Message = "未配置弹幕 API 地址"
-		log.Debug("跳过弹幕匹配", "reason", "unconfigured")
-		return empty
-	}
-	empty.Enabled = true
-	empty.Configured = true
-
-	fileName := strings.TrimSpace(req.FileName)
-	title := strings.TrimSpace(req.Title)
-	if fileName == "" {
-		fileName = title
-	}
-	if fileName == "" && title == "" {
-		empty.Message = "缺少影片或文件名，无法匹配弹幕"
-		log.Info("跳过弹幕匹配", "reason", "missing_title")
-		return empty
+// Match 执行自动匹配或手选绑定拉取（内置 3 级缓存 + singleflight + 多源并发竞速 + 四重防错配校验）。
+func (s *Service) Match(ctx context.Context, req MatchRequest) (*MatchResponse, error) {
+	t0 := time.Now()
+	pq := ParseMatchQuery(req)
+	if pq.CleanTitle == "" && (req.BindProvider == "" || req.BindExternalID == "") {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "no_match",
+			EmptyReason: "缺少有效片名，无法自动匹配弹幕",
+			Items:       []Comment{},
+		}, nil
 	}
 
-	prefix, err := apiPrefix(base, token)
-	if err != nil {
-		log.Warn("弹幕 API 配置无效")
-		empty.Message = err.Error()
-		return empty
-	}
-
-	query := buildMatchFileName(title, fileName)
-	searchName := searchAnimeName(title, fileName)
-	identity := makeMatchIdentity(title, fileName)
-	episode := identity.episode
-	if req.EpisodeOffset != 0 {
-		if episode < 1 || req.EpisodeOffset < -100 || req.EpisodeOffset > 100 || episode+req.EpisodeOffset < 1 {
-			empty.Message = "无法校准当前集数"
-			return empty
+	cKey := matchCacheKey(pq, req)
+	if !req.Force {
+		if cached, ok := s.cache.Get(cKey); ok {
+			cached.Meta.OffsetSec = req.BindOffsetSec
+			cached.Meta.ElapsedMs = time.Since(t0).Milliseconds()
+			return cached, nil
 		}
-		episode += req.EpisodeOffset
-		identity.episode = episode
 	}
-	// Avoid raw endpoint URLs, tokens, and unbounded user-supplied log values.
-	safe := func(value string) string { return safeDanmakuLogText(value, token, base, prefix) }
-	log = log.With("title", safe(title), "file", safe(fileName), "episode", episode, "season", identity.season, "part", identity.part, "edition", identity.special)
-	log.Info("开始匹配弹幕", "query", safe(query))
 
-	// One overall budget, shorter match/search stages, and a longer comment download.
-	ctx, cancel := context.WithTimeout(ctx, 85*time.Second)
-	defer cancel()
-	if req.ListSources {
-		searchCtx, stop := context.WithTimeout(ctx, 12*time.Second)
-		defer stop()
-		hits, err := s.searchEpisodes(searchCtx, prefix, searchName, episode)
-		if err != nil { empty.Message = "查询弹幕源失败"; return empty }
-		if len(hits) > 40 { hits = hits[:40] }
-		empty.Sources = hits
-		return empty
-	}
-	matchKey := cacheKey("identity-v3", strconv.FormatInt(req.SourceID, 10), strconv.Itoa(req.EpisodeOffset), prefix, query, searchName, strconv.Itoa(identity.season), strconv.Itoa(episode), identity.part, identity.special, identity.date, strconv.Itoa(identity.year))
-	matchStart := time.Now()
-	match, matchSource, err := s.matchCache.getWithSource(ctx, matchKey, 24*time.Second, 1024, 1<<20, func(work context.Context) (matchHit, int, bool, error) {
-		if req.SourceID > 0 || req.EpisodeOffset != 0 {
-			hits, err := s.searchEpisodes(work, prefix, searchName, episode)
-			if err != nil { return matchHit{}, 0, false, err }
-			if req.SourceID > 0 {
-				for _, hit := range hits {
-					if hit.EpisodeID == req.SourceID {
-						hit.Method = "manual"
-						return hit, 128 + len(hit.AnimeTitle) + len(hit.EpisodeTitle), true, nil
-					}
-				}
-				return matchHit{}, 0, false, nil
-			}
-			hit := chooseMatch(identity, hits)
-			hit.Method = "calibrated"
-			return hit, 128 + len(hit.AnimeTitle) + len(hit.EpisodeTitle), hit.EpisodeID != 0, nil
-		}
-		matchCtx, stop := context.WithTimeout(work, 12*time.Second)
-		candidates, err := s.matchEpisode(matchCtx, prefix, query)
-		stop()
-		hit := logMatchCandidateDiagnostics(log, "filename", identity, candidates, safe)
-		if hit.EpisodeID != 0 { hit.Method = "filename" }
-		if hit.EpisodeID == 0 && searchName != "" {
-			log.Info("文件名匹配未命中，尝试影视名称匹配", "search_name", safe(searchName), "elapsed_ms", time.Since(matchStart).Milliseconds())
-			searchCtx, stop := context.WithTimeout(work, 12*time.Second)
-			fallbackCandidates, searchErr := s.searchEpisodes(searchCtx, prefix, searchName, episode)
-			stop()
-			fallback := logMatchCandidateDiagnostics(log, "title_episode", identity, fallbackCandidates, safe)
-			if searchErr == nil && fallback.EpisodeID != 0 {
-				hit, err = fallback, nil
-				hit.Method = "title_episode"
-			} else if err == nil {
-				err = searchErr
+	val, err, _ := s.sf.Do(cKey, func() (any, error) {
+		if !req.Force {
+			if cached, ok := s.cache.Get(cKey); ok {
+				return cached, nil
 			}
 		}
-		return hit, 128 + len(hit.AnimeTitle) + len(hit.EpisodeTitle), hit.EpisodeID != 0, err
-	})
-	matchMS := time.Since(matchStart).Milliseconds()
-	if err != nil {
-		logLoadError(log, "弹幕匹配失败", err, "match_ms", matchMS)
-		empty.Message = "弹幕匹配失败"
-		return empty
-	}
-	if match.EpisodeID == 0 {
-		log.Info("未匹配到弹幕", "match_source", matchSource, "match_ms", matchMS, "elapsed_ms", time.Since(started).Milliseconds())
-		empty.Message = "未匹配到弹幕"
-		return empty
-	}
-
-	log = log.With("episode_id", match.EpisodeID)
-	log.Info("弹幕匹配成功", "match_method", match.Method, "match_source", matchSource,
-		"anime_title", safe(match.AnimeTitle), "episode_title", safe(match.EpisodeTitle), "match_ms", matchMS)
-	downloadStart := time.Now()
-	comments, commentSource, err := s.commentCache.getWithSource(ctx, cacheKey(prefix, strconv.FormatInt(match.EpisodeID, 10)), 60*time.Second, 128, 64<<20,
-		func(work context.Context) ([]Comment, int, bool, error) {
-			log.Info("开始拉取弹幕 JSON")
-			items, err := s.fetchCommentsJSON(work, prefix, match.EpisodeID)
-			size := 0
-			for _, item := range items {
-				size += 48 + len(item.Text)
-			}
-			return items, size, true, err
-		})
-	if err != nil {
-		logLoadError(log, "拉取弹幕 JSON 失败", err, "comment_ms", time.Since(downloadStart).Milliseconds(), "elapsed_ms", time.Since(started).Milliseconds())
-		empty.Matched = true
-		empty.AnimeTitle = match.AnimeTitle
-		empty.EpisodeTitle = match.EpisodeTitle
-		empty.EpisodeID = match.EpisodeID
-		empty.Message = "弹幕内容拉取失败"
-		return empty
-	}
-	message := "弹幕加载成功"
-	if commentSource == "cache" { message = "命中弹幕缓存" }
-	if len(comments) == 0 { message = "匹配成功，本集暂无弹幕" }
-	log.Info(message, "count", len(comments), "comment_source", commentSource,
-		"comment_ms", time.Since(downloadStart).Milliseconds(), "elapsed_ms", time.Since(started).Milliseconds())
-	return LoadResult{
-		Enabled:      true,
-		Configured:   true,
-		Matched:      true,
-		AnimeTitle:   match.AnimeTitle,
-		EpisodeTitle: match.EpisodeTitle,
-		EpisodeID:    match.EpisodeID,
-		Count:        len(comments),
-		Comments:     comments,
-	}
-}
-
-type matchHit struct {
-	EpisodeID    int64
-	AnimeTitle   string
-	EpisodeTitle string
-	Method       string
-}
-
-// logMatchCandidateDiagnostics records the expected identity and each upstream
-// candidate's parsed identity/rejection reason. Candidate titles are sanitized,
-// and output is capped to avoid oversized or sensitive log entries.
-func logMatchCandidateDiagnostics(log *slog.Logger, method string, identity matchIdentity, candidates []matchHit, safe func(string) string) matchHit {
-	best, evaluations, outcome := evaluateMatchCandidates(identity, candidates)
-	log.Info("弹幕候选匹配诊断",
-		"method", method,
-		"outcome", outcome,
-		"candidate_count", len(candidates),
-		"expected_title", safe(identity.name),
-		"expected_season", identity.season,
-		"expected_episode", identity.episode,
-		"expected_part", identity.part,
-		"expected_edition", identity.special,
-		"expected_date", identity.date,
-	)
-	const maxCandidateLogs = 8
-	for i, evaluation := range evaluations {
-		if i >= maxCandidateLogs {
-			break
-		}
-		log.Info("弹幕匹配候选详情",
-			"method", method,
-			"candidate_index", i+1,
-			"episode_id", evaluation.Hit.EpisodeID,
-			"anime_title", safe(evaluation.Hit.AnimeTitle),
-			"episode_title", safe(evaluation.Hit.EpisodeTitle),
-			"candidate_season", evaluation.Season,
-			"candidate_episode", evaluation.Episode,
-			"candidate_part", evaluation.Part,
-			"candidate_edition", evaluation.Edition,
-			"score", evaluation.Score,
-			"decision", evaluation.Reason,
-		)
-	}
-	if len(evaluations) > maxCandidateLogs {
-		log.Info("弹幕候选详情日志已截断", "method", method, "logged", maxCandidateLogs, "omitted", len(evaluations)-maxCandidateLogs)
-	}
-	if outcome != "matched" && len(candidates) > 0 {
-		log.Info("拒绝不一致或有歧义的弹幕匹配", "method", method, "reason", outcome, "candidates", len(candidates))
-	}
-	return best
-}
-
-
-func matchRequestBody(fileName string) []byte {
-	body, _ := json.Marshal(map[string]any{
-		"fileName":   fileName,
-		"fileHash":   "00000000000000000000000000000000",
-		"fileSize":   0,
-		"matchMode":  "fileNameOnly",
-		"match_mode": "fileNameOnly",
-	})
-	return body
-}
-
-func (s *Service) matchEpisode(ctx context.Context, prefix, fileName string) ([]matchHit, error) {
-	var raw map[string]any
-	if err := s.doJSON(ctx, http.MethodPost, prefix+"/api/v2/match", matchRequestBody(fileName), &raw); err != nil {
-		return nil, err
-	}
-	return parseMatchCandidates(raw), nil
-}
-
-func (s *Service) searchEpisodes(ctx context.Context, prefix, anime string, episode int) ([]matchHit, error) {
-	var raw map[string]any
-	if err := s.doJSON(ctx, http.MethodGet, searchEpisodesURL(prefix, anime, episode), nil, &raw); err != nil {
-		return nil, err
-	}
-	return parseMatchCandidates(raw), nil
-}
-
-func (s *Service) fetchCommentsJSON(ctx context.Context, prefix string, episodeID int64) ([]Comment, error) {
-	u := fmt.Sprintf("%s/api/v2/comment/%d?format=%s", prefix, episodeID, commentJSONFmt)
-	var raw map[string]any
-	// Keep the normal/probe client at 30s; only comments get 60s.
-	client := *s.client
-	client.Timeout = 60*time.Second
-	if _, err := s.doJSONWithClient(ctx, &client, http.MethodGet, u, nil, &raw); err != nil {
-		return nil, err
-	}
-	if _, ok := raw["comments"].([]any); !ok {
-		return nil, errors.New("invalid comments response")
-	}
-	if success, ok := raw["success"].(bool); ok && !success {
-		return nil, errors.New("upstream comments request failed")
-	}
-	return parseComments(raw), nil
-}
-
-func (s *Service) doJSON(ctx context.Context, method, rawURL string, body []byte, dest *map[string]any) error {
-	_, err := s.doJSONStatus(ctx, method, rawURL, body, dest)
-	return err
-}
-
-// ConnectionTestResult intentionally excludes the upstream URL, token and raw
-// error string: Go's URL errors can contain the authentication path.
-type ConnectionTestResult struct {
-	OK         bool   `json:"ok"`
-	ElapsedMS  int64  `json:"elapsed_ms"`
-	HTTPStatus int    `json:"http_status,omitempty"`
-	Message    string `json:"message"`
-}
-
-// TestConnection uses the same HTTP client, authentication and match endpoint
-// as playback. It does not persist settings or download any comments.
-func (s *Service) TestConnection(ctx context.Context, base, token string) (result ConnectionTestResult) {
-	start := time.Now()
-	defer func() { result.ElapsedMS = time.Since(start).Milliseconds() }()
-	if strings.TrimSpace(token) == "" {
-		var err error
-		token, err = s.db.GetSetting(ctx, settingToken)
-		if err != nil {
-			result.Message = "读取已保存的弹幕 Token 失败"
-			return
-		}
-	}
-	prefix, err := apiPrefix(base, token)
-	if err != nil {
-		result.Message = err.Error()
-		return
-	}
-	var raw map[string]any
-	result.HTTPStatus, err = s.doJSONStatus(ctx, http.MethodPost, prefix+"/api/v2/match", matchRequestBody("MoonCast.Connection.Test"), &raw)
-	if err != nil {
-		var dns *net.DNSError
-		var ne net.Error
-		switch {
-		case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
-			result.Message = "连接或响应超时，请检查 Docker 网络及弹幕服务"
-		case errors.Is(err, context.Canceled):
-			result.Message = "测试已取消"
-		case errors.As(err, &dns):
-			result.Message = "域名解析失败，请检查容器名称和共享 Docker 网络"
-		case errors.Is(err, syscall.ECONNREFUSED):
-			result.Message = "连接被拒绝，请检查服务端口及运行状态"
-		case result.HTTPStatus == 401 || result.HTTPStatus == 403:
-			result.Message = "认证失败，请检查 Token"
-		case result.HTTPStatus == 404:
-			result.Message = "接口不存在，请检查服务地址、端口及 Token"
-		case result.HTTPStatus >= 300:
-			result.Message = "弹幕接口请求失败"
-		case result.HTTPStatus > 0:
-			result.Message = "服务已响应，但读取弹幕 JSON 失败"
-		default:
-			result.Message = "无法直连弹幕服务，请检查网络及服务状态"
-		}
-		return
-	}
-	if success, ok := raw["success"].(bool); (ok && !success) || jsonInt(raw["errorCode"], raw["error_code"]) != 0 {
-		result.Message = "弹幕接口返回业务错误，请检查服务配置或 Token"
-		return
-	}
-	_, hasMatchFlag := raw["isMatched"].(bool)
-	_, hasMatches := raw["matches"].([]any)
-	if !hasMatchFlag && !hasMatches && parseMatch(raw).EpisodeID == 0 {
-		result.Message = "服务已响应，但不是有效的弹幕匹配接口"
-		return
-	}
-	result.OK = true
-	result.Message = "连接成功，弹幕匹配接口正常"
-	return
-}
-
-func (s *Service) doJSONStatus(ctx context.Context, method, rawURL string, body []byte, dest *map[string]any) (int, error) {
-	return s.doJSONWithClient(ctx, s.client, method, rawURL, body, dest)
-}
-
-func safeDanmakuLogText(value string, secrets ...string) string {
-	for _, secret := range secrets {
-		if secret != "" { value = strings.ReplaceAll(value, secret, "[redacted]") }
-	}
-	value = strings.Join(strings.Fields(value), " ")
-	if runes := []rune(value); len(runes) > 240 { value = string(runes[:240]) + "…" }
-	return value
-}
-
-func logLoadError(log *slog.Logger, message string, err error, attrs ...any) {
-	// URL errors can include the token path; do not log the raw URL or response.
-	if errors.Is(err, context.Canceled) {
-		log.Debug(message+"（请求已取消）", attrs...)
-		return
-	}
-	var ne net.Error
-	kind := "upstream_error"
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
-		kind = "timeout"
-	}
-	log.Warn(message, append(attrs, "error_kind", kind)...)
-}
-
-func (s *Service) doJSONWithClient(ctx context.Context, client *http.Client, method, rawURL string, body []byte, dest *map[string]any) (int, error) {
-	var rdr io.Reader
-	if len(body) > 0 {
-		rdr = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, rdr)
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Accept", "application/json")
-	if len(body) > 0 {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	limited := io.LimitReader(resp.Body, maxBodyBytes+1)
-	payload, err := io.ReadAll(limited)
-	if err != nil {
-		return resp.StatusCode, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	if len(payload) > maxBodyBytes {
-		return resp.StatusCode, fmt.Errorf("弹幕接口响应超过 32 MiB")
-	}
-	if dest == nil {
-		return resp.StatusCode, nil
-	}
-	if err := json.Unmarshal(payload, dest); err != nil {
-		return resp.StatusCode, fmt.Errorf("弹幕接口未返回 JSON")
-	}
-	return resp.StatusCode, nil
-}
-
-func apiPrefix(base, token string) (string, error) {
-	base = strings.TrimRight(strings.TrimSpace(base), "/")
-	if base == "" {
-		return "", fmt.Errorf("弹幕 API 地址为空")
-	}
-	u, err := url.Parse(base)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", fmt.Errorf("弹幕 API 地址无效")
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", fmt.Errorf("弹幕 API 仅支持 http/https")
-	}
-	token = strings.Trim(strings.TrimSpace(token), "/")
-	if token == "" {
-		return strings.TrimRight(u.String(), "/"), nil
-	}
-	return strings.TrimRight(u.String(), "/") + "/" + url.PathEscape(token), nil
-}
-
-func parseMatch(raw map[string]any) matchHit {
-	candidates := parseMatchCandidates(raw)
-	if len(candidates)>0 {return candidates[0]}
-	return matchHit{}
-}
-
-// Keep all episode candidates, including nested search/episodes results.
-func parseMatchCandidates(raw map[string]any) []matchHit {
-	var out []matchHit
-	var collect func(map[string]any,string)
-	collect=func(m map[string]any,parent string) {
-		title:=jsonString(m["animeTitle"],m["anime_title"])
-		if title=="" {title=parent}
-		if id:=jsonInt(m["episodeId"],m["episode_id"]);id>0 {
-			out=append(out,matchHit{EpisodeID:id,AnimeTitle:title,EpisodeTitle:jsonString(m["episodeTitle"],m["episode_title"])})
-		}
-		for _, key:=range []string{"matches","animes","episodes"} {
-			if arr,ok:=m[key].([]any);ok {
-				for _, item:=range arr {if child,ok:=item.(map[string]any);ok {collect(child,title)}}
-			}
-		}
-		if child,ok:=m["match"].(map[string]any);ok {collect(child,title)}
-	}
-	collect(raw,"")
-	return out
-}
-
-func parseComments(raw map[string]any) []Comment {
-	arr, _ := raw["comments"].([]any)
-	if arr == nil {
-		return []Comment{}
-	}
-	out := make([]Comment, 0, len(arr))
-	for _, item := range arr {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		text := strings.TrimSpace(jsonString(m["m"], m["text"], m["comment"]))
-		if text == "" {
-			continue
-		}
-		p := jsonString(m["p"])
-		c := Comment{Mode: 1, Color: 0xffffff, Text: text}
-		if p != "" {
-			c.Time, c.Mode, c.Color = parseP(p)
+		var resp *MatchResponse
+		if req.BindProvider != "" && req.BindExternalID != "" {
+			resp = s.fetchBound(ctx, pq, req)
 		} else {
-			c.Time = jsonFloat(m["time"], m["stime"])
-			if mode := jsonInt(m["mode"]); mode != 0 {
-				c.Mode = int(mode)
-			}
-			if color := jsonInt(m["color"]); color != 0 {
-				c.Color = int(color)
+			resp = s.matchAuto(ctx, pq, req)
+		}
+		resp.Meta.OffsetSec = req.BindOffsetSec
+		resp.Meta.ElapsedMs = time.Since(t0).Milliseconds()
+		// 首播 duration_sec == 0 时防错配门禁未完全生效，仅写 5 分钟短内存缓存，绝不污染 30 天磁盘缓存
+		if req.DurationSec <= 0 && req.BindProvider == "" {
+			s.cache.SetWithOptions(cKey, resp, false, 5*time.Minute)
+		} else {
+			s.cache.Set(cKey, resp)
+		}
+		return resp, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	res := cloneMatchResp(val.(*MatchResponse), val.(*MatchResponse).Meta.Cached)
+	res.Meta.OffsetSec = req.BindOffsetSec
+	res.Meta.ElapsedMs = time.Since(t0).Milliseconds()
+	return res, nil
+}
+
+func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchRequest) *MatchResponse {
+	prov, ok := s.providers[req.BindProvider]
+	if !ok {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "failed",
+			EmptyReason: "未知弹幕平台：" + req.BindProvider,
+			Items:       []Comment{},
+		}
+	}
+	cand := AnimeCandidate{
+		Provider:     prov.Name(),
+		ProviderName: prov.DisplayName(),
+		ExternalID:   req.BindExternalID,
+		Title:        req.BindTitle,
+		MediaType:    pq.MediaType,
+		Year:         req.BindYear,
+	}
+	eps, err := prov.ListEpisodes(ctx, cand)
+	if err != nil || len(eps) == 0 {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "failed",
+			EmptyReason: "该平台暂无此片正片分集，无法加载弹幕",
+			Items:       []Comment{},
+		}
+	}
+	ep, ok := PickTargetEpisode(eps, pq)
+	if !ok {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "no_data",
+			EmptyReason: "该绑定源暂未包含当前集数",
+			Items:       []Comment{},
+		}
+	}
+	if ep.DurationSec <= 0 && req.DurationSec > 0 {
+		ep.DurationSec = int(req.DurationSec)
+	}
+	raw, err := prov.FetchComments(ctx, ep)
+	if err != nil {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "failed",
+			EmptyReason: "拉取弹幕失败：" + err.Error(),
+			Items:       []Comment{},
+		}
+	}
+	cleaned := CleanAndSampleComments(raw, maxCommentsPerEpisode)
+	if len(cleaned) == 0 {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "no_data",
+			EmptyReason: "本集暂无弹幕",
+			Items:       []Comment{},
+		}
+	}
+	stats := ComputeQualityStats(cleaned, req.DurationSec)
+	return &MatchResponse{
+		Matched: true,
+		Meta: MatchMeta{
+			Provider:      prov.Name(),
+			ProviderLabel: prov.DisplayName(),
+			ExternalID:    cand.ExternalID,
+			Title:         firstNonEmpty(cand.Title, pq.CleanTitle),
+			Year:          cand.Year,
+			EpisodeNum:    ep.EpisodeNum,
+			EpisodeTitle:  ep.Title,
+			Count:         stats.Count,
+			MaxTimeSec:    stats.MaxTime,
+			Cover:         stats.Cover,
+			PeakShare:     stats.PeakShare,
+			Confidence:    200,
+			OffsetSec:     req.BindOffsetSec,
+		},
+		Items: cleaned,
+	}
+}
+
+func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchRequest) *MatchResponse {
+	// 1. 并发搜索（360聚合 + 五大平台直搜，3.8秒超时）
+	searchCtx, cancel := context.WithTimeout(ctx, 3800*time.Millisecond)
+	cands := s.searchAllRaw(searchCtx, pq.SearchQuery)
+	cancel()
+
+	// 若带季号搜索词无高分候选，回退用干净主片名补搜一次
+	scored := s.filterAndRankCandidates(pq, cands)
+	if len(scored) == 0 && pq.SearchQuery != pq.CleanTitle && pq.CleanTitle != "" {
+		searchCtx2, cancel2 := context.WithTimeout(ctx, 3500*time.Millisecond)
+		cands2 := s.searchAllRaw(searchCtx2, pq.CleanTitle)
+		cancel2()
+		scored = s.filterAndRankCandidates(pq, cands2)
+	}
+	if len(scored) == 0 {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "no_match",
+			EmptyReason: "未找到高置信度匹配弹幕，可点击「换弹幕」手动搜索",
+			Items:       []Comment{},
+		}
+	}
+
+	// 2. 优先挑各平台最高分候选，同时保留 kan360 同平台兜底（最多 6 个候选，分两批并发竞速）
+	topCands := pickTopCandidates(scored, 6)
+
+	type fetchOutcome struct {
+		cand   AnimeCandidate
+		ep     EpisodeCandidate
+		items  []Comment
+		stats  QualityStats
+		ok     bool
+		reason string
+	}
+
+	runBatch := func(batch []AnimeCandidate) *fetchOutcome {
+		if len(batch) == 0 {
+			return nil
+		}
+		batchCtx, batchCancel := context.WithTimeout(ctx, 7*time.Second)
+		defer batchCancel()
+
+		ch := make(chan fetchOutcome, len(batch))
+		for _, c := range batch {
+			cand := c
+			go func() {
+				prov, ok := s.providers[cand.Provider]
+				if !ok {
+					ch <- fetchOutcome{cand: cand, reason: "no_provider"}
+					return
+				}
+				eps, err := prov.ListEpisodes(batchCtx, cand)
+				if err != nil || len(eps) == 0 {
+					ch <- fetchOutcome{cand: cand, reason: "no_episodes"}
+					return
+				}
+				ep, found := PickTargetEpisode(eps, pq)
+				if !found {
+					ch <- fetchOutcome{cand: cand, reason: "episode_not_found"}
+					return
+				}
+				if ep.DurationSec <= 0 && req.DurationSec > 0 {
+					ep.DurationSec = int(req.DurationSec)
+				}
+				raw, ferr := prov.FetchComments(batchCtx, ep)
+				if ferr != nil {
+					ch <- fetchOutcome{cand: cand, ep: ep, reason: "fetch_err:" + ferr.Error()}
+					return
+				}
+				cleaned := CleanAndSampleComments(raw, maxCommentsPerEpisode)
+				stats, valid, vreason := ValidateCommentStream(cleaned, pq, req.DurationSec)
+				ch <- fetchOutcome{
+					cand:   cand,
+					ep:     ep,
+					items:  cleaned,
+					stats:  stats,
+					ok:     valid,
+					reason: vreason,
+				}
+			}()
+		}
+
+		batchMaxScore := 0
+		for _, bc := range batch {
+			if bc.Score > batchMaxScore {
+				batchMaxScore = bc.Score
 			}
 		}
+		var bestValid *fetchOutcome
+		var bestFallback *fetchOutcome
+		for i := 0; i < len(batch); i++ {
+			res := <-ch
+			r := res
+			if r.ok {
+				// Fast-First：仅当已拿到本批最高分梯队（>= batchMaxScore-5 且 >=110）且条数充足时才提前返回，防止低分快源抢跑高分正片源
+				if bestValid == nil || r.cand.Score > bestValid.cand.Score || (r.cand.Score == bestValid.cand.Score && r.stats.Count > bestValid.stats.Count) {
+					bestValid = &r
+				}
+				if bestValid.stats.Count >= 120 && bestValid.cand.Score >= 110 && bestValid.cand.Score >= batchMaxScore-5 {
+					return bestValid
+				}
+			} else if len(r.items) > 0 && r.reason == "no_comments" {
+				if bestFallback == nil {
+					bestFallback = &r
+				}
+			}
+		}
+		if bestValid != nil {
+			return bestValid
+		}
+		return bestFallback
+	}
+
+	split := 3
+	if len(topCands) < split {
+		split = len(topCands)
+	}
+	winner := runBatch(topCands[:split])
+	if (winner == nil || !winner.ok) && len(topCands) > split {
+		if second := runBatch(topCands[split:]); second != nil && second.ok {
+			winner = second
+		}
+	}
+
+	if winner == nil || !winner.ok || len(winner.items) == 0 {
+		return &MatchResponse{
+			Matched:     false,
+			EmptyKind:   "no_data",
+			EmptyReason: "已匹配到影视条目，但暂无符合时长的有效弹幕",
+			Items:       []Comment{},
+		}
+	}
+
+	return &MatchResponse{
+		Matched: true,
+		Meta: MatchMeta{
+			Provider:      winner.cand.Provider,
+			ProviderLabel: ProviderLabel(winner.cand.Provider),
+			ExternalID:    winner.cand.ExternalID,
+			Title:         winner.cand.Title,
+			Year:          winner.cand.Year,
+			EpisodeNum:    winner.ep.EpisodeNum,
+			EpisodeTitle:  winner.ep.Title,
+			Count:         winner.stats.Count,
+			MaxTimeSec:    winner.stats.MaxTime,
+			Cover:         winner.stats.Cover,
+			PeakShare:     winner.stats.PeakShare,
+			Confidence:    winner.cand.Score,
+		},
+		Items: winner.items,
+	}
+}
+
+func (s *Service) searchAllRaw(ctx context.Context, keyword string) []AnimeCandidate {
+	kw := strings.TrimSpace(keyword)
+	if kw == "" {
+		return nil
+	}
+	var (
+		mu  sync.Mutex
+		all []AnimeCandidate
+		wg  sync.WaitGroup
+	)
+	// 1. 360 影视聚合搜索（高准确度年份/类型/多平台官链）
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if list, err := SearchKan360(ctx, s.hc, kw); err == nil && len(list) > 0 {
+			mu.Lock()
+			all = append(all, list...)
+			mu.Unlock()
+		}
+	}()
+	// 2. 五大平台直搜
+	for _, prov := range s.providers {
+		p := prov
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if list, err := p.Search(ctx, kw); err == nil && len(list) > 0 {
+				mu.Lock()
+				all = append(all, list...)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return all
+}
+
+func (s *Service) filterAndRankCandidates(pq ParsedQuery, raw []AnimeCandidate) []AnimeCandidate {
+	type dedupKey struct {
+		provider string
+		extID    string
+	}
+	bestByKey := make(map[dedupKey]AnimeCandidate, len(raw))
+	for _, c := range raw {
+		score, reject := ScoreCandidate(pq, c)
+		if reject != "" || score < MinCandidateScore {
+			continue
+		}
+		c.Score = score
+		// 原生直搜比 kan360 多微弱优先分（少一跳 detail 请求），但若 kan360 带年份且分数更高仍优胜
+		if !strings.HasPrefix(c.ExternalID, "kan360:") {
+			c.Score += 3
+		}
+		k := dedupKey{provider: c.Provider, extID: c.ExternalID}
+		if prev, exists := bestByKey[k]; !exists || c.Score > prev.Score {
+			bestByKey[k] = c
+		}
+	}
+	out := make([]AnimeCandidate, 0, len(bestByKey))
+	for _, c := range bestByKey {
 		out = append(out, c)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].EpisodeCount > out[j].EpisodeCount
+	})
 	return out
 }
 
-func parseP(p string) (timeSec float64, mode, color int) {
-	mode, color = 1, 0xffffff
-	parts := strings.Split(p, ",")
-	if len(parts) > 0 {
-		timeSec, _ = strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-	}
-	if len(parts) > 1 {
-		if n, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil && n != 0 {
-			mode = n
+func pickTopCandidates(sorted []AnimeCandidate, limit int) []AnimeCandidate {
+	// 第一轮每个平台取 1 个最高分，第二轮补不同来源（如原生直搜 vs kan360）兜底
+	out := make([]AnimeCandidate, 0, limit)
+	usedIdx := make(map[int]bool)
+	seenProv := make(map[string]struct{})
+	for i, c := range sorted {
+		if _, ok := seenProv[c.Provider]; ok {
+			continue
+		}
+		seenProv[c.Provider] = struct{}{}
+		usedIdx[i] = true
+		out = append(out, c)
+		if len(out) >= limit {
+			return out
 		}
 	}
-	if len(parts) > 2 {
-		raw := strings.TrimSpace(parts[2])
-		if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
-			color = int(n & 0xffffff)
-		} else if strings.HasPrefix(raw, "#") {
-			if n, err := strconv.ParseInt(strings.TrimPrefix(raw, "#"), 16, 64); err == nil {
-				color = int(n & 0xffffff)
-			}
+	for i, c := range sorted {
+		if usedIdx[i] {
+			continue
+		}
+		out = append(out, c)
+		if len(out) >= limit {
+			break
 		}
 	}
-	return timeSec, mode, color
+	return out
 }
 
-func jsonString(vals ...any) string {
+// SearchManual 供四端「换弹幕」手动搜索弹幕源，按标题相关度排序并返回干净去重的多平台作品列表。
+func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) []AnimeCandidate {
+	kw := strings.TrimSpace(keyword)
+	if kw == "" {
+		return []AnimeCandidate{}
+	}
+	searchCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
+	defer cancel()
+	raw := s.searchAllRaw(searchCtx, kw)
+	wantType := normalizeMediaType(mediaType)
+	wantCore := normalizeTitleCore(cleanMediaTitle(kw))
+	if wantCore == "" {
+		wantCore = normalizeTitleCore(kw)
+	}
+
+	type rankedCand struct {
+		cand AnimeCandidate
+		rank int
+	}
+	bestByKey := make(map[string]rankedCand, len(raw))
+	for _, c := range raw {
+		if containsJunkKeyword(c.Title) || containsJunkKeyword(c.Channel) {
+			continue
+		}
+		if !manualSearchTypeAllowed(wantType, c.MediaType) {
+			continue
+		}
+		candCore := normalizeTitleCore(cleanMediaTitle(c.Title))
+		if candCore == "" {
+			candCore = normalizeTitleCore(c.Title)
+		}
+		r := 0
+		if wantCore != "" && candCore == wantCore {
+			r += 100
+		} else if wantCore != "" && matchTitleWithAllowedSuffix(wantCore, candCore) {
+			r += 85
+		} else if wantCore != "" && strings.HasPrefix(candCore, wantCore) {
+			r += 60
+		} else if wantCore != "" && (strings.Contains(candCore, wantCore) || strings.Contains(wantCore, candCore)) {
+			r += 40
+		}
+		if !strings.HasPrefix(c.ExternalID, "kan360:") {
+			r += 5
+		}
+		if c.EpisodeCount > 0 {
+			r += 3
+		}
+		if c.Year > 0 {
+			r += 2
+		}
+
+		key := c.Provider + "|" + normalizeTitleCore(c.Title) + "|" + fmt.Sprintf("%d", c.Year)
+		c.ProviderName = ProviderLabel(c.Provider)
+		c.Episodes = nil
+		if prev, exists := bestByKey[key]; !exists || r > prev.rank || (r == prev.rank && c.EpisodeCount > prev.cand.EpisodeCount) {
+			bestByKey[key] = rankedCand{cand: c, rank: r}
+		}
+	}
+	ranked := make([]rankedCand, 0, len(bestByKey))
+	for _, rc := range bestByKey {
+		ranked = append(ranked, rc)
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].rank != ranked[j].rank {
+			return ranked[i].rank > ranked[j].rank
+		}
+		if ranked[i].cand.Year != ranked[j].cand.Year {
+			return ranked[i].cand.Year > ranked[j].cand.Year
+		}
+		if ranked[i].cand.EpisodeCount != ranked[j].cand.EpisodeCount {
+			return ranked[i].cand.EpisodeCount > ranked[j].cand.EpisodeCount
+		}
+		return ranked[i].cand.Provider < ranked[j].cand.Provider
+	})
+	limit := 30
+	if len(ranked) < limit {
+		limit = len(ranked)
+	}
+	out := make([]AnimeCandidate, 0, limit)
+	for i := 0; i < limit; i++ {
+		out = append(out, ranked[i].cand)
+	}
+	return out
+}
+
+// ListManualEpisodes 返回用户手动选中的某个平台作品的完整分集列表（带 10 分钟内存缓存）。
+func (s *Service) ListManualEpisodes(ctx context.Context, provider, externalID string) ([]EpisodeCandidate, error) {
+	pKey := strings.TrimSpace(provider)
+	extKey := strings.TrimSpace(externalID)
+	prov, ok := s.providers[pKey]
+	if !ok {
+		return nil, fmt.Errorf("不支持的弹幕平台：%s", provider)
+	}
+	cacheKey := pKey + "|" + extKey
+	now := time.Now()
+	s.epCacheMu.RLock()
+	if ent, hit := s.epCache[cacheKey]; hit && now.Before(ent.expiresAt) {
+		cp := make([]EpisodeCandidate, len(ent.items))
+		copy(cp, ent.items)
+		s.epCacheMu.RUnlock()
+		return cp, nil
+	}
+	s.epCacheMu.RUnlock()
+
+	eps, err := prov.ListEpisodes(ctx, AnimeCandidate{
+		Provider:   prov.Name(),
+		ExternalID: extKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if eps == nil {
+		eps = []EpisodeCandidate{}
+	}
+	if len(eps) > 0 {
+		s.epCacheMu.Lock()
+		if len(s.epCache) >= 128 {
+			s.epCache = make(map[string]epListCacheEntry, 32)
+		}
+		cp := make([]EpisodeCandidate, len(eps))
+		copy(cp, eps)
+		s.epCache[cacheKey] = epListCacheEntry{items: cp, expiresAt: now.Add(10 * time.Minute)}
+		s.epCacheMu.Unlock()
+	}
+	return eps, nil
+}
+
+// FetchByEpisode 直接按平台与分集拉取弹幕（用于手动切换单集弹幕）。
+func (s *Service) FetchByEpisode(ctx context.Context, provider, externalID, title string, year int, ep EpisodeCandidate, offsetSec float64) (*MatchResponse, error) {
+	prov, ok := s.providers[strings.TrimSpace(provider)]
+	if !ok {
+		return nil, fmt.Errorf("不支持的弹幕平台：%s", provider)
+	}
+	raw, err := prov.FetchComments(ctx, ep)
+	if err != nil {
+		return nil, err
+	}
+	cleaned := CleanAndSampleComments(raw, maxCommentsPerEpisode)
+	stats := ComputeQualityStats(cleaned, float64(ep.DurationSec))
+	return &MatchResponse{
+		Matched: len(cleaned) > 0,
+		Meta: MatchMeta{
+			Provider:      prov.Name(),
+			ProviderLabel: prov.DisplayName(),
+			ExternalID:    externalID,
+			Title:         title,
+			Year:          year,
+			EpisodeNum:    ep.EpisodeNum,
+			EpisodeTitle:  ep.Title,
+			Count:         stats.Count,
+			MaxTimeSec:    stats.MaxTime,
+			Cover:         stats.Cover,
+			PeakShare:     stats.PeakShare,
+			Confidence:    200,
+			OffsetSec:     offsetSec,
+		},
+		Items: cleaned,
+	}, nil
+}
+
+func manualSearchTypeAllowed(wantType, candType string) bool {
+	if wantType == "" || candType == "" || candType == wantType {
+		return true
+	}
+	if wantType == "tv" {
+		return candType == "anime" || candType == "variety"
+	}
+	return false
+}
+
+func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
-		switch t := v.(type) {
-		case string:
-			if strings.TrimSpace(t) != "" {
-				return strings.TrimSpace(t)
-			}
+		if s := strings.TrimSpace(v); s != "" {
+			return s
 		}
 	}
 	return ""
-}
-
-func jsonInt(vals ...any) int64 {
-	for _, v := range vals {
-		switch t := v.(type) {
-		case float64:
-			if t != 0 {
-				return int64(t)
-			}
-		case json.Number:
-			if n, err := t.Int64(); err == nil && n != 0 {
-				return n
-			}
-		case string:
-			if n, err := strconv.ParseInt(strings.TrimSpace(t), 10, 64); err == nil && n != 0 {
-				return n
-			}
-		case int:
-			if t != 0 {
-				return int64(t)
-			}
-		case int64:
-			if t != 0 {
-				return t
-			}
-		}
-	}
-	return 0
-}
-
-func jsonFloat(vals ...any) float64 {
-	for _, v := range vals {
-		switch t := v.(type) {
-		case float64:
-			return t
-		case json.Number:
-			if n, err := t.Float64(); err == nil {
-				return n
-			}
-		case string:
-			if n, err := strconv.ParseFloat(strings.TrimSpace(t), 64); err == nil {
-				return n
-			}
-		}
-	}
-	return 0
-}
-
-func maskSecret(v string) string {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return ""
-	}
-	if len(v) <= 4 {
-		return "已配置"
-	}
-	return v[:2] + strings.Repeat("*", min(8, len(v)-4)) + v[len(v)-2:]
 }

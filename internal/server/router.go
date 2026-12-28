@@ -143,7 +143,11 @@ func NewRouter(h *Handler) http.Handler {
 				guest.Get("/subtitles/cached", h.listCachedSubtitles)
 				guest.Get("/subtitles/cached/{id}/content", h.getCachedSubtitleContent)
 
-				// 弹幕：地址只在网页管理端配置，播放端一律走月映代理拿 JSON。
+				// 现有播放器与新版客户端共用内置弹幕引擎。
+				guest.Get("/danmaku/prefs", h.getDanmakuPrefs)
+				guest.Get("/danmaku/match", h.matchDanmaku)
+				guest.Get("/danmaku/search", h.searchDanmaku)
+				guest.Get("/danmaku/episodes", h.listDanmakuEpisodes)
 				guest.Get("/danmaku/status", h.danmakuStatus)
 				guest.Post("/danmaku/load", h.loadDanmaku)
 			})
@@ -196,6 +200,9 @@ func NewRouter(h *Handler) http.Handler {
 			usr.Post("/search/history", h.upsertSearchHistory)
 			usr.Delete("/search/history", h.deleteSearchHistory)
 
+			usr.Put("/danmaku/prefs", h.updateDanmakuPrefs)
+			usr.Post("/danmaku/bind", h.bindDanmaku)
+			usr.Delete("/danmaku/bind", h.unbindDanmaku)
 			usr.Get("/skipmarks", h.getSkipMarks)
 			usr.Put("/skipmarks", h.upsertSkipMarks)
 			usr.Get("/subtitle-binding", h.getSubtitleBinding)
@@ -226,7 +233,6 @@ func NewRouter(h *Handler) http.Handler {
 			adm.Post("/settings/fnos/sync-cookie", h.syncFnosCookie)
 			adm.Post("/settings/tmdb/test", h.testTMDB)
 			adm.Post("/settings/proxy/test", h.testProxy)
-			adm.Post("/settings/danmaku/test", h.testDanmakuConnection)
 			adm.Get("/settings/update/check", h.checkSystemUpdate)
 			adm.Post("/settings/update/probe", h.probeUpdateNodes)
 			adm.Post("/settings/update/apply", h.applySystemUpdate)

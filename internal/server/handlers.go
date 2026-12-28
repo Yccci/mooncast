@@ -129,7 +129,7 @@ func NewHandler(
 		lifecycle:    lc,
 		tracker:      tr,
 		subtitle:     sub,
-		danmaku:      danmaku.NewService(db, log),
+		danmaku:      danmaku.NewService(dataDir, log),
 		logMgr:       logMgr,
 		log:          log,
 		loginLimiter: newLoginRateLimiter(),
@@ -261,45 +261,6 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 		"version": updater.Version,
 		"commit":  updater.Commit,
 	})
-}
-
-func (h *Handler) danmakuStatus(w http.ResponseWriter, r *http.Request) {
-	if h.danmaku == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "configured": false})
-		return
-	}
-	writeJSON(w, http.StatusOK, h.danmaku.Status(r.Context()))
-}
-
-func (h *Handler) testDanmakuConnection(w http.ResponseWriter, r *http.Request) {
-	if h.danmaku == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "internal", "弹幕服务未初始化")
-		return
-	}
-	var body struct {
-		Base  string `json:"base"`
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
-		return
-	}
-	result := h.danmaku.TestConnection(r.Context(), body.Base, body.Token)
-	writeJSON(w, http.StatusOK, result)
-}
-
-func (h *Handler) loadDanmaku(w http.ResponseWriter, r *http.Request) {
-	if h.danmaku == nil {
-		writeJSON(w, http.StatusOK, danmaku.LoadResult{Comments: []danmaku.Comment{}})
-		return
-	}
-	var body danmaku.LoadRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
-		return
-	}
-	ctx := logger.WithRequestActor(r.Context(), actorOf(r), clientIPOf(r))
-	writeJSON(w, http.StatusOK, h.danmaku.Load(ctx, body))
 }
 
 func (h *Handler) isRequireLogin(ctx context.Context) bool {
@@ -3068,9 +3029,6 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"pansou_channels":        channels,
 		"pansou_channels_count":  len(channels),
 		"danmu_enabled":          all["danmu_enabled"] != "0",
-		"danmu_api_base":         strings.TrimSpace(all["danmu_api_base"]),
-		"has_danmu_token":        strings.TrimSpace(all["danmu_api_token"]) != "",
-		"danmu_token_preview":    maskDanmuToken(all["danmu_api_token"]),
 	})
 }
 
@@ -3085,17 +3043,6 @@ func settingStringSlice(raw string) []string {
 		return []string{}
 	}
 	return out
-}
-
-func maskDanmuToken(v string) string {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return ""
-	}
-	if len(v) <= 4 {
-		return "已配置"
-	}
-	return v[:2] + strings.Repeat("*", min(8, len(v)-4)) + v[len(v)-2:]
 }
 
 func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
@@ -3134,8 +3081,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		HistoryCleanupInterval *string `json:"history_cleanup_interval_minutes"`
 		DanmuEnabled         *bool     `json:"danmu_enabled"`
 		ProxyFallbackEnabled *bool     `json:"proxy_fallback_enabled"`
-		DanmuAPIBase         *string   `json:"danmu_api_base"`
-		DanmuAPIToken        *string   `json:"danmu_api_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
@@ -3345,16 +3290,6 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			kv["proxy_fallback_enabled"] = "1"
 		} else {
 			kv["proxy_fallback_enabled"] = "0"
-		}
-	}
-	if body.DanmuAPIBase != nil {
-		base := strings.TrimRight(strings.TrimSpace(*body.DanmuAPIBase), "/")
-		kv["danmu_api_base"] = base
-	}
-	if body.DanmuAPIToken != nil {
-		tok := strings.TrimSpace(*body.DanmuAPIToken)
-		if tok != "" {
-			kv["danmu_api_token"] = tok
 		}
 	}
 	wasRequireLogin := h.isRequireLogin(r.Context())

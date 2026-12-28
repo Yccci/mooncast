@@ -593,8 +593,7 @@ impl MoonCastApiClient {
         })
     }
 
-    /// Overlay comments come from MoonCast. The danmu_api URL is configured only
-    /// on the web admin; this player never fetches ASS.
+    /// MoonCast normalizes comments from its built-in providers.
     pub async fn load_danmaku(
         &self,
         title: &str,
