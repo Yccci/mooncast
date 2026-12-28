@@ -85,10 +85,16 @@ func (l *loginRateLimiter) RecordAccountFailure(username string, now time.Time) 
 }
 
 func recordAttemptFailure(m map[string]*loginAttemptState, key string, now time.Time, window time.Duration, maxFailures int, lockout time.Duration) {
-	if len(m) >= loginMaxTracked {
-		evictAttemptsLocked(m, now, window)
-	}
 	st, ok := m[key]
+	if !ok && len(m) >= loginMaxTracked {
+		evictAttemptsLocked(m, now, window)
+		if len(m) >= loginMaxTracked {
+			for k, candidate := range m {
+				if !now.Before(candidate.lockedUntil) { delete(m, k); break }
+			}
+			if len(m) >= loginMaxTracked { return }
+		}
+	}
 	if !ok {
 		st = &loginAttemptState{}
 		m[key] = st

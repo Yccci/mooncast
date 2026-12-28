@@ -343,6 +343,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
 		return
 	}
+	if len(body.Username) > 512 {
+		writeJSONError(w, http.StatusBadRequest, "validation", "用户名过长")
+		return
+	}
 	if h.loginLimiter != nil {
 		if locked, wait := h.loginLimiter.IsAccountLocked(body.Username, time.Now()); locked {
 			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))

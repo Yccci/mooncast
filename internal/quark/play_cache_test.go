@@ -32,3 +32,23 @@ func TestPlaybackCacheRefreshAndIsolation(t *testing.T) {
 		t.Fatal("cancelled request returned cached data")
 	}
 }
+
+func TestPlaybackCacheDoesNotRetainFailure(t *testing.T) {
+	var cache playCache[int]
+	ctx := context.Background()
+	_, err := cache.get(ctx, "item", func(context.Context) (int, error) {
+		return 0, errors.New("temporary")
+	})
+	if err == nil { t.Fatal("missing error") }
+	value, err := cache.get(ctx, "item", func(context.Context) (int, error) { return 7, nil })
+	if err != nil || value != 7 { t.Fatal("failed fetch blocked recovery") }
+}
+
+func TestPlaybackCooldown(t *testing.T) {
+	var gate cooldown
+	if gate.IsOpen() { t.Fatal("new gate is open") }
+	gate.trip()
+	if !gate.IsOpen() { t.Fatal("gate did not open") }
+	if IsRateLimitOrBanError(errors.New("file 42900 missing")) { t.Fatal("file id treated as rate limit") }
+	if !IsRateLimitOrBanError(errors.New("夸克 HTTP 429")) { t.Fatal("rate limit missed") }
+}

@@ -390,6 +390,11 @@ func (c *Client) apiRequestTo(ctx context.Context, apiBase, method, path string,
 	if err := json.Unmarshal(data, &env); err != nil {
 		return nil, domain.Errorf(domain.CodeDriverError, "夸克返回非 JSON 内容: %s", httpx.Truncate(data, 300))
 	}
+	if env.Status == http.StatusTooManyRequests || env.Code == http.StatusTooManyRequests ||
+		((env.Status >= 400 || env.Code != 0) && rateLimitedMessage(env.Message)) {
+		c.gate.trip()
+		return nil, domain.Errorf(domain.CodeDriverError, "夸克 HTTP 429，稍后重试")
+	}
 	if env.Status >= 400 || env.Code != 0 {
 		msg := strings.TrimSpace(env.Message)
 		if msg == "" {

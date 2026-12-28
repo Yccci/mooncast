@@ -35,7 +35,11 @@ func (g *cooldown) trip() {
 func IsRateLimitOrBanError(err error) bool {
 	if err == nil { return false }
 	s := err.Error()
-	return strings.Contains(s, "429") || strings.Contains(s, "请求过于频繁") || strings.Contains(s, "访问频繁")
+	return strings.Contains(s, "HTTP 429") || rateLimitedMessage(s)
+}
+
+func rateLimitedMessage(s string) bool {
+	return strings.Contains(s, "请求过于频繁") || strings.Contains(s, "访问频繁")
 }
 
 type refreshPlaybackKey struct{}

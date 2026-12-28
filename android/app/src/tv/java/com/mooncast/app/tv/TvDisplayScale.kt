@@ -23,13 +23,13 @@ object TvDisplayScale {
         val cfg = Configuration(base.resources.configuration)
         var changed = false
 
-        val sw = minPx / dm.density
-        if (sw < MIN_SW_DP) {
-            val targetDpi = (minPx * 160f / MIN_SW_DP).roundToInt().coerceAtLeast(120)
-            if (targetDpi < dm.densityDpi) {
-                cfg.densityDpi = targetDpi
-                changed = true
-            }
+        val targetDpi = targetDensityDpi(minPx, dm.densityDpi, dm.density)
+        if (targetDpi < dm.densityDpi) {
+            cfg.densityDpi = targetDpi
+            cfg.screenWidthDp = (dm.widthPixels * 160f / targetDpi).roundToInt()
+            cfg.screenHeightDp = (dm.heightPixels * 160f / targetDpi).roundToInt()
+            cfg.smallestScreenWidthDp = minOf(cfg.screenWidthDp, cfg.screenHeightDp)
+            changed = true
         }
         if (cfg.fontScale > 1.0f) {
             cfg.fontScale = 1.0f
@@ -39,7 +39,7 @@ object TvDisplayScale {
     }
 
     /** 纯函数，便于单测：给定屏幕短边像素与当前 density，返回应使用的 densityDpi（不需要调整时返回原值）。 */
-    fun targetDensityDpi(minPx: Int, currentDensityDpi: Int, density: Float, fontScale: Float): Int {
+    fun targetDensityDpi(minPx: Int, currentDensityDpi: Int, density: Float): Int {
         if (minPx <= 0 || density <= 0f) return currentDensityDpi
         if (minPx / density < MIN_SW_DP) {
             val target = (minPx * 160f / MIN_SW_DP).roundToInt().coerceAtLeast(120)

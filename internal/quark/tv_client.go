@@ -203,7 +203,11 @@ func (c *TVClient) doOnce(ctx context.Context, method, pathname string, extra ur
 		return c.doOnce(ctx, method, pathname, extra, out, true)
 	}
 
-	if resp.StatusCode == http.StatusTooManyRequests { c.gate.trip() }
+	if resp.StatusCode == http.StatusTooManyRequests || env.Status == http.StatusTooManyRequests ||
+		env.Errno == http.StatusTooManyRequests || rateLimitedMessage(env.ErrorInfo) {
+		c.gate.trip()
+		return nil, domain.Errorf(domain.CodeDriverError, "夸克 TV HTTP 429，稍后重试")
+	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		c.logError("夸克 TV 接口请求失败", method, pathname, resp.StatusCode, body)
 		msg := parseQuarkTVHTTPErrorMessage(body)

@@ -208,7 +208,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var danmakuResolvedFile = ""
     private var danmakuLoaded = false
     private var danmakuGeneration = 0L
-    private var danmakuStreamStarted = false
+    private var episodeStreamStarted = false
     private var danmakuNoticeIssued = false
     private var danmakuPendingNotice: String? = null
     private var playerStarted = false
@@ -246,7 +246,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             val overlay = danmakuOverlay ?: return
             val eng = engine
             if (eng != null) {
-                val playing = danmakuStreamStarted && eng.isPlaying()
+                val playing = episodeStreamStarted && eng.isPlaying()
                 if (playing && !danmakuNoticeIssued) {
                     danmakuPendingNotice?.let {
                         danmakuNoticeIssued = true
@@ -508,7 +508,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         created.listener = object : PlayerEngineListener {
             override fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
                 hudListener?.onPlaybackStateChanged(isPlaying, isBuffering)
-                bufferingMotion = isBuffering && danmakuStreamStarted && engine?.expectsProgress() == true
+                bufferingMotion = isBuffering && episodeStreamStarted && engine?.expectsProgress() == true
                 syncDanmakuTick()
                 scheduleSkip()
             }
@@ -617,6 +617,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
 
             override fun onPlaybackEnded() {
+                if (created !== engine || (BuildConfig.IS_TV && !episodeStreamStarted)) return
                 hudListener?.onPlaybackEnded()
                 playNextOrStay()
             }
@@ -675,6 +676,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             episodeList.clear()
             episodeList.addAll(rebuilt)
             calibrateEpisodeSelection(playInfo, currentIndex, isExplicitSwitch = false)
+            scheduleSkip()
         }
     }
 
@@ -1191,7 +1193,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 fileSize = playInfo?.fileSize ?: 0L
             )
             if (targetEngine != null) {
-                danmakuStreamStarted = true
+                episodeStreamStarted = true
                 syncDanmakuTick()
                 scheduleSkip()
                 if (resumeAfterQualityChoice) {
@@ -1660,7 +1662,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         danmakuJob?.cancel()
         danmakuJob = null
         danmakuLoaded = false
-        danmakuStreamStarted = false
+        episodeStreamStarted = false
         bufferingMotion = false
         sourceChoice?.cancel()
         danmakuNoticeIssued = false
@@ -1713,7 +1715,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }
             // Late arrivals join the current video clock, rather than replaying earlier comments.
             danmakuOverlay?.setPlayback(engine?.getCurrentPositionMs()?.div(1000.0) ?: 0.0,
-                !danmakuStreamStarted || engine?.isPlaying() != true ||
+                !episodeStreamStarted || engine?.isPlaying() != true ||
                     (!danmakuNoticeIssued && danmakuPendingNotice != null))
             danmakuOverlay?.setComments(items, alreadySorted = true)
             syncDanmakuTick()
@@ -1805,7 +1807,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     private fun scheduleSkip() {
         uiHandler.removeCallbacks(skipTick)
-        if (!BuildConfig.IS_TV || !playerStarted || !danmakuStreamStarted || !::launchArgs.isInitialized ||
+        if (!BuildConfig.IS_TV || !playerStarted || !episodeStreamStarted || !::launchArgs.isInitialized ||
             seriesKey.isBlank() || engine?.isPlaying() != true) return
         introMs = seriesPrefs.getLong("intro:$seriesKey", 0L)
         outroMs = seriesPrefs.getLong("outro:$seriesKey", 0L)
@@ -1817,7 +1819,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private val skipTick = object : Runnable {
         override fun run() {
             val player = engine ?: return
-            if (!playerStarted || !danmakuStreamStarted || !player.isPlaying()) return
+            if (!playerStarted || !episodeStreamStarted || !player.isPlaying()) return
             val duration = player.getDurationMs()
             val pos = player.getCurrentPositionMs()
             if (duration > 0 && pos > 0) {
@@ -1829,6 +1831,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 if (outroMs <= 0 || outroChecked || !hasNext() || player.isLooping()) return
                 if (pos >= duration - outroMs) {
                     outroChecked = true
+                    player.pause()
                     switchToEpisode(currentIndex + 1)
                     return
                 }
