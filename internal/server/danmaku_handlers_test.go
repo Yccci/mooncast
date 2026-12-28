@@ -119,12 +119,14 @@ func TestDanmakuLoadUsesLibrarySearchName(t *testing.T) {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			matchNames = append(matchNames, body.FileName)
+			title, episode := "流浪地球", "正片"
+			if body.FileName == "庆余年 第1集" { title, episode = "庆余年", "第1集" }
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"isMatched": true,
 				"matches": []map[string]any{{
 					"episodeId":    10001,
-					"animeTitle":   "hit",
-					"episodeTitle": "ep",
+					"animeTitle":   title,
+					"episodeTitle": episode,
 				}},
 			})
 			return
@@ -152,8 +154,8 @@ func TestDanmakuLoadUsesLibrarySearchName(t *testing.T) {
 	if len(matchNames) < 2 {
 		t.Fatalf("match names: %v", matchNames)
 	}
-	if matchNames[0] != "庆余年.S01E01" {
-		t.Fatalf("tv fileName = %q, want 庆余年.S01E01", matchNames[0])
+	if matchNames[0] != "庆余年 第1集" {
+		t.Fatalf("tv fileName = %q, want 庆余年 第1集", matchNames[0])
 	}
 	if matchNames[1] != "流浪地球" {
 		t.Fatalf("movie fileName = %q, want 流浪地球", matchNames[1])

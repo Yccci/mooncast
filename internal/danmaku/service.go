@@ -170,27 +170,36 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 
 	query := buildMatchFileName(title, fileName)
 	searchName := searchAnimeName(title, fileName)
-	_, episode := episodeFromNames(fileName, title)
+	identity := makeMatchIdentity(title, fileName)
+	episode := identity.episode
 	// Avoid raw endpoint URLs, tokens, and unbounded user-supplied log values.
 	safe := func(value string) string { return safeDanmakuLogText(value, token, base, prefix) }
-	log = log.With("title", safe(title), "file", safe(fileName), "episode", episode)
+	log = log.With("title", safe(title), "file", safe(fileName), "episode", episode, "season", identity.season, "part", identity.part, "edition", identity.special)
 	log.Info("开始匹配弹幕", "query", safe(query))
 
 	// One overall budget, shorter match/search stages, and a longer comment download.
 	ctx, cancel := context.WithTimeout(ctx, 85*time.Second)
 	defer cancel()
-	matchKey := cacheKey(prefix, query, searchName, strconv.Itoa(episode))
+	matchKey := cacheKey("identity-v2", prefix, query, searchName, strconv.Itoa(identity.season), strconv.Itoa(episode), identity.part, identity.special, identity.date, strconv.Itoa(identity.year))
 	matchStart := time.Now()
 	match, matchSource, err := s.matchCache.getWithSource(ctx, matchKey, 24*time.Second, 1024, 1<<20, func(work context.Context) (matchHit, int, bool, error) {
 		matchCtx, stop := context.WithTimeout(work, 12*time.Second)
-		hit, err := s.matchEpisode(matchCtx, prefix, query)
+		candidates, err := s.matchEpisode(matchCtx, prefix, query)
 		stop()
+		hit := chooseMatch(identity, candidates)
+		if len(candidates)>0 && hit.EpisodeID==0 {
+			log.Info("拒绝不一致或有歧义的弹幕匹配", "method", "filename", "candidates", len(candidates))
+		}
 		if hit.EpisodeID != 0 { hit.Method = "filename" }
 		if hit.EpisodeID == 0 && searchName != "" {
 			log.Info("文件名匹配未命中，尝试影视名称匹配", "search_name", safe(searchName), "elapsed_ms", time.Since(matchStart).Milliseconds())
 			searchCtx, stop := context.WithTimeout(work, 12*time.Second)
-			fallback, searchErr := s.searchEpisodes(searchCtx, prefix, searchName, episode)
+			fallbackCandidates, searchErr := s.searchEpisodes(searchCtx, prefix, searchName, episode)
 			stop()
+			fallback := chooseMatch(identity, fallbackCandidates)
+			if len(fallbackCandidates)>0 && fallback.EpisodeID==0 {
+				log.Info("拒绝不一致或有歧义的弹幕匹配", "method", "title_episode", "candidates", len(fallbackCandidates))
+			}
 			if searchErr == nil && fallback.EpisodeID != 0 {
 				hit, err = fallback, nil
 				hit.Method = "title_episode"
@@ -270,20 +279,20 @@ func matchRequestBody(fileName string) []byte {
 	return body
 }
 
-func (s *Service) matchEpisode(ctx context.Context, prefix, fileName string) (matchHit, error) {
+func (s *Service) matchEpisode(ctx context.Context, prefix, fileName string) ([]matchHit, error) {
 	var raw map[string]any
 	if err := s.doJSON(ctx, http.MethodPost, prefix+"/api/v2/match", matchRequestBody(fileName), &raw); err != nil {
-		return matchHit{}, err
+		return nil, err
 	}
-	return parseMatch(raw), nil
+	return parseMatchCandidates(raw), nil
 }
 
-func (s *Service) searchEpisodes(ctx context.Context, prefix, anime string, episode int) (matchHit, error) {
+func (s *Service) searchEpisodes(ctx context.Context, prefix, anime string, episode int) ([]matchHit, error) {
 	var raw map[string]any
 	if err := s.doJSON(ctx, http.MethodGet, searchEpisodesURL(prefix, anime, episode), nil, &raw); err != nil {
-		return matchHit{}, err
+		return nil, err
 	}
-	return parseMatch(raw), nil
+	return parseMatchCandidates(raw), nil
 }
 
 func (s *Service) fetchCommentsJSON(ctx context.Context, prefix string, episodeID int64) ([]Comment, error) {
@@ -463,58 +472,30 @@ func apiPrefix(base, token string) (string, error) {
 }
 
 func parseMatch(raw map[string]any) matchHit {
-	if id, title, ep := matchFromList(raw["matches"]); id != 0 {
-		return matchHit{EpisodeID: id, AnimeTitle: title, EpisodeTitle: ep}
-	}
-	if id, title, ep := matchFromList(raw["animes"]); id != 0 {
-		return matchHit{EpisodeID: id, AnimeTitle: title, EpisodeTitle: ep}
-	}
-	if m, ok := raw["match"].(map[string]any); ok {
-		return matchHit{
-			EpisodeID:    jsonInt(m["episodeId"], m["episode_id"]),
-			AnimeTitle:   jsonString(m["animeTitle"], m["anime_title"]),
-			EpisodeTitle: jsonString(m["episodeTitle"], m["episode_title"]),
-		}
-	}
-	id := jsonInt(raw["episodeId"], raw["episode_id"])
-	if id == 0 {
-		return matchHit{}
-	}
-	return matchHit{
-		EpisodeID:    id,
-		AnimeTitle:   jsonString(raw["animeTitle"], raw["anime_title"]),
-		EpisodeTitle: jsonString(raw["episodeTitle"], raw["episode_title"]),
-	}
+	candidates := parseMatchCandidates(raw)
+	if len(candidates)>0 {return candidates[0]}
+	return matchHit{}
 }
 
-func matchFromList(v any) (id int64, anime, episode string) {
-	switch list := v.(type) {
-	case []any:
-		for _, item := range list {
-			m, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			id = jsonInt(m["episodeId"], m["episode_id"])
-			if id == 0 {
-				if animes, ok := m["episodes"].([]any); ok {
-					for _, ep := range animes {
-						em, ok := ep.(map[string]any)
-						if !ok {
-							continue
-						}
-						id = jsonInt(em["episodeId"], em["episode_id"])
-						if id != 0 {
-							return id, jsonString(m["animeTitle"], m["anime_title"]), jsonString(em["episodeTitle"], em["episode_title"])
-						}
-					}
-				}
-				continue
-			}
-			return id, jsonString(m["animeTitle"], m["anime_title"]), jsonString(m["episodeTitle"], m["episode_title"])
+// Keep all episode candidates, including nested search/episodes results.
+func parseMatchCandidates(raw map[string]any) []matchHit {
+	var out []matchHit
+	var collect func(map[string]any,string)
+	collect=func(m map[string]any,parent string) {
+		title:=jsonString(m["animeTitle"],m["anime_title"])
+		if title=="" {title=parent}
+		if id:=jsonInt(m["episodeId"],m["episode_id"]);id>0 {
+			out=append(out,matchHit{EpisodeID:id,AnimeTitle:title,EpisodeTitle:jsonString(m["episodeTitle"],m["episode_title"])})
 		}
+		for _, key:=range []string{"matches","animes","episodes"} {
+			if arr,ok:=m[key].([]any);ok {
+				for _, item:=range arr {if child,ok:=item.(map[string]any);ok {collect(child,title)}}
+			}
+		}
+		if child,ok:=m["match"].(map[string]any);ok {collect(child,title)}
 	}
-	return 0, "", ""
+	collect(raw,"")
+	return out
 }
 
 func parseComments(raw map[string]any) []Comment {

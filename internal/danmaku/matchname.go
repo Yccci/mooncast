@@ -17,22 +17,27 @@ var (
 )
 
 // buildMatchFileName turns the library/search title plus a disk filename into
-// the dandanplay fileNameOnly query. TV uses 剧名.SxxExx; movies use the search
-// title. Synthesized names have no video extension.
+// the dandanplay fileNameOnly query. Known TV seasons use 剧名.SxxExx;
+// unknown seasons are not invented; variety shows preserve their installment
+// and segment. Synthesized names have no video extension.
 func buildMatchFileName(title, fileName string) string {
 	title = strings.TrimSpace(title)
 	fileName = strings.TrimSpace(fileName)
-	search := searchTitleFrom(title, fileName)
-	season, ep := episodeFromNames(fileName, title)
-
-	if search != "" && (isWeakFileName(fileName) || !containsFold(fileName, search)) {
-		if ep > 0 {
-			if season < 1 {
-				season = 1
-			}
-			return fmt.Sprintf("%s.S%02dE%02d", search, season, ep)
+	id := makeMatchIdentity(title, fileName)
+	search := id.name
+	if search != "" {
+		if id.variety || id.part != "" || id.special != "" {
+			return id.queryName()
 		}
-		return search
+		if id.episode > 0 && (isWeakFileName(fileName) || !containsFold(fileName, search) || (id.season > 0 && explicitSeason(fileName) != id.season)) {
+			if id.season > 0 {
+				return fmt.Sprintf("%s.S%02dE%02d", search, id.season, id.episode)
+			}
+			return fmt.Sprintf("%s 第%d集", search, id.episode)
+		}
+		if isWeakFileName(fileName) || !containsFold(fileName, search) {
+			return search
+		}
 	}
 	if fileName != "" {
 		return fileName
@@ -44,8 +49,10 @@ func buildMatchFileName(title, fileName string) string {
 }
 
 func searchAnimeName(title, fileName string) string {
-	if search := searchTitleFrom(title, fileName); search != "" {
-		return search
+	id := makeMatchIdentity(title, fileName)
+	if id.name != "" {
+		if id.season > 0 { return id.name + " " + seasonLabel(id.season) }
+		return id.name
 	}
 	return strings.TrimSpace(title)
 }
@@ -57,7 +64,14 @@ func searchTitleFrom(title, fileName string) string {
 	if fileName != "" && !isWeakFileName(fileName) {
 		hints = []string{fileName}
 	}
-	search, _ := scraper.ExtractTitleAndYear(title, hints)
+	// Season identifiers are captured independently; don't let the title
+	// normalizer retain or interpret them as sequel numbers.
+	titleHint := strings.TrimSpace(cnSeasonRe.ReplaceAllString(title, " "))
+	search, _ := scraper.ExtractTitleAndYear(titleHint, hints)
+	// A movie sequel number is identity, not an episode or season.
+	if sequelTitleRe.MatchString(title) && explicitSeason(title) == 0 && explicitEpisode(title) == 0 {
+		search = title
+	}
 	search = strings.TrimSpace(search)
 	if search == "" || isWeakFileName(search) {
 		return ""
@@ -66,15 +80,12 @@ func searchTitleFrom(title, fileName string) string {
 }
 
 func episodeFromNames(fileName, title string) (season, episode int) {
-	season, episode = scraper.ParseEpisodeNumbers(fileName)
-	if episode == 0 {
-		season, episode = scraper.ParseEpisodeNumbers(title)
-	}
-	if episode == 0 {
-		if n := episodeOnlyNumber(fileName); n > 0 {
-			return 1, n
-		}
-	}
+	season = explicitSeason(fileName)
+	if season == 0 { season = explicitSeason(title) }
+	episode = explicitEpisode(fileName)
+	if episode == 0 { episode = episodeOnlyNumber(fileName) }
+	if episode == 0 { _, episode = scraper.ParseEpisodeNumbers(fileName) }
+	if episode == 0 { episode = explicitEpisode(title) }
 	return season, episode
 }
 

@@ -141,9 +141,9 @@ func TestBuildMatchFileName(t *testing.T) {
 	tests := []struct {
 		title, file, want string
 	}{
-		{"庆余年", "01.mkv", "庆余年.S01E01"},
-		{"庆余年", "E01.mkv", "庆余年.S01E01"},
-		{"庆余年", "第12集.mkv", "庆余年.S01E12"},
+		{"庆余年", "01.mkv", "庆余年 第1集"},
+		{"庆余年", "E01.mkv", "庆余年 第1集"},
+		{"庆余年", "第12集.mkv", "庆余年 第12集"},
 		{"庆余年", "庆余年.S01E01.mkv", "庆余年.S01E01.mkv"},
 		{"流浪地球 豆瓣评分：7.9 蓝光珍藏版", "4K.mkv", "流浪地球"},
 		{"流浪地球", "流浪地球.2019.1080p.mkv", "流浪地球.2019.1080p.mkv"},
@@ -169,13 +169,15 @@ func TestLoadUsesTVAndMovieSearchNames(t *testing.T) {
 			mu.Lock()
 			matchNames = append(matchNames, body.FileName)
 			mu.Unlock()
-			if body.FileName == "庆余年.S01E01" || body.FileName == "流浪地球" {
+			if body.FileName == "庆余年 第1集" || body.FileName == "流浪地球" {
+				title, ep := "流浪地球", "正片"
+				if body.FileName == "庆余年 第1集" {title,ep="庆余年","第1集"}
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"isMatched": true,
 					"matches": []map[string]any{{
 						"episodeId":    10001,
-						"animeTitle":   "hit",
-						"episodeTitle": "ep",
+						"animeTitle":   title,
+						"episodeTitle": ep,
 					}},
 				})
 				return
@@ -220,8 +222,8 @@ func TestLoadUsesTVAndMovieSearchNames(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if !containsExact(matchNames, "庆余年.S01E01") {
-		t.Fatalf("tv match used %q, want 庆余年.S01E01", matchNames)
+	if !containsExact(matchNames, "庆余年 第1集") {
+		t.Fatalf("tv match used %q, want 庆余年 第1集", matchNames)
 	}
 	if containsExact(matchNames, "01.mkv") {
 		t.Fatalf("must not match on raw 01.mkv: %v", matchNames)
@@ -351,7 +353,7 @@ func TestDanmakuIgnoresGlobalSearchProxy(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v2/match":
 			matches.Add(1)
-			_, _ = io.WriteString(w, `{"success":true,"isMatched":true,"matches":[{"episodeId":23,"animeTitle":"测试","episodeTitle":"第23集"}]}`)
+			_, _ = io.WriteString(w, `{"success":true,"isMatched":true,"matches":[{"episodeId":23,"animeTitle":"测试 第一季","episodeTitle":"第23集"}]}`)
 		case "/api/v2/comment/23":
 			comments.Add(1)
 			_, _ = io.WriteString(w, `{"comments":[{"p":"1,1,16777215","m":"直连成功"}]}`)
@@ -406,7 +408,7 @@ func TestLoadKeepsWholeEpisode(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v2/match":
-			_, _ = io.WriteString(w, `{"matches":[{"episodeId":23}]}`)
+			_, _ = io.WriteString(w, `{"matches":[{"episodeId":23,"animeTitle":"测试 第一季","episodeTitle":"第23集"}]}`)
 		case "/api/v2/comment/23":
 			items := make([]map[string]any, 10001)
 			for i := range items {
@@ -460,4 +462,64 @@ func TestLoadRuntimeLogsAndCacheSources(t *testing.T) {
 		if strings.Contains(output,secret){t.Fatalf("secret leaked: %s",secret)}
 	}
 	if strings.Count(output,"开始拉取弹幕 JSON")!=1 {t.Fatalf("expected one upstream download: %s",output)}
+}
+
+
+func TestVarietyMatchRejectsWrongSeasonAndEpisode(t *testing.T) {
+	ctx:=context.Background()
+	db:=openTestDB(t)
+	var matches,downloads atomic.Int32
+	upstream:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		switch r.URL.Path {
+		case "/api/v2/match":
+			matches.Add(1)
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["fileName"]!="现在就出发 第四季 第7期上" {t.Errorf("query=%v",body["fileName"])}
+			_,_=io.WriteString(w,`{"matches":[{"episodeId":11410,"animeTitle":"现在就出发 第一季(2023)【综艺】from tencent","episodeTitle":"【qq】 第3期上：沈腾携显眼包开启水上大作战"}]}`)
+		case "/api/v2/search/episodes":
+			if r.URL.Query().Get("anime")!="现在就出发 第四季" {t.Errorf("anime=%s",r.URL.Query().Get("anime"))}
+			_,_=io.WriteString(w,`{"animes":[{"animeTitle":"现在就出发 第四季(2026)【综艺】from tencent","episodes":[{"episodeId":41,"episodeTitle":"第7期下"},{"episodeId":42,"episodeTitle":"第7期上：泰国限定皮肤上线"},{"episodeId":43,"episodeTitle":"第3期上"}]}]}`)
+		case "/api/v2/comment/42":
+			downloads.Add(1)
+			_,_=io.WriteString(w,`{"comments":[{"p":"1,1,16777215","m":"correct"}]}`)
+		default: t.Errorf("unexpected request %s",r.URL.Path);http.NotFound(w,r)
+		}
+	}))
+	defer upstream.Close()
+	if err:=db.SetSettingsBatch(ctx,map[string]string{settingEnabled:"1",settingBase:upstream.URL});err!=nil{t.Fatal(err)}
+	svc:=NewService(db,slog.Default())
+	req:=LoadRequest{Title:"现在就出发 第四季",FileName:"2026.11.21.第7期上：泰国限定皮肤上线，沈腾变沈公公？.mkv"}
+	for i:=0;i<2;i++ {
+		res:=svc.Load(ctx,req)
+		if !res.Matched||res.EpisodeID!=42||res.Count!=1 {t.Fatalf("load=%+v",res)}
+	}
+	if matches.Load()!=1||downloads.Load()!=1 {t.Fatal("validated result not cached")}
+}
+
+
+func TestRejectedDanmakuMatchNeverDownloadsOrCaches(t *testing.T) {
+	ctx:=context.Background()
+	db:=openTestDB(t)
+	var attempts atomic.Int32
+	upstream:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		switch r.URL.Path {
+		case "/api/v2/match":
+			attempts.Add(1)
+			_,_=io.WriteString(w,`{"matches":[{"episodeId":11410,"animeTitle":"现在就出发 第一季","episodeTitle":"第3期上"}]}`)
+		case "/api/v2/search/episodes":
+			_,_=io.WriteString(w,`{"animes":[{"animeTitle":"现在就出发 第四季","episodes":[{"episodeId":44,"episodeTitle":"第7期下"}]}]}`)
+		default:
+			t.Errorf("rejected candidate requested: %s",r.URL.Path)
+			http.NotFound(w,r)
+		}
+	}))
+	defer upstream.Close()
+	if err:=db.SetSettingsBatch(ctx,map[string]string{settingEnabled:"1",settingBase:upstream.URL});err!=nil{t.Fatal(err)}
+	svc:=NewService(db,slog.Default())
+	for i:=0;i<2;i++ {
+		res:=svc.Load(ctx,LoadRequest{Title:"现在就出发 第四季",FileName:"第7期上.mkv"})
+		if res.Matched||res.Count!=0||res.Message!="未匹配到弹幕" {t.Fatalf("unexpected result %+v",res)}
+	}
+	if attempts.Load()!=2 {t.Fatal("rejected match was cached")}
 }
