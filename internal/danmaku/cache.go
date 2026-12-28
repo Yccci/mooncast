@@ -84,13 +84,26 @@ func (c *flightCache[T]) store(key string, value T, size, maxEntries, maxBytes i
 // A cancelled caller stops waiting immediately, but a shared in-flight fetch
 // can complete and warm the cache for other callers. Both time and concurrent
 // distinct upstream operations are bounded, even if clients disconnect.
+type flightValue[T any] struct {
+	value T
+	source string
+}
+
 func (c *flightCache[T]) get(ctx context.Context, key string, timeout time.Duration, maxEntries, maxBytes int,
 	load func(context.Context) (T, int, bool, error)) (T, error) {
+	value, _, err := c.getWithSource(ctx, key, timeout, maxEntries, maxBytes, load)
+	return value, err
+}
+
+// Source describes how the successful result was obtained, without guessing
+// from a separate cache lookup that could race with an in-flight fetch.
+func (c *flightCache[T]) getWithSource(ctx context.Context, key string, timeout time.Duration, maxEntries, maxBytes int,
+	load func(context.Context) (T, int, bool, error)) (T, string, error) {
 	var zero T
-	if err := ctx.Err(); err != nil { return zero, err }
-	if value, ok := c.lookup(key); ok { return value, nil }
+	if err := ctx.Err(); err != nil { return zero, "", err }
+	if value, ok := c.lookup(key); ok { return value, "cache", nil }
 	ch := c.group.DoChan(key, func() (any, error) {
-		if value, ok := c.lookup(key); ok { return value, nil }
+		if value, ok := c.lookup(key); ok { return flightValue[T]{value, "cache"}, nil }
 		c.mu.Lock()
 		if c.active >= 8 {
 			c.mu.Unlock()
@@ -103,13 +116,16 @@ func (c *flightCache[T]) get(ctx context.Context, key string, timeout time.Durat
 		defer cancel()
 		value, size, cacheable, err := load(work)
 		if err == nil && cacheable { c.store(key, value, size, maxEntries, maxBytes) }
-		return value, err
+		return flightValue[T]{value, "upstream"}, err
 	})
 	select {
 	case <-ctx.Done():
-		return zero, ctx.Err()
+		return zero, "", ctx.Err()
 	case result := <-ch:
-		if result.Err != nil { return zero, result.Err }
-		return result.Val.(T), nil
+		if result.Err != nil { return zero, "", result.Err }
+		v := result.Val.(flightValue[T])
+		source := v.source
+		if source == "upstream" && result.Shared { source = "shared" }
+		return v.value, source, nil
 	}
 }

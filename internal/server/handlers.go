@@ -298,7 +298,8 @@ func (h *Handler) loadDanmaku(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.danmaku.Load(r.Context(), body))
+	ctx := logger.WithRequestActor(r.Context(), actorOf(r), clientIPOf(r))
+	writeJSON(w, http.StatusOK, h.danmaku.Load(ctx, body))
 }
 
 func (h *Handler) isRequireLogin(ctx context.Context) bool {

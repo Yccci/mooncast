@@ -18,6 +18,7 @@ import (
 
 	"mooncast/internal/database"
 	"mooncast/internal/httpx"
+	"mooncast/internal/logger"
 )
 
 const (
@@ -122,8 +123,14 @@ func (s *Service) AdminStatus(ctx context.Context) Status {
 
 func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	empty := LoadResult{Comments: []Comment{}}
+	user, ip := logger.RequestActorFromContext(ctx)
+	if user == "" { user = "system" }
+	if ip == "" { ip = "local" }
+	log := s.log.With("module", "弹幕服务", "user", user, "ip", ip)
+	started := time.Now()
 	all, err := s.db.GetAllSettings(ctx)
 	if err != nil {
+		logLoadError(log, "读取弹幕配置失败", err)
 		empty.Message = "读取弹幕配置失败"
 		return empty
 	}
@@ -132,10 +139,12 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	if all[settingEnabled] == "0" {
 		empty.Configured = base != ""
 		empty.Message = "弹幕已关闭"
+		log.Debug("跳过弹幕匹配", "reason", "disabled")
 		return empty
 	}
 	if base == "" {
 		empty.Message = "未配置弹幕 API 地址"
+		log.Debug("跳过弹幕匹配", "reason", "unconfigured")
 		return empty
 	}
 	empty.Enabled = true
@@ -148,11 +157,13 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	}
 	if fileName == "" && title == "" {
 		empty.Message = "缺少影片或文件名，无法匹配弹幕"
+		log.Info("跳过弹幕匹配", "reason", "missing_title")
 		return empty
 	}
 
 	prefix, err := apiPrefix(base, token)
 	if err != nil {
+		log.Warn("弹幕 API 配置无效")
 		empty.Message = err.Error()
 		return empty
 	}
@@ -160,39 +171,54 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 	query := buildMatchFileName(title, fileName)
 	searchName := searchAnimeName(title, fileName)
 	_, episode := episodeFromNames(fileName, title)
+	// Avoid raw endpoint URLs, tokens, and unbounded user-supplied log values.
+	safe := func(value string) string { return safeDanmakuLogText(value, token, base, prefix) }
+	log = log.With("title", safe(title), "file", safe(fileName), "episode", episode)
+	log.Info("开始匹配弹幕", "query", safe(query))
 
 	// One overall budget, shorter match/search stages, and a longer comment download.
 	ctx, cancel := context.WithTimeout(ctx, 85*time.Second)
 	defer cancel()
 	matchKey := cacheKey(prefix, query, searchName, strconv.Itoa(episode))
-	match, err := s.matchCache.get(ctx, matchKey, 24*time.Second, 1024, 1<<20, func(work context.Context) (matchHit, int, bool, error) {
+	matchStart := time.Now()
+	match, matchSource, err := s.matchCache.getWithSource(ctx, matchKey, 24*time.Second, 1024, 1<<20, func(work context.Context) (matchHit, int, bool, error) {
 		matchCtx, stop := context.WithTimeout(work, 12*time.Second)
 		hit, err := s.matchEpisode(matchCtx, prefix, query)
 		stop()
+		if hit.EpisodeID != 0 { hit.Method = "filename" }
 		if hit.EpisodeID == 0 && searchName != "" {
+			log.Info("文件名匹配未命中，尝试影视名称匹配", "search_name", safe(searchName), "elapsed_ms", time.Since(matchStart).Milliseconds())
 			searchCtx, stop := context.WithTimeout(work, 12*time.Second)
 			fallback, searchErr := s.searchEpisodes(searchCtx, prefix, searchName, episode)
 			stop()
 			if searchErr == nil && fallback.EpisodeID != 0 {
 				hit, err = fallback, nil
+				hit.Method = "title_episode"
 			} else if err == nil {
 				err = searchErr
 			}
 		}
 		return hit, 128 + len(hit.AnimeTitle) + len(hit.EpisodeTitle), hit.EpisodeID != 0, err
 	})
+	matchMS := time.Since(matchStart).Milliseconds()
 	if err != nil {
-		s.logLoadError("弹幕匹配失败", err)
+		logLoadError(log, "弹幕匹配失败", err, "match_ms", matchMS)
 		empty.Message = "弹幕匹配失败"
 		return empty
 	}
 	if match.EpisodeID == 0 {
+		log.Info("未匹配到弹幕", "match_source", matchSource, "match_ms", matchMS, "elapsed_ms", time.Since(started).Milliseconds())
 		empty.Message = "未匹配到弹幕"
 		return empty
 	}
 
-	comments, err := s.commentCache.get(ctx, cacheKey(prefix, strconv.FormatInt(match.EpisodeID, 10)), 60*time.Second, 128, 64<<20,
+	log = log.With("episode_id", match.EpisodeID)
+	log.Info("弹幕匹配成功", "match_method", match.Method, "match_source", matchSource,
+		"anime_title", safe(match.AnimeTitle), "episode_title", safe(match.EpisodeTitle), "match_ms", matchMS)
+	downloadStart := time.Now()
+	comments, commentSource, err := s.commentCache.getWithSource(ctx, cacheKey(prefix, strconv.FormatInt(match.EpisodeID, 10)), 60*time.Second, 128, 64<<20,
 		func(work context.Context) ([]Comment, int, bool, error) {
+			log.Info("开始拉取弹幕 JSON")
 			items, err := s.fetchCommentsJSON(work, prefix, match.EpisodeID)
 			size := 0
 			for _, item := range items {
@@ -201,7 +227,7 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 			return items, size, true, err
 		})
 	if err != nil {
-		s.logLoadError("拉取弹幕 JSON 失败", err, "episode_id", match.EpisodeID)
+		logLoadError(log, "拉取弹幕 JSON 失败", err, "comment_ms", time.Since(downloadStart).Milliseconds(), "elapsed_ms", time.Since(started).Milliseconds())
 		empty.Matched = true
 		empty.AnimeTitle = match.AnimeTitle
 		empty.EpisodeTitle = match.EpisodeTitle
@@ -209,6 +235,11 @@ func (s *Service) Load(ctx context.Context, req LoadRequest) LoadResult {
 		empty.Message = "弹幕内容拉取失败"
 		return empty
 	}
+	message := "弹幕加载成功"
+	if commentSource == "cache" { message = "命中弹幕缓存" }
+	if len(comments) == 0 { message = "匹配成功，本集暂无弹幕" }
+	log.Info(message, "count", len(comments), "comment_source", commentSource,
+		"comment_ms", time.Since(downloadStart).Milliseconds(), "elapsed_ms", time.Since(started).Milliseconds())
 	return LoadResult{
 		Enabled:      true,
 		Configured:   true,
@@ -225,6 +256,7 @@ type matchHit struct {
 	EpisodeID    int64
 	AnimeTitle   string
 	EpisodeTitle string
+	Method       string
 }
 
 func matchRequestBody(fileName string) []byte {
@@ -350,10 +382,19 @@ func (s *Service) doJSONStatus(ctx context.Context, method, rawURL string, body 
 	return s.doJSONWithClient(ctx, s.client, method, rawURL, body, dest)
 }
 
-func (s *Service) logLoadError(message string, err error, attrs ...any) {
+func safeDanmakuLogText(value string, secrets ...string) string {
+	for _, secret := range secrets {
+		if secret != "" { value = strings.ReplaceAll(value, secret, "[redacted]") }
+	}
+	value = strings.Join(strings.Fields(value), " ")
+	if runes := []rune(value); len(runes) > 240 { value = string(runes[:240]) + "…" }
+	return value
+}
+
+func logLoadError(log *slog.Logger, message string, err error, attrs ...any) {
 	// URL errors can include the token path; do not log the raw URL or response.
 	if errors.Is(err, context.Canceled) {
-		s.log.Debug(message+"（请求已取消）", attrs...)
+		log.Debug(message+"（请求已取消）", attrs...)
 		return
 	}
 	var ne net.Error
@@ -361,7 +402,7 @@ func (s *Service) logLoadError(message string, err error, attrs ...any) {
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
 		kind = "timeout"
 	}
-	s.log.Warn(message, append(attrs, "error_kind", kind)...)
+	log.Warn(message, append(attrs, "error_kind", kind)...)
 }
 
 func (s *Service) doJSONWithClient(ctx context.Context, client *http.Client, method, rawURL string, body []byte, dest *map[string]any) (int, error) {

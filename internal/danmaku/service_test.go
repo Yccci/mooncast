@@ -1,6 +1,7 @@
 package danmaku
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -424,4 +425,39 @@ func TestLoadKeepsWholeEpisode(t *testing.T) {
 	if res.Count != 10001 || len(res.Comments) != 10001 || res.Comments[10000].Time != 10000 {
 		t.Fatalf("whole episode truncated: count=%d", res.Count)
 	}
+}
+
+
+func TestLoadRuntimeLogsAndCacheSources(t *testing.T) {
+	ctx := context.Background()
+	db := openTestDB(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/api/v2/match"):
+			_, _ = io.WriteString(w, `{"isMatched":false,"matches":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/api/v2/search/episodes"):
+			_, _ = io.WriteString(w, `{"animes":[{"animeTitle":"测试剧","episodes":[{"episodeId":42,"episodeTitle":"第1集"}]}]}`)
+		case strings.HasSuffix(r.URL.Path, "/api/v2/comment/42"):
+			_, _ = io.WriteString(w, `{"comments":[{"p":"1,1,16777215","m":"private-comment-body"}]}`)
+		default:
+			http.NotFound(w,r)
+		}
+	}))
+	defer upstream.Close()
+	if err := db.SetSettingsBatch(ctx,map[string]string{settingEnabled:"1",settingBase:upstream.URL,settingToken:"private-api-token"});err!=nil{t.Fatal(err)}
+	var logs bytes.Buffer
+	svc := NewService(db,slog.New(slog.NewTextHandler(&logs,nil)))
+	req := LoadRequest{Title:"测试剧",FileName:"01.mkv"}
+	for i:=0;i<2;i++ {
+		res:=svc.Load(ctx,req)
+		if !res.Matched || res.Count!=1 {t.Fatalf("load %d: %+v",i,res)}
+	}
+	output:=logs.String()
+	for _, want:=range []string{"弹幕服务","开始匹配弹幕","尝试影视名称匹配","弹幕匹配成功","match_method=title_episode","match_source=upstream","match_source=cache","开始拉取弹幕 JSON","弹幕加载成功","命中弹幕缓存","comment_source=cache","comment_ms=","match_ms=","count=1"} {
+		if !strings.Contains(output,want){t.Fatalf("missing %q in %s",want,output)}
+	}
+	for _, secret:=range []string{"private-api-token","private-comment-body",upstream.URL} {
+		if strings.Contains(output,secret){t.Fatalf("secret leaked: %s",secret)}
+	}
+	if strings.Count(output,"开始拉取弹幕 JSON")!=1 {t.Fatalf("expected one upstream download: %s",output)}
 }
