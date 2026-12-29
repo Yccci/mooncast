@@ -165,7 +165,7 @@ func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
 }
 
 func matchCacheKeyMode(pq ParsedQuery, req MatchRequest, merge bool) string {
-	return fmt.Sprintf("rank7|merge=%t|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
+	return fmt.Sprintf("rank8|merge=%t|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
 		merge, seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
 		int(req.DurationSec), pq.IsSpecial, pq.softKind, pq.edition, pq.absolute, pq.manualEpisode)
 }
@@ -393,13 +393,13 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 }
 
 // matchSearchTerms validates actual episodes/comments before stopping alias fallback.
+// 所有来源（含动漫源）并行检索，不再分两轮；动漫倾向由候选评分项决定。
 // Keep a single bounded work context and avoid re-fetching the same candidate across terms.
 func (s *Service) matchSearchTerms(ctx context.Context, series string, pq ParsedQuery,
 	search func(context.Context, string, bool, *ParsedQuery) []AnimeCandidate) (*matchOutcome, bool) {
 	work, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	terms := searchTerms(pq)
-	includeAnime := animeQuery(pq)
 	type sourceID struct{ provider, id string }
 	attempted := make(map[sourceID]bool)
 	eligible := make(map[sourceID]bool)
@@ -410,46 +410,41 @@ func (s *Service) matchSearchTerms(ctx context.Context, series string, pq Parsed
 	}()
 	var winner *matchOutcome
 	hadCandidates := false
-	for pass := 0; pass < 2; pass++ {
-		if pass == 1 && (includeAnime || !animeFallbackQuery(pq)) {
-			break
+	for _, term := range terms {
+		if work.Err() != nil {
+			return winner, hadCandidates
 		}
-		for _, term := range terms {
-			if work.Err() != nil {
+		part, stop := context.WithTimeout(work, 3800*time.Millisecond)
+		// Do not drop slower providers just because a fast title matched.
+		s.logSearchRequest(work, term, true)
+		raw := search(part, term, true, nil)
+		stop()
+		ranked, rejects := s.filterAndRankCandidates(pq, raw)
+		for _, c := range ranked {
+			eligible[sourceID{c.Provider, c.ExternalID}] = true
+		}
+		s.logSearchReturns(work, term, raw, ranked, rejects)
+		hadCandidates = hadCandidates || len(ranked) > 0
+		var fresh []AnimeCandidate
+		for _, c := range ranked {
+			if !attempted[sourceID{c.Provider, c.ExternalID}] {
+				fresh = append(fresh, c)
+			}
+		}
+		top := pickTopCandidates(fresh, 6)
+		for len(top) > 0 && work.Err() == nil {
+			n := min(3, len(top))
+			for _, c := range top[:n] {
+				attempted[sourceID{c.Provider, c.ExternalID}] = true
+			}
+			candidate := s.raceSources(work, series, pq, top[:n])
+			if candidate != nil && (winner == nil || candidate.rank() > winner.rank()) {
+				winner = candidate
+			}
+			if winner != nil && winner.cand.Score >= 80 && winner.quality >= 55 {
 				return winner, hadCandidates
 			}
-			part, stop := context.WithTimeout(work, 3800*time.Millisecond)
-			// Do not drop slower providers just because a fast title matched.
-			s.logSearchRequest(work, term, includeAnime || pass == 1)
-			raw := search(part, term, includeAnime || pass == 1, nil)
-			stop()
-			ranked, rejects := s.filterAndRankCandidates(pq, raw)
-			for _, c := range ranked {
-				eligible[sourceID{c.Provider, c.ExternalID}] = true
-			}
-			s.logSearchReturns(work, term, raw, ranked, rejects)
-			hadCandidates = hadCandidates || len(ranked) > 0
-			var fresh []AnimeCandidate
-			for _, c := range ranked {
-				if !attempted[sourceID{c.Provider, c.ExternalID}] {
-					fresh = append(fresh, c)
-				}
-			}
-			top := pickTopCandidates(fresh, 6)
-			for len(top) > 0 && work.Err() == nil {
-				n := min(3, len(top))
-				for _, c := range top[:n] {
-					attempted[sourceID{c.Provider, c.ExternalID}] = true
-				}
-				candidate := s.raceSources(work, series, pq, top[:n])
-				if candidate != nil && (winner == nil || candidate.rank() > winner.rank()) {
-					winner = candidate
-				}
-				if winner != nil && winner.cand.Score >= 80 && winner.quality >= 55 {
-					return winner, hadCandidates
-				}
-				top = top[n:]
-			}
+			top = top[n:]
 		}
 	}
 	return winner, hadCandidates
@@ -462,39 +457,58 @@ func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime
 	}
 	work, cancel := context.WithCancel(ctx)
 	defer cancel()
-	results := make(chan []AnimeCandidate, len(s.providers)+1)
+	type searchResult struct {
+		rows  []AnimeCandidate
+		extra bool // 动漫专属源
+	}
+	results := make(chan searchResult, len(s.providers)+1)
 	count := 1
 	go func() {
-		results <- s.searchSource(work, "360影视", kw, func(w context.Context, term string) ([]AnimeCandidate, error) {
+		results <- searchResult{rows: s.searchSource(work, "360影视", kw, func(w context.Context, term string) ([]AnimeCandidate, error) {
 			return SearchKan360(w, s.hc, term)
-		})
+		})}
 	}()
+	pendingExtra := 0
 	for _, p := range s.providers {
-		if _, extra := p.(animeSource); extra && !includeAnime {
+		_, extra := p.(animeSource)
+		if extra && !includeAnime {
 			continue
 		}
 		count++
-		go func() { results <- s.searchSource(work, p.Name(), kw, p.Search) }()
+		if extra {
+			pendingExtra++
+		}
+		provider, isExtra := p, extra
+		go func() {
+			results <- searchResult{rows: s.searchSource(work, provider.Name(), kw, provider.Search), extra: isExtra}
+		}()
 	}
 	var all []AnimeCandidate
 	var grace <-chan time.Time
+	high := false
 	for range count {
 		select {
 		case <-ctx.Done():
 			return all
 		case <-grace:
 			return all
-		case list := <-results:
-			all = append(all, list...)
-			if auto != nil && grace == nil && len(list) > 0 {
-				for _, c := range list {
+		case res := <-results:
+			all = append(all, res.rows...)
+			if res.extra {
+				pendingExtra--
+			}
+			if auto != nil && !high {
+				for _, c := range res.rows {
 					if score, reject := candidateConfidence(*auto, c); reject == "" && score >= 90 {
-						timer := time.NewTimer(650*time.Millisecond)
-						defer timer.Stop()
-						grace = timer.C
+						high = true
 						break
 					}
 				}
+			}
+			// 普通源先返回高分候选时，等动漫源也返回（或自身超时结束）后再开始短 grace，
+			// 否则慢一点的动漫候选会被提前截断，并行搜索就失去意义。
+			if high && pendingExtra == 0 && grace == nil {
+				grace = time.After(650 * time.Millisecond)
 			}
 		}
 	}
@@ -541,7 +555,7 @@ func (s *Service) filterAndRankCandidates(pq ParsedQuery, raw []AnimeCandidate) 
 }
 
 func pickTopCandidates(sorted []AnimeCandidate, limit int) []AnimeCandidate {
-	// 第一轮每个平台取 1 个最高分，第二轮补不同来源（如原生直搜 vs kan360）兜底
+	// 先每个平台取 1 个最高分，再按分数补齐其余候选（如原生直搜 vs kan360）
 	out := make([]AnimeCandidate, 0, limit)
 	usedIdx := make(map[int]bool)
 	seenProv := make(map[string]struct{})

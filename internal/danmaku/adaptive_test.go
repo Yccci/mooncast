@@ -133,24 +133,29 @@ func TestSearchFallbackAfterMissingEpisode(t *testing.T) {
 	}
 }
 
-func TestAnimeFallbackSearch(t *testing.T) {
+func TestAnimeSourceSearchedInParallel(t *testing.T) {
 	s := &Service{providers: map[string]Provider{"good": adaptiveSource{"good"}}}
 	pq := ParseMatchQuery(MatchRequest{Title: "Sample", MediaType: "tv", Episode: 2, Year: 2026, DurationSec: 1440})
-	if animeQuery(pq) || !animeFallbackQuery(pq) {
-		t.Fatal("expected anime fallback only")
+	if animeQuery(pq) || queryAnimeAffinity(pq) != animeAffinityLikely {
+		t.Fatalf("anime affinity = %d, want likely", queryAnimeAffinity(pq))
 	}
-	var extra bool
+	seen := make(map[string]int)
 	search := func(_ context.Context, term string, includeAnime bool, _ *ParsedQuery) []AnimeCandidate {
 		if !includeAnime {
-			return nil
+			t.Fatal("anime sources must participate in the first and only search")
 		}
-		extra = true
+		seen[term]++
 		return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: term, MediaType: "anime", Year: 2026, EpisodeCount: 10}}
 	}
 	// Fake provider has a 1200-second episode, within the 20% tolerance.
 	w, had := s.matchSearchTerms(context.Background(), "test", pq, search)
-	if !extra || !had || w == nil {
-		t.Fatalf("anime fallback failed: extra=%t had=%t matched=%t", extra, had, w != nil)
+	if !had || w == nil {
+		t.Fatalf("anime candidate not matched: had=%t matched=%t", had, w != nil)
+	}
+	for term, n := range seen {
+		if n != 1 {
+			t.Fatalf("term %q searched %d times; sequential second round should be removed", term, n)
+		}
 	}
 }
 

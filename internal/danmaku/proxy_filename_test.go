@@ -122,8 +122,8 @@ func TestParseBracketEpisodeFromFileName(t *testing.T) {
 }
 
 // 网盘预览场景：客户端只传 title + 文件名（无 media_type / duration），
-// 修复括号集号解析后应推断为 tv 并启用动漫源兜底（Bangumi / 巴哈姆特）。
-func TestBracketEpisodeEnablesAnimeFallback(t *testing.T) {
+// 修复括号集号解析后应推断为 tv，动漫倾向为「可能动漫」，并与普通源并行参与候选评分。
+func TestBracketEpisodeInfersTvAnimeAffinity(t *testing.T) {
 	pq := ParseMatchQuery(MatchRequest{
 		Title:    "穹庐下的魔女",
 		FileName: "[MAI] Tenmaku no Jaadugar [01][WebRip 2160p HEVC-10bit AAC ASSx2].mkv",
@@ -131,7 +131,7 @@ func TestBracketEpisodeEnablesAnimeFallback(t *testing.T) {
 	if pq.Episode != 1 || pq.MediaType != "tv" {
 		t.Fatalf("episode=%d mediaType=%q, want 1/tv", pq.Episode, pq.MediaType)
 	}
-	if !animeFallbackQuery(pq) {
-		t.Fatalf("expected anime fallback query to be enabled")
+	if got := queryAnimeAffinity(pq); got != animeAffinityMaybe {
+		t.Fatalf("anime affinity = %d, want maybe", got)
 	}
 }

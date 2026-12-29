@@ -195,8 +195,8 @@ func (s *Service) logRequest(ctx context.Context, req MatchRequest, pq ParsedQue
 	for i, term := range terms {
 		quoted[i] = strconv.Quote(logTitle(term))
 	}
-	s.log.InfoContext(ctx, fmt.Sprintf("[弹幕] 解析结果 | 原始标题=%q | 原始文件名=%q | 原始片名=%q | 清洗标题=%q | 搜索词=%q | 搜索词列表=[%s] | 主标题=%q | 类型=%q | 年=%d | 季=%d | 集/期=%d | 绝对集=%d | 日期=%d | 期数=%d | 分段=%q | 版本=%q | 特别=%t | 软版本=%t | 手动集=%t | 片长=%.1fs",
-		logTitle(req.Title), logFileName(req.FileName), logTitle(pq.original), logTitle(pq.CleanTitle), logTitle(pq.SearchQuery), strings.Join(quoted, " "), logTitle(pq.NormCore), pq.MediaType, pq.Year, pq.Season, pq.Episode, pq.absolute, pq.edition.Date, pq.edition.Issue, pq.edition.Segment, pq.edition.Kind, pq.IsSpecial, pq.softKind, pq.manualEpisode, pq.DurationSec))
+	s.log.InfoContext(ctx, fmt.Sprintf("[弹幕] 解析结果 | 原始标题=%q | 原始文件名=%q | 原始片名=%q | 清洗标题=%q | 搜索词=%q | 搜索词列表=[%s] | 主标题=%q | 类型=%q | 年=%d | 季=%d | 集/期=%d | 绝对集=%d | 日期=%d | 期数=%d | 分段=%q | 版本=%q | 特别=%t | 软版本=%t | 手动集=%t | 片长=%.1fs | 动漫倾向=%s",
+		logTitle(req.Title), logFileName(req.FileName), logTitle(pq.original), logTitle(pq.CleanTitle), logTitle(pq.SearchQuery), strings.Join(quoted, " "), logTitle(pq.NormCore), pq.MediaType, pq.Year, pq.Season, pq.Episode, pq.absolute, pq.edition.Date, pq.edition.Issue, pq.edition.Segment, pq.edition.Kind, pq.IsSpecial, pq.softKind, pq.manualEpisode, pq.DurationSec, queryAnimeAffinityLabel(pq)))
 }
 
 // logSearchRequest 记录本轮发往各来源的搜索关键词。

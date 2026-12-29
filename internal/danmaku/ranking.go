@@ -24,10 +24,91 @@ func animeQuery(pq ParsedQuery) bool {
 		strings.Contains(pq.RawTitle, "动画") || strings.Contains(pq.RawTitle, "番剧"))
 }
 
-// Short episodes without anime metadata may be anime; try these sources only as a fallback.
-func animeFallbackQuery(pq ParsedQuery) bool {
-	return pq.MediaType == "tv" && pq.Episode > 0 &&
-		(pq.DurationSec == 0 || (pq.DurationSec >= 1080 && pq.DurationSec <= 1800))
+// 请求的动漫倾向分级：动漫源与非动漫源并行搜索，由候选评分中的「动漫匹配项」决定取舍。
+const (
+	animeAffinityNone     = -1 // 明确非动漫（电影、综艺、常规 33 分钟以上剧集）
+	animeAffinityUnknown  = 0  // 无法判断，不计分
+	animeAffinityMaybe    = 1  // 可能动漫（tv + 有集数 + 片长未知）
+	animeAffinityLikely   = 2  // 很可能动漫（tv + 有集数 + 单集 18~30 分钟）
+	animeAffinityExplicit = 3  // 明确动漫
+)
+
+// queryAnimeAffinity 判断请求本身的动漫倾向。
+func queryAnimeAffinity(pq ParsedQuery) int {
+	if animeQuery(pq) {
+		return animeAffinityExplicit
+	}
+	switch pq.MediaType {
+	case "movie", "variety":
+		return animeAffinityNone
+	case "tv":
+		if pq.DurationSec >= 2000 {
+			return animeAffinityNone
+		}
+		if pq.Episode > 0 {
+			switch {
+			case pq.DurationSec == 0:
+				return animeAffinityMaybe
+			case pq.DurationSec >= 1080 && pq.DurationSec <= 1800:
+				return animeAffinityLikely
+			}
+		}
+	}
+	return animeAffinityUnknown
+}
+
+func queryAnimeAffinityLabel(pq ParsedQuery) string {
+	switch queryAnimeAffinity(pq) {
+	case animeAffinityExplicit:
+		return "明确动漫"
+	case animeAffinityLikely:
+		return "很可能动漫"
+	case animeAffinityMaybe:
+		return "可能动漫"
+	case animeAffinityNone:
+		return "非动漫"
+	default:
+		return "无法判断"
+	}
+}
+
+// isAnimeCandidate 判断候选作品及其弹幕源是否动漫向（作品类型为 anime，或来自动漫专属源）。
+func isAnimeCandidate(c AnimeCandidate) bool {
+	if normalizeMediaType(c.MediaType) == "anime" || inferCandidateType(c) == "anime" {
+		return true
+	}
+	return c.Provider == "animeko" || c.Provider == "bahamut"
+}
+
+// animeAffinityScore 将「请求是否动漫」与「候选/弹幕源是否动漫」作为独立评分项。
+// 返回 (得分, 权重)，权重为 0 表示请求无动漫倾向、不计分。
+func animeAffinityScore(pq ParsedQuery, c AnimeCandidate) (int, int) {
+	const maxPoints = 20
+	affinity := queryAnimeAffinity(pq)
+	if affinity == animeAffinityUnknown {
+		return 0, 0
+	}
+	candAnime := isAnimeCandidate(c)
+	switch affinity {
+	case animeAffinityExplicit:
+		if candAnime {
+			return maxPoints, maxPoints
+		}
+		return 0, maxPoints
+	case animeAffinityLikely:
+		if candAnime {
+			return 18, maxPoints
+		}
+		return 5, maxPoints
+	case animeAffinityMaybe:
+		// 片长未知时动漫属性本身无证据，两边同分，让媒体类型匹配等既有评分项决定。
+		return 12, maxPoints
+	default: // animeAffinityNone
+		if candAnime {
+			return 0, maxPoints
+		}
+		return maxPoints, maxPoints
+	}
 }
 
 func rawSearchTitle(raw string) string {
@@ -131,6 +212,10 @@ func candidateConfidence(pq ParsedQuery, c AnimeCandidate) (int, string) {
 		} else if pq.MediaType == "tv" && kind == "anime" && pq.DurationSec < 1800 {
 			points += 7
 		}
+	}
+	if pts, w := animeAffinityScore(pq, c); w > 0 {
+		weight += w
+		points += pts
 	}
 	if c.EpisodeCount > 0 && pq.Episode > 0 {
 		weight += 5
