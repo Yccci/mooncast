@@ -33,14 +33,31 @@ const (
 	animeAffinityExplicit = 3  // 明确动漫
 )
 
+// rawTitleHasAnimeSignal 判断标题/文件名是否带明确的动漫信号（用于识别动画电影）。
+func rawTitleHasAnimeSignal(raw string) bool {
+	for _, kw := range []string{"动画", "动漫", "番剧", "剧场版", "アニメ"} {
+		if strings.Contains(raw, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 // queryAnimeAffinity 判断请求本身的动漫倾向。
 func queryAnimeAffinity(pq ParsedQuery) int {
 	if animeQuery(pq) {
 		return animeAffinityExplicit
 	}
 	switch pq.MediaType {
-	case "movie", "variety":
+	case "variety":
 		return animeAffinityNone
+	case "movie":
+		// 电影本身不区分动漫/真人：标题或文件名带「动画/动漫/剧场版」等信号时按明确动漫处理；
+		// 没有信号时无法判断（不计分），避免把《铃芽之旅》这类无关键词的动画电影误判为非动漫。
+		if rawTitleHasAnimeSignal(pq.RawTitle) {
+			return animeAffinityExplicit
+		}
+		return animeAffinityUnknown
 	case "tv":
 		if pq.DurationSec >= 2000 {
 			return animeAffinityNone

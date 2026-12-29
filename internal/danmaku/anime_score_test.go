@@ -56,11 +56,25 @@ func TestAnimeAffinityScoringItem(t *testing.T) {
 	movie := ParseMatchQuery(MatchRequest{Title: "测试作品", MediaType: "movie", Year: 2026})
 	film := AnimeCandidate{Provider: "tencent", Title: "测试作品", MediaType: "movie", Year: 2026}
 	animeMovie := AnimeCandidate{Provider: "bahamut", Title: "测试作品", MediaType: "anime", Year: 2026, EpisodeCount: 1}
-	if score, reject := candidateConfidence(movie, film); reject != "" || score < 90 {
+	if score, reject := candidateConfidence(movie, film); reject != "" || score < 95 {
 		t.Fatalf("movie candidate: score=%d reject=%s", score, reject)
 	}
-	if score, reject := candidateConfidence(movie, animeMovie); reject == "" && score >= 70 {
-		t.Fatalf("anime candidate should be penalized for movie: score=%d", score)
+	// 无动漫关键词的电影请求无法判断是否动漫：不计该评分项，动漫电影候选仍应过线。
+	if score, reject := candidateConfidence(movie, animeMovie); reject != "" || score < 80 {
+		t.Fatalf("anime movie candidate on neutral movie: score=%d reject=%s", score, reject)
+	}
+
+	// 带「剧场版/动画」等信号的动画电影：动漫候选明显优先，普通电影候选仍保留在候补线以上。
+	animeFilm := ParseMatchQuery(MatchRequest{Title: "测试作品 剧场版", MediaType: "movie", Year: 2026})
+	if queryAnimeAffinity(animeFilm) != animeAffinityExplicit {
+		t.Fatalf("anime movie affinity = %d", queryAnimeAffinity(animeFilm))
+	}
+	animeCand := AnimeCandidate{Provider: "animeko", Title: "测试作品 剧场版", MediaType: "anime", Year: 2026, EpisodeCount: 1}
+	filmCand := AnimeCandidate{Provider: "tencent", Title: "测试作品 剧场版", MediaType: "movie", Year: 2026}
+	animeFilmScore, animeFilmReject := candidateConfidence(animeFilm, animeCand)
+	filmScore, filmReject := candidateConfidence(animeFilm, filmCand)
+	if animeFilmReject != "" || filmReject != "" || animeFilmScore < 85 || filmScore < 70 || animeFilmScore <= filmScore {
+		t.Fatalf("anime movie: anime=(%d,%s) film=(%d,%s)", animeFilmScore, animeFilmReject, filmScore, filmReject)
 	}
 
 	// 综艺：动漫候选被硬门禁拒绝。
