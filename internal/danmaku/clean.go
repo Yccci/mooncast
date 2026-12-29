@@ -28,6 +28,7 @@ var (
 	rePureNumericEp   = regexp.MustCompile(`^[\[\(（【\s]*0*(\d{1,4})[\]\)）】\s]*$`)
 	reLeadingNumEp    = regexp.MustCompile(`^[\[\(（【\s]*0*(\d{1,4})(?:[\]\)）】\s._\-]+|$)`)
 	reTrailingSepEp   = regexp.MustCompile(`(?:[\s._\-]+|[\[\(（【])0*(\d{1,4})[\]\)）】\s]*$`)
+	reBracketEp       = regexp.MustCompile(`(?i)[\[\(（【]\s*0*(\d{1,4})(?:v\d)?\s*[\]\)）】]`)
 	reTrailingNum     = regexp.MustCompile(`\s+([2-9])$`)
 	reSpecialBrackets = regexp.MustCompile(`[\(\[（【][^)\]）】]{1,40}[\)\]）】]`)
 	reNoiseTokens     = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|4k|8k|hdr10\+?|hdr|dv|dolby|vision|web[-.]?dl|webrip|bluray|blu-ray|remux|hq|60fps|120fps|hevc|h\.?265|h\.?264|x265|x264|aac|ddp[\d.]*|atmos|dts|truehd|flac|mp4|mkv|avi|ts|國粵雙語|国粤双语|国语|粤语|中字|双字|简繁|特效字幕|内封|修复版|导演剪辑版|加长版|未删减版|完整版|高清|超清|蓝光|原盘|全集|完结|更新至\d+集?)\b`)
@@ -259,6 +260,20 @@ func isPlausibleEpisodeNum(n int) bool {
 	return true
 }
 
+// extractBracketEpisode 从「[Group] Title [01][WebRip 2160p]」这类字幕组/季番命名中提取括号集号。
+// 取第一个落在合理集数范围内的括号纯数字，自动跳过 1080/2160 等分辨率与 19xx/20xx 年份。
+func extractBracketEpisode(s string) int {
+	for _, m := range reBracketEp.FindAllStringSubmatch(s, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		if n, err := strconv.Atoi(m[1]); err == nil && isPlausibleEpisodeNum(n) {
+			return n
+		}
+	}
+	return 0
+}
+
 // extractEpisodeFromFileName 从网盘文件名中高精度提取真实集号：
 // 1) 优先显式格式 SxxEyy / 第N集 / EPxx / Eyy；
 // 2) 纯数字文件名（如 20.mkv / 020.mp4 / [20].mkv）；
@@ -279,6 +294,12 @@ func extractEpisodeFromFileName(fileName, mediaType string) int {
 	// 场景 A：纯数字文件名（如 20.mkv / 020.mp4 / [20].mkv）
 	if m := rePureNumericEp.FindStringSubmatch(stem); len(m) >= 2 {
 		if n, err := strconv.Atoi(m[1]); err == nil && isPlausibleEpisodeNum(n) {
+			return n
+		}
+	}
+	// 场景 A2：字幕组/季番方括号集号（如 [MAI] Tenmaku no Jaadugar [01][WebRip 2160p].mkv / 作品名 (01).mp4）
+	if mediaType != "movie" {
+		if n := extractBracketEpisode(stem); n > 0 {
 			return n
 		}
 	}

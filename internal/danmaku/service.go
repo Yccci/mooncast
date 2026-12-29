@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"mooncast/internal/httpx"
+	"mooncast/internal/netutil"
 )
 
 type epListCacheEntry struct {
@@ -29,28 +31,95 @@ type Service struct {
 	providers map[string]Provider
 	sf        singleflight.Group
 
+	// proxyURL 为弹幕引擎访问外部源使用的代理（nil 表示直连），可在运行期通过 SetProxyURL 修改。
+	proxyMu  sync.RWMutex
+	proxyURL *url.URL
+
 	epCacheMu sync.RWMutex
 	epCache   map[string]epListCacheEntry
 }
 
 func NewService(dataDir string, log *slog.Logger) *Service {
-	hc := httpx.NewClient(httpx.ClientOptions{Timeout: 8 * time.Second})
-	provs := map[string]Provider{
-		"tencent":  newTencentProvider(hc),
-		"iqiyi":    newIqiyiProvider(hc),
-		"bilibili": newBilibiliProvider(hc),
-		"mango":    newMangoProvider(hc),
-		"youku":    newYoukuProvider(hc),
-		"animeko":  animeSource{hc: hc, name: "animeko"},
-		"bahamut":  animeSource{hc: hc, name: "bahamut"},
+	s := &Service{
+		log:     log,
+		cache:   NewCache(dataDir, log),
+		epCache: make(map[string]epListCacheEntry, 32),
 	}
-	return &Service{
-		hc:        hc,
-		log:       log,
-		cache:     NewCache(dataDir, log),
-		providers: provs,
-		epCache:   make(map[string]epListCacheEntry, 32),
+	s.hc = httpx.NewClient(httpx.ClientOptions{Timeout: 8 * time.Second, Proxy: s.proxyFunction})
+	s.providers = map[string]Provider{
+		"tencent":  newTencentProvider(s.hc),
+		"iqiyi":    newIqiyiProvider(s.hc),
+		"bilibili": newBilibiliProvider(s.hc),
+		"mango":    newMangoProvider(s.hc),
+		"youku":    newYoukuProvider(s.hc),
+		"animeko":  animeSource{hc: s.hc, name: "animeko"},
+		"bahamut":  animeSource{hc: s.hc, name: "bahamut"},
 	}
+	return s
+}
+
+// SetProxyURL 设置弹幕引擎访问外部源的 HTTP(S) 代理地址，留空表示直连。
+// 与 TMDB 代理保持一致：容器内填写 127.0.0.1 / localhost 会自动映射为宿主机网关。
+// 修改后会清空搜索缓存与源健康熔断，使新代理立即生效。
+func (s *Service) SetProxyURL(raw string) {
+	if s == nil {
+		return
+	}
+	resolved := netutil.ResolveDockerProxyURL(strings.TrimSpace(raw))
+	var parsed *url.URL
+	if resolved != "" {
+		if u, err := url.Parse(resolved); err == nil && u.Host != "" {
+			parsed = u
+		}
+	}
+	s.proxyMu.Lock()
+	changed := !sameProxyURL(s.proxyURL, parsed)
+	s.proxyURL = parsed
+	s.proxyMu.Unlock()
+	if !changed {
+		return
+	}
+	s.scheduler.mu.Lock()
+	s.scheduler.searches = nil
+	s.scheduler.health = nil
+	s.scheduler.mu.Unlock()
+	if s.log != nil {
+		if parsed == nil {
+			s.log.Info("[弹幕] 代理设置已更新 | 代理=直连")
+		} else {
+			s.log.Info(fmt.Sprintf("[弹幕] 代理设置已更新 | 代理=%s", parsed.Redacted()))
+		}
+	}
+}
+
+// ProxyURL 返回当前生效的代理地址，未配置时为空字符串。
+func (s *Service) ProxyURL() string {
+	if s == nil {
+		return ""
+	}
+	s.proxyMu.RLock()
+	defer s.proxyMu.RUnlock()
+	if s.proxyURL == nil {
+		return ""
+	}
+	return s.proxyURL.String()
+}
+
+func (s *Service) proxyFunction(*http.Request) (*url.URL, error) {
+	s.proxyMu.RLock()
+	u := s.proxyURL
+	s.proxyMu.RUnlock()
+	if u == nil {
+		return nil, nil
+	}
+	return u, nil
+}
+
+func sameProxyURL(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.String() == b.String()
 }
 
 func preferredDuration(player float64, platform int) float64 {

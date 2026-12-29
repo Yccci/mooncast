@@ -170,6 +170,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [pansouProxy, setPansouProxy] = useState('');
   const [tgChannels, setTgChannels] = useState<TelegramChannelTag[]>([]);
   const [danmuEnabled, setDanmuEnabled] = useState(true);
+  const [danmuProxy, setDanmuProxy] = useState('');
   const [autoFind, setAutoFind] = useState(false);
   const [proxyFallbackEnabled, setProxyFallbackEnabled] = useState(false);
   const [logRetentionDays, setLogRetentionDays] = useState('14');
@@ -329,6 +330,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         setTgChannels(known.map((name) => ({ name, enabled: on.has(name) })));
       }
       setDanmuEnabled(s.danmu_enabled !== false);
+      setDanmuProxy(s.danmu_proxy_url || '');
       setAutoFind(s.track_auto_find_enabled === true);
       setProxyFallbackEnabled(s.proxy_fallback_enabled === true);
       setLogRetentionDays(s.log_retention_days || '14');
@@ -813,6 +815,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         pansou_known_channels: tgChannels.map((ch) => ch.name),
         pansou_channels: tgChannels.filter((ch) => ch.enabled).map((ch) => ch.name),
         danmu_enabled: danmuEnabled,
+        danmu_proxy_url: danmuProxy,
         proxy_fallback_enabled: proxyFallbackEnabled,
         track_auto_find_enabled: autoFind,
         log_retention_days: logRetentionDays,
@@ -1879,6 +1882,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 </div>
               </div>
               <form onSubmit={handleSaveSys} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-3">
+                  <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">弹幕代理地址（留空直连）</label>
+                  <input
+                    type="text"
+                    value={danmuProxy}
+                    onChange={(e) => setDanmuProxy(e.target.value)}
+                    placeholder="如 http://127.0.0.1:7890（容器内自动映射宿主机）"
+                    className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
+                  />
+                  <p className="text-[11px] text-[var(--text-tertiary)] mt-1">
+                    供 Bangumi、巴哈姆特等海外弹幕源使用，设置后所有弹幕源请求均经此代理；与 TMDB 代理相同的填写方式，保存后立即生效。
+                  </p>
+                </div>
                 <div className="sm:col-span-3 flex justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>
                     {savingSys ? '保存中...' : '保存系统配置'}

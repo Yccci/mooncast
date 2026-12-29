@@ -115,6 +115,12 @@ func NewHandler(
 			}
 		}
 	}
+	danmakuSvc := danmaku.NewService(dataDir, log)
+	if db != nil {
+		if proxyURL, err := db.GetSetting(context.Background(), "danmu_proxy_url"); err == nil {
+			danmakuSvc.SetProxyURL(proxyURL)
+		}
+	}
 	return &Handler{
 		db:           db,
 		dataDir:      dataDir,
@@ -129,7 +135,7 @@ func NewHandler(
 		lifecycle:    lc,
 		tracker:      tr,
 		subtitle:     sub,
-		danmaku:      danmaku.NewService(dataDir, log),
+		danmaku:      danmakuSvc,
 		logMgr:       logMgr,
 		log:          log,
 		loginLimiter: newLoginRateLimiter(),
@@ -3029,6 +3035,7 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"pansou_channels":        channels,
 		"pansou_channels_count":  len(channels),
 		"danmu_enabled":          all["danmu_enabled"] != "0",
+		"danmu_proxy_url":        all["danmu_proxy_url"],
 	})
 }
 
@@ -3080,6 +3087,7 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		HistoryRetentionDays *string `json:"history_retention_days"`
 		HistoryCleanupInterval *string `json:"history_cleanup_interval_minutes"`
 		DanmuEnabled         *bool     `json:"danmu_enabled"`
+		DanmuProxyURL        *string   `json:"danmu_proxy_url"`
 		ProxyFallbackEnabled *bool     `json:"proxy_fallback_enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -3285,6 +3293,9 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			kv["danmu_enabled"] = "0"
 		}
 	}
+	if body.DanmuProxyURL != nil {
+		kv["danmu_proxy_url"] = strings.TrimSpace(*body.DanmuProxyURL)
+	}
 	if body.ProxyFallbackEnabled != nil {
 		if *body.ProxyFallbackEnabled {
 			kv["proxy_fallback_enabled"] = "1"
@@ -3298,6 +3309,9 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 			return
 		}
+	}
+	if body.DanmuProxyURL != nil && h.danmaku != nil {
+		h.danmaku.SetProxyURL(kv["danmu_proxy_url"])
 	}
 	actor := "admin"
 	if claims := GetClaims(r.Context()); claims != nil && claims.Username != "" {

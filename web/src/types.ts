@@ -494,6 +494,7 @@ export interface SettingsResponse {
   pansou_channels?: string[];
   pansou_channels_count: number;
   danmu_enabled?: boolean;
+  danmu_proxy_url?: string;
 }
 
 export interface DanmakuComment {
