@@ -171,6 +171,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [tgChannels, setTgChannels] = useState<TelegramChannelTag[]>([]);
   const [danmuEnabled, setDanmuEnabled] = useState(true);
   const [danmuProxy, setDanmuProxy] = useState('');
+  const [danmuMergeSources, setDanmuMergeSources] = useState(true);
   const [autoFind, setAutoFind] = useState(false);
   const [proxyFallbackEnabled, setProxyFallbackEnabled] = useState(false);
   const [logRetentionDays, setLogRetentionDays] = useState('14');
@@ -331,6 +332,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       }
       setDanmuEnabled(s.danmu_enabled !== false);
       setDanmuProxy(s.danmu_proxy_url || '');
+      setDanmuMergeSources(s.danmu_merge_sources !== false);
       setAutoFind(s.track_auto_find_enabled === true);
       setProxyFallbackEnabled(s.proxy_fallback_enabled === true);
       setLogRetentionDays(s.log_retention_days || '14');
@@ -816,6 +818,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         pansou_channels: tgChannels.filter((ch) => ch.enabled).map((ch) => ch.name),
         danmu_enabled: danmuEnabled,
         danmu_proxy_url: danmuProxy,
+        danmu_merge_sources: danmuMergeSources,
         proxy_fallback_enabled: proxyFallbackEnabled,
         track_auto_find_enabled: autoFind,
         log_retention_days: logRetentionDays,
@@ -1882,6 +1885,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                 </div>
               </div>
               <form onSubmit={handleSaveSys} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-3 rounded-2xl border border-[var(--border-hairline)] p-3.5 sm:p-4 flex items-center justify-between gap-4">
+                  <div className="min-w-0 space-y-1">
+                    <h4 className="text-[13px] font-semibold">合并多源弹幕</h4>
+                    <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      默认开启。同一部作品同时命中多个平台（如 Animeko、巴哈姆特或影视站）时，将各来源通过校验的弹幕按时间合并并去除跨源重复，条数会明显增加；关闭后只保留匹配分最高的单一来源。
+                    </p>
+                  </div>
+                  <MacSwitch checked={danmuMergeSources} onChange={setDanmuMergeSources} />
+                </div>
                 <div className="sm:col-span-3">
                   <label className="text-[11px] text-[var(--text-tertiary)] block mb-1">弹幕代理地址（留空直连）</label>
                   <input

@@ -75,6 +75,9 @@ func cloneMatchResp(src *MatchResponse, cached bool) *MatchResponse {
 	}
 	cp := *src
 	cp.Meta.Cached = cached
+	if len(src.Meta.Sources) > 0 {
+		cp.Meta.Sources = append([]MatchSource(nil), src.Meta.Sources...)
+	}
 	if len(src.Items) > 0 {
 		cp.Items = make([]Comment, len(src.Items))
 		copy(cp.Items, src.Items)

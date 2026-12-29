@@ -122,25 +122,38 @@ type QualityStats struct {
 	PeakShare float64 `json:"peak_share"`
 }
 
+// MatchSource 描述多源合并时每个参与来源的元数据。
+type MatchSource struct {
+	Provider      string `json:"provider"`
+	ProviderLabel string `json:"provider_label"`
+	ExternalID    string `json:"external_id,omitempty"`
+	Title         string `json:"title,omitempty"`
+	EpisodeNum    int    `json:"episode_num,omitempty"`
+	EpisodeTitle  string `json:"episode_title,omitempty"`
+	Count         int    `json:"count"`
+}
+
 // MatchMeta 返回给客户端的匹配元数据。
 type MatchMeta struct {
-	Provider      string  `json:"provider"`
-	ProviderLabel string  `json:"provider_label"`
-	ExternalID    string  `json:"external_id"`
-	Title         string  `json:"title"`
-	Year          int     `json:"year,omitempty"`
-	EpisodeNum    int     `json:"episode_num,omitempty"`
-	EpisodeTitle  string  `json:"episode_title,omitempty"`
-	Count         int     `json:"count"`
-	MaxTimeSec    float64 `json:"max_time_sec"`
-	Cover         float64 `json:"cover,omitempty"`
-	PeakShare     float64 `json:"peak_share,omitempty"`
-	Confidence    int     `json:"confidence"`
-	Cached        bool    `json:"cached"`
-	Bound         bool    `json:"bound,omitempty"`
-	OffsetSec     float64 `json:"offset_sec"`
-	EpisodeOffset int     `json:"episode_offset,omitempty"`
-	ElapsedMs     int64   `json:"elapsed_ms,omitempty"`
+	Provider      string        `json:"provider"`
+	ProviderLabel string        `json:"provider_label"`
+	ExternalID    string        `json:"external_id"`
+	Title         string        `json:"title"`
+	Year          int           `json:"year,omitempty"`
+	EpisodeNum    int           `json:"episode_num,omitempty"`
+	EpisodeTitle  string        `json:"episode_title,omitempty"`
+	Count         int           `json:"count"`
+	MaxTimeSec    float64       `json:"max_time_sec"`
+	Cover         float64       `json:"cover,omitempty"`
+	PeakShare     float64       `json:"peak_share,omitempty"`
+	Confidence    int           `json:"confidence"`
+	Cached        bool          `json:"cached"`
+	Bound         bool          `json:"bound,omitempty"`
+	OffsetSec     float64       `json:"offset_sec"`
+	EpisodeOffset int           `json:"episode_offset,omitempty"`
+	ElapsedMs     int64         `json:"elapsed_ms,omitempty"`
+	Merged        bool          `json:"merged,omitempty"`
+	Sources       []MatchSource `json:"sources,omitempty"`
 }
 
 // MatchResponse 是 /api/v1/danmaku/match 的统一响应体。

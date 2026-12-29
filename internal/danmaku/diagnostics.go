@@ -320,6 +320,17 @@ func (s *Service) logMatch(ctx context.Context, pq ParsedQuery, req MatchRequest
 		if resp.Matched {
 			detail += fmt.Sprintf(" | %s | 源作品=%q | 源分集=%q | 源集数=%d",
 				ProviderLabel(resp.Meta.Provider), logTitle(resp.Meta.Title), logTitle(resp.Meta.EpisodeTitle), resp.Meta.EpisodeNum)
+			if len(resp.Meta.Sources) > 1 {
+				parts := make([]string, len(resp.Meta.Sources))
+				for i, src := range resp.Meta.Sources {
+					label := src.ProviderLabel
+					if label == "" {
+						label = ProviderLabel(src.Provider)
+					}
+					parts[i] = fmt.Sprintf("%s=%d条", label, src.Count)
+				}
+				detail += fmt.Sprintf(" | 合并来源=[%s]", strings.Join(parts, " "))
+			}
 			if !resp.Meta.Cached {
 				detail += fmt.Sprintf(" | 原始=%d | 清洗后=%d", resp.rawCount, len(resp.Items))
 			} else {

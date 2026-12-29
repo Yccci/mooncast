@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -34,6 +35,9 @@ type Service struct {
 	// proxyURL 为弹幕引擎访问外部源使用的代理（nil 表示直连），可在运行期通过 SetProxyURL 修改。
 	proxyMu  sync.RWMutex
 	proxyURL *url.URL
+
+	// mergeDisabled 为 false（零值）时默认开启多源弹幕合并。
+	mergeDisabled atomic.Bool
 
 	epCacheMu sync.RWMutex
 	epCache   map[string]epListCacheEntry
@@ -105,6 +109,33 @@ func (s *Service) ProxyURL() string {
 	return s.proxyURL.String()
 }
 
+// SetMergeSources 控制是否合并同一批匹配到的多个来源弹幕，默认开启。
+func (s *Service) SetMergeSources(enabled bool) {
+	if s == nil {
+		return
+	}
+	wasEnabled := !s.mergeDisabled.Swap(!enabled)
+	if wasEnabled == enabled {
+		return
+	}
+	if s.log != nil {
+		if enabled {
+			s.log.Info("[弹幕] 多源合并已开启（默认）")
+		} else {
+			s.log.Info("[弹幕] 多源合并已关闭")
+		}
+	}
+}
+
+// MergeSources 返回当前是否启用多源合并，默认 true。
+func (s *Service) MergeSources() bool {
+	return s != nil && !s.mergeDisabled.Load()
+}
+
+func (s *Service) mergeEnabled() bool {
+	return s.MergeSources()
+}
+
 func (s *Service) proxyFunction(*http.Request) (*url.URL, error) {
 	s.proxyMu.RLock()
 	u := s.proxyURL
@@ -130,8 +161,12 @@ func preferredDuration(player float64, platform int) float64 {
 }
 
 func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
-	return fmt.Sprintf("rank6|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
-		seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
+	return matchCacheKeyMode(pq, req, true)
+}
+
+func matchCacheKeyMode(pq ParsedQuery, req MatchRequest, merge bool) string {
+	return fmt.Sprintf("rank7|merge=%t|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
+		merge, seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
 		int(req.DurationSec), pq.IsSpecial, pq.softKind, pq.edition, pq.absolute, pq.manualEpisode)
 }
 
@@ -150,7 +185,7 @@ func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchRes
 		}, nil
 	}
 
-	cKey := matchCacheKey(pq, req)
+	cKey := matchCacheKeyMode(pq, req, s.MergeSources())
 	if !req.Force {
 		if cached, ok := s.cache.Get(cKey); ok {
 			cached.Meta.OffsetSec = req.BindOffsetSec
@@ -350,6 +385,8 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 			Cover:         winner.stats.Cover,
 			PeakShare:     winner.stats.PeakShare,
 			Confidence:    winner.cand.Score,
+			Merged:        len(winner.sources) > 1,
+			Sources:       winner.sources,
 		},
 		Items: winner.items,
 	}
