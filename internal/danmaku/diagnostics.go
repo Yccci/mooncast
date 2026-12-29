@@ -351,7 +351,7 @@ func (s *Service) logMatch(ctx context.Context, pq ParsedQuery, req MatchRequest
 					level = slog.LevelWarn
 				}
 			}
-			if _, ok := s.providers[req.BindProvider]; ok {
+			if s.provider(req.BindProvider) != nil {
 				detail += " | " + ProviderLabel(req.BindProvider)
 			}
 		}

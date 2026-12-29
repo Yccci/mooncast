@@ -62,9 +62,11 @@ func (c *Comment) UnmarshalJSON(data []byte) error {
 // MatchRequest 描述一次自动弹幕匹配请求（四端统一入参）。
 type MatchRequest struct {
 	// 仅由服务端填充，避免客户端伪造影库映射。
-	LibraryIdentity string `json:"-"`
-	OriginalTitle   string `json:"-"`
-	Viewer          int64  `json:"-"`
+	LibraryIdentity string   `json:"-"`
+	OriginalTitle   string   `json:"-"`
+	TMDBID          int      `json:"-"`
+	AltTitles       []string `json:"-"`
+	Viewer          int64    `json:"-"`
 	Title       string  `json:"title"`
 	FileName    string  `json:"file_name"`
 	MediaType   string  `json:"media_type"` // "movie" | "tv" | "anime" | ""
@@ -195,6 +197,12 @@ func ProviderLabel(p string) string {
 		return "巴哈姆特"
 	case "youku":
 		return "优酷"
+	case "aiyifan":
+		return "爱壹帆"
+	case "hanjutv":
+		return "韩剧TV"
+	case "renren":
+		return "人人视频"
 	default:
 		return p
 	}

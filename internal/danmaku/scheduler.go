@@ -181,7 +181,14 @@ func (s *Service) scheduleNext(series string, c AnimeCandidate, next EpisodeCand
 		m.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		raw, err := s.fetchComments(ctx, s.providers[c.Provider], next)
+		prov := s.provider(c.Provider)
+		if prov == nil {
+			m.mu.Lock()
+			m.active = false
+			m.mu.Unlock()
+			return
+		}
+		raw, err := s.fetchComments(ctx, prov, next)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		m.active = false

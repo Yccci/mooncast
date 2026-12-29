@@ -181,9 +181,17 @@ func candidateConfidence(pq ParsedQuery, c AnimeCandidate) (int, string) {
 	probe.NormCore = titleVariants.Replace(pq.NormCore)
 	c.Title = titleVariants.Replace(c.Title)
 	core := normalizeTitleCore(c.Title)
-	alias := pq.original != "" && core != probe.NormCore && core == titleVariants.Replace(normalizeTitleCore(pq.original))
-	if alias {
-		probe.NormCore = core
+	// 候选片名与请求片名/原始标题/标题桥别名（多语言译名）任一整名相等即视为别名命中；
+	// 仅做全名精确比对，衍生剧（如「鱿鱼游戏：真人挑战赛」）不会等于任一目标核心，仍按 title_mismatch 拒绝。
+	alias := false
+	if core != probe.NormCore {
+		for _, altCore := range aliasTitleCores(pq) {
+			if core == altCore {
+				probe.NormCore = core
+				alias = true
+				break
+			}
+		}
 	}
 	season := c.Season
 	if season == 0 {

@@ -31,8 +31,8 @@ func (r *matchOutcome) rank() int {
 }
 
 func (s *Service) evaluateSource(ctx context.Context, series string, pq ParsedQuery, c AnimeCandidate) *matchOutcome {
-	p, ok := s.providers[c.Provider]
-	if !ok {
+	p := s.provider(c.Provider)
+	if p == nil {
 		s.logCandidate(ctx, pq, c, "拒绝=provider_missing")
 		return nil
 	}

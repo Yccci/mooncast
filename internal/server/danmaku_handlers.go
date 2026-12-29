@@ -2,6 +2,7 @@ package server
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -16,6 +17,18 @@ func (h *Handler) danmakuService() *danmaku.Service {
 		return h.danmaku
 	}
 	return nil
+}
+
+// refreshDanmakuTMDBConfig 在 TMDB 设置变更后同步标题桥使用的 TMDB 配置。
+func (h *Handler) refreshDanmakuTMDBConfig(ctx context.Context) {
+	if h.danmaku == nil || h.db == nil {
+		return
+	}
+	all, err := h.db.GetAllSettings(ctx)
+	if err != nil {
+		return
+	}
+	h.danmaku.SetTMDBConfig(danmaku.TMDBConfigFromSettings(all))
 }
 
 // writeCompactJSON 对大体积弹幕响应按需启用 gzip，节省 70%+ 带宽，四端原生 HTTP 客户端透明解压。

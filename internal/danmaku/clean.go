@@ -59,8 +59,9 @@ type ParsedQuery struct {
 	Season      int
 	Episode     int
 	DurationSec float64
-	IsSpecial   bool // 用户本身在看花絮/预告
-	softKind    bool // 版本标签仅来自作品标题（如「XX 特别篇」），只作偏好而非硬过滤
+	IsSpecial   bool     // 用户本身在看花絮/预告
+	softKind    bool     // 版本标签仅来自作品标题（如「XX 特别篇」），只作偏好而非硬过滤
+	AltTitles   []string // 标题桥解析出的多语言别名（仅参与候选匹配，不进国内源搜索词）
 }
 
 // ParseMatchQuery 清洗并提取标准化片名、季号、集号、年份和类型。
@@ -78,6 +79,7 @@ func ParseMatchQuery(req MatchRequest) ParsedQuery {
 		Season:      req.Season,
 		Episode:     req.Episode,
 		DurationSec: req.DurationSec,
+		AltTitles:   append([]string(nil), req.AltTitles...),
 	}
 
 	// 1. 提取年份（优先入参，其次标题，再次文件名）

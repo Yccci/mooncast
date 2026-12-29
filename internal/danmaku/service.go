@@ -30,6 +30,8 @@ type Service struct {
 	log       *slog.Logger
 	cache     *Cache
 	providers map[string]Provider
+	overseas  map[string]Provider // 海外源：独立检索链路 + 独立代理策略 + 标题桥
+	bridge    *titleBridge        // TMDB 标题桥（未配置 TMDB 时禁用）
 	sf        singleflight.Group
 
 	// proxyURL 为弹幕引擎访问外部源使用的代理（nil 表示直连），可在运行期通过 SetProxyURL 修改。
@@ -48,6 +50,7 @@ func NewService(dataDir string, log *slog.Logger) *Service {
 		log:     log,
 		cache:   NewCache(dataDir, log),
 		epCache: make(map[string]epListCacheEntry, 32),
+		bridge:  newTitleBridge(),
 	}
 	s.hc = httpx.NewClient(httpx.ClientOptions{Timeout: 8 * time.Second, Proxy: s.proxyFunction})
 	s.providers = map[string]Provider{
@@ -59,7 +62,48 @@ func NewService(dataDir string, log *slog.Logger) *Service {
 		"animeko":  animeSource{hc: s.hc, name: "animeko"},
 		"bahamut":  animeSource{hc: s.hc, name: "bahamut"},
 	}
+	// 海外源按源区分代理策略：爱壹帆直连会被 Cloudflare 403 拦截，复用 s.hc 动态跟随弹幕代理（danmu_proxy_url）；
+	// 后续接入的韩剧TV/人人视频为国内直连接口，将使用固定直连客户端（不经代理）。
+	s.overseas = map[string]Provider{
+		"aiyifan": newAiyifanProvider(s.hc),
+	}
 	return s
+}
+
+// provider 按名称查找内置源（含国内源、动漫源与海外源）。
+func (s *Service) provider(name string) Provider {
+	if s == nil {
+		return nil
+	}
+	if p, ok := s.providers[name]; ok && p != nil {
+		return p
+	}
+	if p, ok := s.overseas[name]; ok && p != nil {
+		return p
+	}
+	return nil
+}
+
+// SetTMDBConfig 更新标题桥使用的 TMDB 配置（与刮削设置共用 tmdb_api_key / tmdb_proxy_url / tmdb_api_host / tmdb_language）。
+// 配置变化时清空标题桥缓存、搜索缓存与源健康熔断，使新配置立即生效。
+func (s *Service) SetTMDBConfig(cfg TMDBConfig) {
+	if s == nil || s.bridge == nil {
+		return
+	}
+	if !s.bridge.setConfig(cfg) {
+		return
+	}
+	s.scheduler.mu.Lock()
+	s.scheduler.searches = nil
+	s.scheduler.health = nil
+	s.scheduler.mu.Unlock()
+	if s.log != nil {
+		if strings.TrimSpace(cfg.APIKey) == "" {
+			s.log.Info("[弹幕] 标题桥已禁用（未配置 TMDB API Key）")
+		} else {
+			s.log.Info("[弹幕] 标题桥已启用（TMDB）")
+		}
+	}
 }
 
 // SetProxyURL 设置弹幕引擎访问外部源的 HTTP(S) 代理地址，留空表示直连。
@@ -165,7 +209,7 @@ func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
 }
 
 func matchCacheKeyMode(pq ParsedQuery, req MatchRequest, merge bool) string {
-	return fmt.Sprintf("rank8|merge=%t|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
+	return fmt.Sprintf("rank9|merge=%t|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
 		merge, seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
 		int(req.DurationSec), pq.IsSpecial, pq.softKind, pq.edition, pq.absolute, pq.manualEpisode)
 }
@@ -244,8 +288,8 @@ func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchRes
 }
 
 func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchRequest) *MatchResponse {
-	prov, ok := s.providers[req.BindProvider]
-	if !ok {
+	prov := s.provider(req.BindProvider)
+	if prov == nil {
 		return &MatchResponse{
 			Matched:     false,
 			EmptyKind:   "failed",
@@ -346,7 +390,11 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	if winner == nil {
 		start := time.Now()
 		var hadCandidates bool
-		winner, hadCandidates = s.matchSearchTerms(ctx, series, pq, s.searchAllRaw)
+		if len(s.overseas) > 0 {
+			winner, hadCandidates = s.matchTracks(ctx, series, pq, req)
+		} else {
+			winner, hadCandidates = s.matchSearchTerms(ctx, series, pq, s.searchAllRaw)
+		}
 		if s.log != nil && ctx.Err() == nil {
 			s.log.Info(fmt.Sprintf("[弹幕] 自动搜索完成 | %s | 找到候选=%t | %dms",
 				logTitle(pq.CleanTitle), hadCandidates, time.Since(start).Milliseconds()))
@@ -596,6 +644,10 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 		s.log.Info(fmt.Sprintf("[弹幕] 手动换源请求 | 关键词=%q | 类型=%q", logField(kw, 120), mediaType))
 	}
 	raw := s.searchAllRaw(searchCtx, kw, manualSearchTypeAllowed(wantType, "anime"), nil)
+	if len(s.overseas) > 0 {
+		// 手动换源同样展示海外源，方便用户手选绑定。
+		raw = append(raw, s.searchOverseasRaw(searchCtx, []string{kw})...)
+	}
 	wantCore := normalizeTitleCore(cleanMediaTitle(kw))
 	if wantCore == "" {
 		wantCore = normalizeTitleCore(kw)
@@ -679,8 +731,8 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 func (s *Service) ListManualEpisodes(ctx context.Context, provider, externalID string) ([]EpisodeCandidate, error) {
 	pKey := strings.TrimSpace(provider)
 	extKey := strings.TrimSpace(externalID)
-	prov, ok := s.providers[pKey]
-	if !ok {
+	prov := s.provider(pKey)
+	if prov == nil {
 		return nil, fmt.Errorf("不支持的弹幕平台：%s", provider)
 	}
 	cacheKey := pKey + "|" + extKey
@@ -723,8 +775,8 @@ func (s *Service) ListManualEpisodes(ctx context.Context, provider, externalID s
 
 // FetchByEpisode 直接按平台与分集拉取弹幕（用于手动切换单集弹幕）。
 func (s *Service) FetchByEpisode(ctx context.Context, provider, externalID, title string, year int, ep EpisodeCandidate, offsetSec float64) (*MatchResponse, error) {
-	prov, ok := s.providers[strings.TrimSpace(provider)]
-	if !ok {
+	prov := s.provider(strings.TrimSpace(provider))
+	if prov == nil {
 		return nil, fmt.Errorf("不支持的弹幕平台：%s", provider)
 	}
 	start := time.Now()

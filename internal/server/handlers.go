@@ -116,13 +116,14 @@ func NewHandler(
 		}
 	}
 	danmakuSvc := danmaku.NewService(dataDir, log)
+	var settings map[string]string
 	if db != nil {
-		if proxyURL, err := db.GetSetting(context.Background(), "danmu_proxy_url"); err == nil {
-			danmakuSvc.SetProxyURL(proxyURL)
+		if all, err := db.GetAllSettings(context.Background()); err == nil {
+			settings = all
+			danmakuSvc.SetProxyURL(all["danmu_proxy_url"])
+			danmakuSvc.SetMergeSources(all["danmu_merge_sources"] != "0")
 		}
-		if mergeSources, err := db.GetSetting(context.Background(), "danmu_merge_sources"); err == nil {
-			danmakuSvc.SetMergeSources(mergeSources != "0")
-		}
+		danmakuSvc.SetTMDBConfig(danmaku.TMDBConfigFromSettings(settings))
 	}
 	return &Handler{
 		db:           db,
@@ -3349,6 +3350,9 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if needScraperReload && h.scraper != nil {
 		h.scraper.InvalidateCaches()
+	}
+	if needScraperReload && h.danmaku != nil {
+		h.refreshDanmakuTMDBConfig(r.Context())
 	}
 	if len(securityChanges) > 0 && h.logMgr != nil {
 		h.logMgr.LogAction("系统配置", actor, "更新访问控制开关", "ip="+clientIPOf(r)+" "+strings.Join(securityChanges, " "))

@@ -30,6 +30,9 @@ func (h *Handler) enrichDanmaku(r *http.Request, req *danmaku.MatchRequest) {
 	}
 	req.LibraryIdentity = fmt.Sprintf("%d/%d/%d/%d/%s/%s", claims.UserID, m.ID, m.MetadataRevision, m.TMDBID, m.MetadataSource, m.MetadataSourceID)
 	req.OriginalTitle = m.OriginalTitle
+	if m.TMDBID > 0 {
+		req.TMDBID = m.TMDBID
+	}
 	if req.Title == "" {
 		req.Title = m.Title
 	}
