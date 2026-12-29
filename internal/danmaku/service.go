@@ -70,6 +70,7 @@ func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
 func (s *Service) Match(ctx context.Context, req MatchRequest) (result *MatchResponse, matchErr error) {
 	t0 := time.Now()
 	pq := ParseMatchQuery(req)
+	s.logRequest(ctx, req, pq)
 	defer func() { s.logMatch(ctx, pq, req, result, t0) }()
 	if pq.CleanTitle == "" && (req.BindProvider == "" || req.BindExternalID == "") {
 		return &MatchResponse{
@@ -220,10 +221,6 @@ func (s *Service) fetchBound(ctx context.Context, pq ParsedQuery, req MatchReque
 
 func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchRequest) *MatchResponse {
 	series := seriesIdentity(pq, req)
-	if s.log != nil {
-		s.log.Info(fmt.Sprintf("[弹幕] 匹配目标 | %s | 类型=%s | 季=%d | 集/期=%d | 日期=%d | 分段=%q | 版本=%q | 片长=%.0fs",
-			logTitle(pq.CleanTitle), pq.MediaType, pq.Season, pq.Episode, pq.edition.Date, pq.edition.Segment, pq.edition.Kind, pq.DurationSec))
-	}
 	reusable := pq.Episode > 0 && !pq.IsSpecial && !pq.manualEpisode && (pq.MediaType == "tv" || pq.MediaType == "anime")
 	var winner *matchOutcome
 	if reusable && !req.Force {
@@ -317,15 +314,14 @@ func (s *Service) matchSearchTerms(ctx context.Context, series string, pq Parsed
 			}
 			part, stop := context.WithTimeout(work, 3800*time.Millisecond)
 			// Do not drop slower providers just because a fast title matched.
+			s.logSearchRequest(work, term, includeAnime || pass == 1)
 			raw := search(part, term, includeAnime || pass == 1, nil)
 			stop()
-			ranked := s.filterAndRankCandidates(pq, raw)
+			ranked, rejects := s.filterAndRankCandidates(pq, raw)
 			for _, c := range ranked {
 				eligible[sourceID{c.Provider, c.ExternalID}] = true
 			}
-			if s.log != nil {
-				s.log.Info(fmt.Sprintf("[弹幕] 搜索候选 | 关键词=%q | 原始=%d | 有效=%d", logTitle(term), len(raw), len(ranked)))
-			}
+			s.logSearchReturns(work, term, raw, ranked, rejects)
 			hadCandidates = hadCandidates || len(ranked) > 0
 			var fresh []AnimeCandidate
 			for _, c := range ranked {
@@ -399,15 +395,17 @@ func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime
 	return all
 }
 
-func (s *Service) filterAndRankCandidates(pq ParsedQuery, raw []AnimeCandidate) []AnimeCandidate {
+func (s *Service) filterAndRankCandidates(pq ParsedQuery, raw []AnimeCandidate) ([]AnimeCandidate, []candidateReject) {
 	type dedupKey struct {
 		provider string
 		extID    string
 	}
 	bestByKey := make(map[dedupKey]AnimeCandidate, len(raw))
+	var rejects []candidateReject
 	for _, c := range raw {
 		score, reject := candidateConfidence(pq, c)
 		if reject != "" || score < 70 {
+			rejects = append(rejects, candidateReject{cand: c, score: score, reason: reject})
 			if s.log != nil && s.log.Enabled(context.Background(), slog.LevelDebug) {
 				reason, _, _ := strings.Cut(reject, "(")
 				s.log.Debug("[弹幕] 候选未通过", "provider", c.Provider, "reason", reason, "score", score)
@@ -433,7 +431,7 @@ func (s *Service) filterAndRankCandidates(pq ParsedQuery, raw []AnimeCandidate) 
 		}
 		return out[i].Provider+"|"+out[i].ExternalID < out[j].Provider+"|"+out[j].ExternalID
 	})
-	return out
+	return out, rejects
 }
 
 func pickTopCandidates(sorted []AnimeCandidate, limit int) []AnimeCandidate {
@@ -474,6 +472,9 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 	searchCtx, cancel := context.WithTimeout(ctx, 4500*time.Millisecond)
 	defer cancel()
 	wantType := normalizeMediaType(mediaType)
+	if s.log != nil && ctx.Err() == nil {
+		s.log.Info(fmt.Sprintf("[弹幕] 手动换源请求 | 关键词=%q | 类型=%q", logField(kw, 120), mediaType))
+	}
 	raw := s.searchAllRaw(searchCtx, kw, manualSearchTypeAllowed(wantType, "anime"), nil)
 	wantCore := normalizeTitleCore(cleanMediaTitle(kw))
 	if wantCore == "" {
@@ -548,7 +549,8 @@ func (s *Service) SearchManual(ctx context.Context, keyword, mediaType string) [
 		out = append(out, ranked[i].cand)
 	}
 	if s.log != nil && ctx.Err() == nil {
-		s.log.Info(fmt.Sprintf("[弹幕] 手动换源搜索 | %s | 候选=%d | %dms", logTitle(kw), len(out), time.Since(start).Milliseconds()))
+		s.log.Info(fmt.Sprintf("[弹幕] 手动换源搜索 | 关键词=%q | 类型=%q | 原始=%d | 去重后=%d | 候补=[%s] | %dms",
+			logField(kw, 120), mediaType, len(raw), len(out), candidateListBrief(out, false, 10), time.Since(start).Milliseconds()))
 	}
 	return out
 }
@@ -581,6 +583,10 @@ func (s *Service) ListManualEpisodes(ctx context.Context, provider, externalID s
 	}
 	if eps == nil {
 		eps = []EpisodeCandidate{}
+	}
+	if s.log != nil && ctx.Err() == nil {
+		s.log.Info(fmt.Sprintf("[弹幕] 手动分集搜索 | 平台=%s | 分集=%d | 候补=[%s]",
+			prov.DisplayName(), len(eps), episodeListBrief(eps, 8)))
 	}
 	if len(eps) > 0 {
 		s.epCacheMu.Lock()
