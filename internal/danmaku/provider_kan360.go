@@ -223,6 +223,12 @@ func ListKan360Episodes(ctx context.Context, hc *http.Client, catID, enID, site 
 	}
 
 	total := parseFlexibleInt(metaResp.Data.AllUpInfo[site])
+	if catID == "3" {
+		eps, err := kan360Variety(ctx, hc, metaURL, body)
+		if len(eps) > 0 || (err != nil && total <= 0 && len(metaResp.Data.AllEpiDetail[site]) == 0 && len(metaResp.Data.Playlinks[site]) == 0) {
+			return eps, err
+		}
+	}
 	// 电影（cat=1 或 total==0）：直接从 playlinks[site] 取正片链接
 	if total <= 0 {
 		if rawPL, ok := metaResp.Data.Playlinks[site]; ok && len(rawPL) > 0 {
