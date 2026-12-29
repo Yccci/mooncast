@@ -381,14 +381,20 @@ func (s *Service) logMatch(ctx context.Context, pq ParsedQuery, req MatchRequest
 
 func (s *Service) listEpisodes(ctx context.Context, p Provider, c AnimeCandidate) ([]EpisodeCandidate, error) {
 	start := time.Now()
-	eps, err := p.ListEpisodes(ctx, c)
-	s.logStage(ctx, p.Name(), "查询分集", start, len(eps), err)
+	src := c.Provider
+	if src == "" {
+		src = p.Name()
+	}
+	reqCtx := withDanmakuSource(ctx, src)
+	eps, err := p.ListEpisodes(reqCtx, c)
+	s.logStage(ctx, src, "查询分集", start, len(eps), err)
 	return eps, err
 }
 
 func (s *Service) fetchComments(ctx context.Context, p Provider, ep EpisodeCandidate) ([]Comment, error) {
 	start := time.Now()
-	raw, err := p.FetchComments(ctx, ep)
+	reqCtx := withDanmakuSource(ctx, p.Name())
+	raw, err := p.FetchComments(reqCtx, ep)
 	s.logStage(ctx, p.Name(), "拉取弹幕", start, len(raw), err)
 	return raw, err
 }

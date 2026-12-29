@@ -11,29 +11,29 @@ import (
 )
 
 type searchEntry struct {
-	rows []AnimeCandidate
+	rows  []AnimeCandidate
 	until time.Time
 }
 
 type sourceHealth struct {
 	failures int
-	until time.Time
+	until    time.Time
 }
 
 type rememberedSource struct {
 	candidate AnimeCandidate
-	until time.Time
+	until     time.Time
 }
 
 type matchScheduler struct {
-	mu sync.Mutex
+	mu       sync.Mutex
 	searches map[string]searchEntry
-	health map[string]sourceHealth
-	history map[string]rememberedSource
-	flights singleflight.Group
-	pending map[string]*time.Timer
-	warm map[string]warmEpisode
-	active bool
+	health   map[string]sourceHealth
+	history  map[string]rememberedSource
+	flights  singleflight.Group
+	pending  map[string]*time.Timer
+	warm     map[string]warmEpisode
+	active   bool
 }
 
 func (s *Service) searchSource(ctx context.Context, name, kw string, search func(context.Context, string) ([]AnimeCandidate, error)) []AnimeCandidate {
@@ -57,6 +57,8 @@ func (s *Service) searchSource(ctx context.Context, name, kw string, search func
 		}
 		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 		defer cancel()
+		// 标记弹幕源 ID：传输层按源选择直连或代理，取消/超时不随调用方结束。
+		work = withDanmakuSource(work, name)
 		start := time.Now()
 		rows, err := search(work, kw)
 		if err == nil && work.Err() != nil {
@@ -84,9 +86,9 @@ func (s *Service) searchSource(ctx context.Context, name, kw string, search func
 		if m.searches == nil || len(m.searches) >= 128 {
 			m.searches = make(map[string]searchEntry)
 		}
-		ttl := 3*time.Minute
+		ttl := 3 * time.Minute
 		if len(rows) == 0 {
-			ttl = 20*time.Second
+			ttl = 20 * time.Second
 		}
 		m.searches[key] = searchEntry{rows, time.Now().Add(ttl)}
 		return rows, nil
@@ -125,7 +127,7 @@ func (m *matchScheduler) remember(key string, c AnimeCandidate) {
 		m.history = make(map[string]rememberedSource)
 	}
 	c.Episodes = nil
-	m.history[key] = rememberedSource{c, time.Now().Add(24*time.Hour)}
+	m.history[key] = rememberedSource{c, time.Now().Add(24 * time.Hour)}
 }
 
 type warmEpisode struct {
@@ -196,7 +198,7 @@ func (s *Service) scheduleNext(series string, c AnimeCandidate, next EpisodeCand
 			if m.warm == nil || len(m.warm) >= 2 {
 				m.warm = make(map[string]warmEpisode)
 			}
-			m.warm[warmKey(series, c, next)] = warmEpisode{raw, time.Now().Add(90*time.Minute)}
+			m.warm[warmKey(series, c, next)] = warmEpisode{raw, time.Now().Add(90 * time.Minute)}
 		}
 	})
 	m.pending[series] = timer

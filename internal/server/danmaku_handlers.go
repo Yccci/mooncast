@@ -7,10 +7,57 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"mooncast/internal/danmaku"
 	"mooncast/internal/database"
 )
+
+// parseDanmuSourceModes 解析持久化的弹幕源直连/代理策略 JSON（损坏时回退空映射，即全部走代理）。
+func parseDanmuSourceModes(raw string) map[string]string {
+	out := map[string]string{}
+	if strings.TrimSpace(raw) == "" {
+		return out
+	}
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return map[string]string{}
+	}
+	return out
+}
+
+// danmakuSourceModesForResponse 返回全部弹幕源的完整直连/代理映射，供设置页渲染开关。
+func danmakuSourceModesForResponse(svc *danmaku.Service, stored map[string]string) map[string]string {
+	if svc != nil {
+		return svc.SourceModes()
+	}
+	out := make(map[string]string, len(danmaku.SourceCatalog()))
+	for _, info := range danmaku.SourceCatalog() {
+		mode := danmaku.NormalizeSourceMode(stored[info.ID])
+		out[info.ID] = mode
+	}
+	return out
+}
+
+// testDanmakuSources 一键测试各弹幕源当前直连/代理策略下的实时连通性。
+func (h *Handler) testDanmakuSources(w http.ResponseWriter, r *http.Request) {
+	svc := h.danmakuService()
+	if svc == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "弹幕服务未初始化")
+		return
+	}
+	var body struct {
+		Sources []string `json:"sources"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	start := time.Now()
+	results := svc.TestSources(r.Context(), body.Sources)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"results":    results,
+		"elapsed_ms": time.Since(start).Milliseconds(),
+	})
+}
 
 func (h *Handler) danmakuService() *danmaku.Service {
 	if h.danmaku != nil {

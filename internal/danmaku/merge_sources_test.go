@@ -127,7 +127,7 @@ func TestMatchCacheKeyIncludesMergeMode(t *testing.T) {
 	if on != matchCacheKey(pq, req) {
 		t.Fatal("default cache key should use merge mode")
 	}
-	if len(on) < 6 || on[:6] != "rank9|" {
+	if len(on) < 7 || on[:7] != "rank10|" {
 		t.Fatalf("unexpected cache key prefix: %q", on)
 	}
 }

@@ -233,6 +233,7 @@ func NewRouter(h *Handler) http.Handler {
 			adm.Post("/settings/fnos/sync-cookie", h.syncFnosCookie)
 			adm.Post("/settings/tmdb/test", h.testTMDB)
 			adm.Post("/settings/proxy/test", h.testProxy)
+			adm.Post("/danmaku/sources/test", h.testDanmakuSources)
 			adm.Get("/settings/update/check", h.checkSystemUpdate)
 			adm.Post("/settings/update/probe", h.probeUpdateNodes)
 			adm.Post("/settings/update/apply", h.applySystemUpdate)

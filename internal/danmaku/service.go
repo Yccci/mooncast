@@ -38,6 +38,10 @@ type Service struct {
 	proxyMu  sync.RWMutex
 	proxyURL *url.URL
 
+	// sourceModes 保存各弹幕源独立的直连/代理策略（direct 表示强制直连，其余沿用全局弹幕代理）。
+	sourceModeMu sync.RWMutex
+	sourceModes  map[string]string
+
 	// mergeDisabled 为 false（零值）时默认开启多源弹幕合并。
 	mergeDisabled atomic.Bool
 
@@ -52,7 +56,18 @@ func NewService(dataDir string, log *slog.Logger) *Service {
 		epCache: make(map[string]epListCacheEntry, 32),
 		bridge:  newTitleBridge(),
 	}
-	s.hc = httpx.NewClient(httpx.ClientOptions{Timeout: 8 * time.Second, Proxy: s.proxyFunction})
+	// 按源分流直连/代理：同一连接池客户端内由 sourceRouteTransport 根据请求上下文里的弹幕源 ID
+	// 选择代理传输或直连传输；未标记来源的请求沿用全局弹幕代理（danmu_proxy_url）。
+	proxyClient := httpx.NewClient(httpx.ClientOptions{Timeout: 8 * time.Second, Proxy: s.proxyFunction})
+	directClient := httpx.NewClient(httpx.ClientOptions{Timeout: 8 * time.Second})
+	s.hc = &http.Client{
+		Timeout: 8 * time.Second,
+		Transport: &sourceRouteTransport{
+			svc:     s,
+			proxied: proxyClient.Transport,
+			direct:  directClient.Transport,
+		},
+	}
 	s.providers = map[string]Provider{
 		"tencent":  newTencentProvider(s.hc),
 		"iqiyi":    newIqiyiProvider(s.hc),
@@ -209,7 +224,7 @@ func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
 }
 
 func matchCacheKeyMode(pq ParsedQuery, req MatchRequest, merge bool) string {
-	return fmt.Sprintf("rank9|merge=%t|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
+	return fmt.Sprintf("rank10|merge=%t|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
 		merge, seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
 		int(req.DurationSec), pq.IsSpecial, pq.softKind, pq.edition, pq.absolute, pq.manualEpisode)
 }
@@ -371,6 +386,7 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	series := seriesIdentity(pq, req)
 	reusable := pq.Episode > 0 && !pq.IsSpecial && !pq.manualEpisode && (pq.MediaType == "tv" || pq.MediaType == "anime")
 	var winner *matchOutcome
+	var hadCandidates bool
 	if reusable && !req.Force {
 		if prev, ok := s.scheduler.recall(series); ok {
 			if confidence, reject := candidateConfidence(pq, prev); reject == "" && confidence >= 80 {
@@ -389,12 +405,7 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	}
 	if winner == nil {
 		start := time.Now()
-		var hadCandidates bool
-		if len(s.overseas) > 0 {
-			winner, hadCandidates = s.matchTracks(ctx, series, pq, req)
-		} else {
-			winner, hadCandidates = s.matchSearchTerms(ctx, series, pq, s.searchAllRaw)
-		}
+		winner, hadCandidates = s.matchTracks(ctx, series, pq, req)
 		if s.log != nil && ctx.Err() == nil {
 			s.log.Info(fmt.Sprintf("[弹幕] 自动搜索完成 | %s | 找到候选=%t | %dms",
 				logTitle(pq.CleanTitle), hadCandidates, time.Since(start).Milliseconds()))
@@ -440,64 +451,6 @@ func (s *Service) matchAuto(ctx context.Context, pq ParsedQuery, req MatchReques
 	}
 }
 
-// matchSearchTerms validates actual episodes/comments before stopping alias fallback.
-// 所有来源（含动漫源）并行检索，不再分两轮；动漫倾向由候选评分项决定。
-// Keep a single bounded work context and avoid re-fetching the same candidate across terms.
-func (s *Service) matchSearchTerms(ctx context.Context, series string, pq ParsedQuery,
-	search func(context.Context, string, bool, *ParsedQuery) []AnimeCandidate) (*matchOutcome, bool) {
-	work, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	terms := searchTerms(pq)
-	type sourceID struct{ provider, id string }
-	attempted := make(map[sourceID]bool)
-	eligible := make(map[sourceID]bool)
-	defer func() {
-		if s.log != nil {
-			s.log.Info(fmt.Sprintf("[弹幕] 候选汇总 | %s | 有效候选=%d | 已尝试=%d", logTitle(pq.CleanTitle), len(eligible), len(attempted)))
-		}
-	}()
-	var winner *matchOutcome
-	hadCandidates := false
-	for _, term := range terms {
-		if work.Err() != nil {
-			return winner, hadCandidates
-		}
-		part, stop := context.WithTimeout(work, 3800*time.Millisecond)
-		// Do not drop slower providers just because a fast title matched.
-		s.logSearchRequest(work, term, true)
-		raw := search(part, term, true, nil)
-		stop()
-		ranked, rejects := s.filterAndRankCandidates(pq, raw)
-		for _, c := range ranked {
-			eligible[sourceID{c.Provider, c.ExternalID}] = true
-		}
-		s.logSearchReturns(work, term, raw, ranked, rejects)
-		hadCandidates = hadCandidates || len(ranked) > 0
-		var fresh []AnimeCandidate
-		for _, c := range ranked {
-			if !attempted[sourceID{c.Provider, c.ExternalID}] {
-				fresh = append(fresh, c)
-			}
-		}
-		top := pickTopCandidates(fresh, 6)
-		for len(top) > 0 && work.Err() == nil {
-			n := min(3, len(top))
-			for _, c := range top[:n] {
-				attempted[sourceID{c.Provider, c.ExternalID}] = true
-			}
-			candidate := s.raceSources(work, series, pq, top[:n])
-			if candidate != nil && (winner == nil || candidate.rank() > winner.rank()) {
-				winner = candidate
-			}
-			if winner != nil && winner.cand.Score >= 80 && winner.quality >= 55 {
-				return winner, hadCandidates
-			}
-			top = top[n:]
-		}
-	}
-	return winner, hadCandidates
-}
-
 func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime bool, auto *ParsedQuery) []AnimeCandidate {
 	kw := strings.TrimSpace(keyword)
 	if kw == "" {
@@ -512,7 +465,7 @@ func (s *Service) searchAllRaw(ctx context.Context, keyword string, includeAnime
 	results := make(chan searchResult, len(s.providers)+1)
 	count := 1
 	go func() {
-		results <- searchResult{rows: s.searchSource(work, "360影视", kw, func(w context.Context, term string) ([]AnimeCandidate, error) {
+		results <- searchResult{rows: s.searchSource(work, "kan360", kw, func(w context.Context, term string) ([]AnimeCandidate, error) {
 			return SearchKan360(w, s.hc, term)
 		})}
 	}()

@@ -206,18 +206,25 @@ func TestSearchTermsPreservePunctuation(t *testing.T) {
 	}
 
 	// 第一个词搜不到时，必须继续用保留标点的原始写法命中候选。
-	s := &Service{providers: map[string]Provider{"good": adaptiveSource{"good"}}}
+	var tried []string
+	good := scriptedProvider{
+		name: "good",
+		onSearch: func(term string) {
+			tried = append(tried, term)
+		},
+		search: func(term string) []AnimeCandidate {
+			if term != "奔跑吧·大湾区篇" {
+				return nil
+			}
+			return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: "奔跑吧·大湾区篇", MediaType: "variety", Year: 2026, EpisodeCount: 12}}
+		},
+		eps:      []EpisodeCandidate{{EpisodeNum: 2, EpisodeID: "two", Title: "第2期", DurationSec: 1200}},
+		comments: func() []Comment { return scriptedComments("v", 120, 1100) },
+	}
+	s := &Service{providers: map[string]Provider{"good": good}}
 	req := MatchRequest{Title: "奔跑吧·大湾区篇", MediaType: "variety", Year: 2026, Episode: 2, DurationSec: 1200}
 	pq = ParseMatchQuery(req)
-	var tried []string
-	search := func(_ context.Context, term string, _ bool, _ *ParsedQuery) []AnimeCandidate {
-		tried = append(tried, term)
-		if term != "奔跑吧·大湾区篇" {
-			return nil
-		}
-		return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: "奔跑吧·大湾区篇", MediaType: "variety", Year: 2026, EpisodeCount: 12}}
-	}
-	w, had := s.matchSearchTerms(context.Background(), "test", pq, search)
+	w, had := s.matchTracks(context.Background(), seriesIdentity(pq, req), pq, req)
 	if !had || w == nil || w.cand.Provider != "good" || len(tried) < 2 {
 		t.Fatalf("punctuation fallback failed: terms=%v had=%v winner=%v", tried, had, w != nil)
 	}

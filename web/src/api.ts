@@ -524,6 +524,11 @@ export const api = {
     request<SkipMark>('/api/v1/skipmarks', { method: 'PUT', body: JSON.stringify(payload) }),
 
   getDanmakuStatus: () => request<DanmakuStatus>('/api/v1/danmaku/status'),
+  testDanmakuSources: (sources?: string[]) =>
+    request<{ results: import('./types').DanmakuSourceTestResult[]; elapsed_ms: number }>(
+      '/api/v1/danmaku/sources/test',
+      { method: 'POST', body: JSON.stringify(sources ? { sources } : {}) },
+    ),
   loadDanmaku: (payload: { title?: string; file_name?: string }, signal?: AbortSignal) =>
     request<DanmakuLoadResult>('/api/v1/danmaku/load', {
       method: 'POST',

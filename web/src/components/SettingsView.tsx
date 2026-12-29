@@ -5,7 +5,7 @@ import { api, formatBytes, type UpdateJob } from '../api';
 declare const __BUNDLED_RELEASES__: {version:string;notes:string}[];
 const [bundledCurrent,bundledPrevious] = __BUNDLED_RELEASES__;
 const ReleaseNotes = React.lazy(() => import('./ReleaseNotes'));
-import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, StorageProvider, CloudStorageStats, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse } from '../types';
+import type { AdminCacheStats, AdminLibraryStorageItem, AdminPreviewSessionDetail, AdminStorageScope, StorageProvider, CloudStorageStats, AdminUser, CacheClearScope, QuarkProfile, ScraperSources, SettingsResponse, DanmakuSourceInfo, DanmakuSourceTestResult } from '../types';
 import { AdminLogsPanel } from './AdminLogsPanel';
 import { SubscriptionsView } from './SubscriptionsView';
 import { MacButton, MacSegmented, MacSwitch } from './MacControls';
@@ -24,6 +24,13 @@ function formatCacheBytes(bytes?: number): string {
 }
 
 const PREVIEW_CACHE_HOUR_PRESETS = ['0', '12', '24', '72', '168'] as const;
+
+const DANMU_SOURCE_GROUPS: Record<string, string> = {
+  domestic: '国内影视',
+  anime: '动漫',
+  aggregate: '聚合搜索',
+  overseas: '海外',
+};
 
 function formatPoolGB(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 GB';
@@ -172,6 +179,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
   const [danmuEnabled, setDanmuEnabled] = useState(true);
   const [danmuProxy, setDanmuProxy] = useState('');
   const [danmuMergeSources, setDanmuMergeSources] = useState(true);
+  const [danmuSources, setDanmuSources] = useState<DanmakuSourceInfo[]>([]);
+  const [danmuSourceModes, setDanmuSourceModes] = useState<Record<string, string>>({});
+  const [danmuSourceTestResults, setDanmuSourceTestResults] = useState<Record<string, DanmakuSourceTestResult>>({});
+  const [testingDanmuSources, setTestingDanmuSources] = useState(false);
   const [autoFind, setAutoFind] = useState(false);
   const [proxyFallbackEnabled, setProxyFallbackEnabled] = useState(false);
   const [logRetentionDays, setLogRetentionDays] = useState('14');
@@ -333,6 +344,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
       setDanmuEnabled(s.danmu_enabled !== false);
       setDanmuProxy(s.danmu_proxy_url || '');
       setDanmuMergeSources(s.danmu_merge_sources !== false);
+      setDanmuSources(s.danmu_sources || []);
+      setDanmuSourceModes(s.danmu_source_modes || {});
+      setDanmuSourceTestResults({});
       setAutoFind(s.track_auto_find_enabled === true);
       setProxyFallbackEnabled(s.proxy_fallback_enabled === true);
       setLogRetentionDays(s.log_retention_days || '14');
@@ -795,6 +809,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
     }
   };
 
+  const setDanmuSourceMode = (id: string, mode: string) => {
+    setDanmuSourceModes((prev) => ({ ...prev, [id]: mode }));
+    setDanmuSourceTestResults((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const handleTestDanmakuSources = async () => {
+    setTestingDanmuSources(true);
+    try {
+      const res = await api.testDanmakuSources();
+      const results = res.results || [];
+      const map: Record<string, DanmakuSourceTestResult> = {};
+      let ok = 0;
+      for (const r of results) {
+        map[r.id] = r;
+        if (r.ok) ok++;
+      }
+      setDanmuSourceTestResults(map);
+      if (ok === results.length) {
+        onNotify(`全部 ${results.length} 个弹幕源连接正常（耗时 ${res.elapsed_ms} ms）`);
+      } else {
+        onNotify(`${ok}/${results.length} 个弹幕源连接正常，其余源测试失败`, 'error');
+      }
+    } catch (err: unknown) {
+      onNotify(err instanceof Error ? err.message : '弹幕源连接测试失败', 'error');
+    } finally {
+      setTestingDanmuSources(false);
+    }
+  };
+
   const handleSaveSys = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedHours = Number(previewCacheHours);
@@ -819,6 +867,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
         danmu_enabled: danmuEnabled,
         danmu_proxy_url: danmuProxy,
         danmu_merge_sources: danmuMergeSources,
+        danmu_source_modes: danmuSourceModes,
         proxy_fallback_enabled: proxyFallbackEnabled,
         track_auto_find_enabled: autoFind,
         log_retention_days: logRetentionDays,
@@ -1904,8 +1953,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onNotify, onAccessPo
                     className="w-full subtle-chip rounded-xl px-3 py-2 text-[13px] outline-none"
                   />
                   <p className="text-[11px] text-[var(--text-tertiary)] mt-1">
-                    供 Bangumi、巴哈姆特等海外弹幕源使用，设置后所有弹幕源请求均经此代理；与 TMDB 代理相同的填写方式，保存后立即生效。
+                    未单独设置时所有弹幕源默认走此代理；与 TMDB 代理相同的填写方式，保存后立即生效。下方可按源单独切换直连/代理。
                   </p>
+                </div>
+                <div className="sm:col-span-3 rounded-2xl border border-[var(--border-hairline)] p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <h4 className="text-[13px] font-semibold">弹幕源连接方式</h4>
+                      <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                        为每个弹幕源单独选择走弹幕代理还是直连：开关打开=代理，关闭=直连。修改后先点击「保存系统配置」，再点击右侧按钮测试（测试使用已保存的配置）。
+                      </p>
+                    </div>
+                    <MacButton
+                      type="button"
+                      size="sm"
+                      onClick={handleTestDanmakuSources}
+                      disabled={testingDanmuSources || danmuSources.length === 0}
+                      className="self-start sm:self-auto shrink-0"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${testingDanmuSources ? 'animate-spin' : ''}`} />
+                      {testingDanmuSources ? '测试中...' : '一键测试连接'}
+                    </MacButton>
+                  </div>
+                  {danmuSources.length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {danmuSources.map((src) => {
+                        const mode = danmuSourceModes[src.id] === 'direct' ? 'direct' : 'proxy';
+                        const result = danmuSourceTestResults[src.id];
+                        return (
+                          <div key={src.id} className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-hairline)] px-3 py-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-[13px] font-medium truncate">{src.label}</span>
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-subtle)] text-[var(--text-tertiary)] shrink-0">
+                                  {DANMU_SOURCE_GROUPS[src.group] || src.group}
+                                </span>
+                              </div>
+                              {result ? (
+                                <div
+                                  className={`text-[11px] mt-0.5 truncate ${result.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-500'}`}
+                                  title={result.ok ? undefined : (result.message || '连接失败')}
+                                >
+                                  {result.ok
+                                    ? `连接正常 · ${result.latency_ms}ms · 候选 ${result.count}`
+                                    : `连接失败 · ${result.message || '未知错误'}`}
+                                </div>
+                              ) : null}
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-[11px] text-[var(--text-secondary)] w-8 text-right">{mode === 'direct' ? '直连' : '代理'}</span>
+                              <MacSwitch
+                                checked={mode !== 'direct'}
+                                onChange={(checked) => setDanmuSourceMode(src.id, checked ? 'proxy' : 'direct')}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[var(--text-tertiary)]">暂无可用弹幕源信息，请刷新页面重试。</p>
+                  )}
                 </div>
                 <div className="sm:col-span-3 flex justify-end">
                   <MacButton type="submit" variant="primary" size="sm" disabled={savingSys}>

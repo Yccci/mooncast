@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -116,46 +117,161 @@ func TestEditionSegmentFormats(t *testing.T) {
 	}
 }
 
-func TestSearchFallbackAfterMissingEpisode(t *testing.T) {
-	s := &Service{providers: map[string]Provider{"good": adaptiveSource{"good"}}}
-	pq := ParseMatchQuery(MatchRequest{Title: "测试", OriginalTitle: "Sample", MediaType: "tv", Episode: 2, Year: 2026, DurationSec: 1200})
-	var terms []string
-	search := func(_ context.Context, term string, _ bool, _ *ParsedQuery) []AnimeCandidate {
-		terms = append(terms, term)
-		if term == "测试" {
-			return []AnimeCandidate{{Provider: "missing", ExternalID: "one", Title: "测试", MediaType: "tv", Year: 2026, EpisodeCount: 10}}
+type scriptedProvider struct {
+	name     string
+	delay    time.Duration
+	onSearch func(term string)
+	search   func(term string) []AnimeCandidate
+	eps      []EpisodeCandidate
+	comments func() []Comment
+}
+
+func (p scriptedProvider) Name() string        { return p.name }
+func (p scriptedProvider) DisplayName() string { return p.name }
+
+func (p scriptedProvider) Search(ctx context.Context, keyword string) ([]AnimeCandidate, error) {
+	if p.delay > 0 {
+		timer := time.NewTimer(p.delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
 		}
-		return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: "Sample", MediaType: "tv", Year: 2026, EpisodeCount: 10}}
 	}
-	w, had := s.matchSearchTerms(context.Background(), "test", pq, search)
-	if !had || w == nil || w.cand.Provider != "good" || len(terms) < 2 {
-		t.Fatalf("alias fallback failed: terms=%v winner=%v", terms, w != nil)
+	if p.onSearch != nil {
+		p.onSearch(keyword)
+	}
+	if p.search == nil {
+		return nil, nil
+	}
+	return p.search(keyword), nil
+}
+
+func (p scriptedProvider) ListEpisodes(context.Context, AnimeCandidate) ([]EpisodeCandidate, error) {
+	return p.eps, nil
+}
+
+func (p scriptedProvider) FetchComments(context.Context, EpisodeCandidate) ([]Comment, error) {
+	if p.comments == nil {
+		return nil, nil
+	}
+	return p.comments(), nil
+}
+
+func scriptedComments(prefix string, n int, span float64) []Comment {
+	out := make([]Comment, 0, n)
+	for i := 1; i <= n; i++ {
+		sec := span * float64(i) / float64(n+1)
+		out = append(out, Comment{TimeSec: sec, Mode: ModeScroll, Text: fmt.Sprintf("%s弹幕%d", prefix, i)})
+	}
+	return out
+}
+
+func TestSearchFallbackAfterMissingEpisode(t *testing.T) {
+	var mu sync.Mutex
+	var terms []string
+	record := func(term string) {
+		mu.Lock()
+		terms = append(terms, term)
+		mu.Unlock()
+	}
+	missing := scriptedProvider{
+		name:     "missing",
+		onSearch: record,
+		search: func(string) []AnimeCandidate {
+			return []AnimeCandidate{{Provider: "missing", ExternalID: "one", Title: "测试", MediaType: "tv", Year: 2026, EpisodeCount: 10}}
+		},
+		eps:      []EpisodeCandidate{{EpisodeNum: 1, EpisodeID: "m1", Title: "第1集", DurationSec: 1200}},
+		comments: func() []Comment { return scriptedComments("m", 60, 1100) },
+	}
+	good := scriptedProvider{
+		name:     "good",
+		onSearch: record,
+		search: func(term string) []AnimeCandidate {
+			if term != "Sample" {
+				return nil
+			}
+			return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: "Sample", MediaType: "tv", Year: 2026, EpisodeCount: 10}}
+		},
+		eps:      []EpisodeCandidate{{EpisodeNum: 2, EpisodeID: "g2", Title: "第2集", DurationSec: 1200}},
+		comments: func() []Comment { return scriptedComments("g", 120, 1100) },
+	}
+	s := &Service{providers: map[string]Provider{"missing": missing, "good": good}}
+	req := MatchRequest{Title: "测试", OriginalTitle: "Sample", MediaType: "tv", Episode: 2, Year: 2026, DurationSec: 1200}
+	pq := ParseMatchQuery(req)
+	w, had := s.matchTracks(context.Background(), seriesIdentity(pq, req), pq, req)
+	distinct := map[string]bool{}
+	for _, term := range terms {
+		distinct[term] = true
+	}
+	if !had || w == nil || w.cand.Provider != "good" || len(distinct) < 2 {
+		t.Fatalf("alias fallback failed: terms=%v had=%t winner=%v", terms, had, w != nil)
 	}
 }
 
 func TestAnimeSourceSearchedInParallel(t *testing.T) {
-	s := &Service{providers: map[string]Provider{"good": adaptiveSource{"good"}}}
-	pq := ParseMatchQuery(MatchRequest{Title: "Sample", MediaType: "tv", Episode: 2, Year: 2026, DurationSec: 1440})
-	if animeQuery(pq) || queryAnimeAffinity(pq) != animeAffinityLikely {
-		t.Fatalf("anime affinity = %d, want likely", queryAnimeAffinity(pq))
-	}
+	var mu sync.Mutex
 	seen := make(map[string]int)
-	search := func(_ context.Context, term string, includeAnime bool, _ *ParsedQuery) []AnimeCandidate {
-		if !includeAnime {
-			t.Fatal("anime sources must participate in the first and only search")
-		}
-		seen[term]++
-		return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: term, MediaType: "anime", Year: 2026, EpisodeCount: 10}}
+	good := scriptedProvider{
+		name: "good",
+		onSearch: func(term string) {
+			mu.Lock()
+			seen[term]++
+			mu.Unlock()
+		},
+		search: func(term string) []AnimeCandidate {
+			return []AnimeCandidate{{Provider: "good", ExternalID: "two", Title: term, MediaType: "anime", Year: 2026, EpisodeCount: 10}}
+		},
+		eps:      []EpisodeCandidate{{EpisodeNum: 2, EpisodeID: "two", DurationSec: 1200}},
+		comments: func() []Comment { return scriptedComments("a", 120, 1100) },
 	}
-	// Fake provider has a 1200-second episode, within the 20% tolerance.
-	w, had := s.matchSearchTerms(context.Background(), "test", pq, search)
+	s := &Service{providers: map[string]Provider{"good": good}}
+	req := MatchRequest{Title: "Sample", MediaType: "tv", Episode: 2, Year: 2026, DurationSec: 1440}
+	pq := ParseMatchQuery(req)
+	w, had := s.matchTracks(context.Background(), seriesIdentity(pq, req), pq, req)
 	if !had || w == nil {
 		t.Fatalf("anime candidate not matched: had=%t matched=%t", had, w != nil)
 	}
+	if len(seen) == 0 {
+		t.Fatal("search was not called")
+	}
 	for term, n := range seen {
 		if n != 1 {
-			t.Fatalf("term %q searched %d times; sequential second round should be removed", term, n)
+			t.Fatalf("term %q searched %d times; duplicate term search detected", term, n)
 		}
+	}
+}
+
+// 慢搜索源不得阻塞快源候选的评估：快源应立即完成匹配，而不是等最慢源超时。
+func TestStreamFastSourceNotBlockedBySlowSource(t *testing.T) {
+	mk := func(name string) scriptedProvider {
+		return scriptedProvider{
+			name: name,
+			search: func(string) []AnimeCandidate {
+				return []AnimeCandidate{{Provider: name, ExternalID: "id-" + name, Title: "测试剧集", MediaType: "tv", Year: 2026, EpisodeCount: 12}}
+			},
+			eps: []EpisodeCandidate{{EpisodeNum: 1, EpisodeID: "ep-1", Title: "第1集", DurationSec: 1200}},
+			comments: func() []Comment {
+				return scriptedComments(name, 80, 1100)
+			},
+		}
+	}
+	slow := mk("slow")
+	slow.delay = 3500 * time.Millisecond
+	slow.comments = nil
+	fast := mk("fast")
+	s := &Service{providers: map[string]Provider{"slow": slow, "fast": fast}}
+	req := MatchRequest{Title: "测试剧集", MediaType: "tv", Year: 2026, Episode: 1, DurationSec: 1200}
+	pq := ParseMatchQuery(req)
+	start := time.Now()
+	w, had := s.matchTracks(context.Background(), seriesIdentity(pq, req), pq, req)
+	elapsed := time.Since(start)
+	if !had || w == nil || w.cand.Provider != "fast" {
+		t.Fatalf("快源应命中: winner=%+v had=%t", w, had)
+	}
+	if elapsed >= 2200*time.Millisecond {
+		t.Fatalf("慢源阻塞了快源: elapsed=%s", elapsed)
 	}
 }
 
@@ -208,8 +324,8 @@ func TestSourceBudget(t *testing.T) {
 
 type adaptiveSource struct{ name string }
 
-func (p adaptiveSource) Name() string { return p.name }
-func (p adaptiveSource) DisplayName() string { return p.name }
+func (p adaptiveSource) Name() string                                             { return p.name }
+func (p adaptiveSource) DisplayName() string                                      { return p.name }
 func (p adaptiveSource) Search(context.Context, string) ([]AnimeCandidate, error) { return nil, nil }
 func (p adaptiveSource) ListEpisodes(context.Context, AnimeCandidate) ([]EpisodeCandidate, error) {
 	return []EpisodeCandidate{{EpisodeNum: 2, EpisodeID: "two", DurationSec: 1200}}, nil
@@ -217,7 +333,7 @@ func (p adaptiveSource) ListEpisodes(context.Context, AnimeCandidate) ([]Episode
 func (p adaptiveSource) FetchComments(context.Context, EpisodeCandidate) ([]Comment, error) {
 	var out []Comment
 	for i := 1; i <= 120; i++ {
-		sec := float64(i*9)
+		sec := float64(i * 9)
 		if p.name == "poor" {
 			sec /= 3
 		}

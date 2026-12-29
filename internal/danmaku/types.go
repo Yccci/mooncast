@@ -67,15 +67,15 @@ type MatchRequest struct {
 	TMDBID          int      `json:"-"`
 	AltTitles       []string `json:"-"`
 	Viewer          int64    `json:"-"`
-	Title       string  `json:"title"`
-	FileName    string  `json:"file_name"`
-	MediaType   string  `json:"media_type"` // "movie" | "tv" | "anime" | ""
-	Year        int     `json:"year"`
-	Season      int     `json:"season"`
-	Episode     int     `json:"episode"`
-	DurationSec float64 `json:"duration_sec"`
-	MediaKey    string  `json:"media_key"`
-	Force       bool    `json:"force"`
+	Title           string   `json:"title"`
+	FileName        string   `json:"file_name"`
+	MediaType       string   `json:"media_type"` // "movie" | "tv" | "anime" | ""
+	Year            int      `json:"year"`
+	Season          int      `json:"season"`
+	Episode         int      `json:"episode"`
+	DurationSec     float64  `json:"duration_sec"`
+	MediaKey        string   `json:"media_key"`
+	Force           bool     `json:"force"`
 	// 可选手动绑定覆盖（用户手选源跨集沿用）
 	BindProvider      string  `json:"bind_provider,omitempty"`
 	BindExternalID    string  `json:"bind_external_id,omitempty"`
@@ -104,11 +104,11 @@ type AnimeCandidate struct {
 
 // EpisodeCandidate 表示某作品下的一集（或电影正片）。
 type EpisodeCandidate struct {
-	EpisodeNum  int    `json:"episode_num"`
-	Title       string `json:"title"`
-	EpisodeID   string `json:"episode_id"`   // 用于拉取弹幕的唯一标识（URL / vid / cid）
-	PlayURL     string `json:"play_url,omitempty"`
-	DurationSec int    `json:"duration_sec,omitempty"`
+	EpisodeNum     int    `json:"episode_num"`
+	Title          string `json:"title"`
+	EpisodeID      string `json:"episode_id"` // 用于拉取弹幕的唯一标识（URL / vid / cid）
+	PlayURL        string `json:"play_url,omitempty"`
+	DurationSec    int    `json:"duration_sec,omitempty"`
 	alternateTitle string // supplementary upstream title; never serialized to clients
 }
 
@@ -197,6 +197,8 @@ func ProviderLabel(p string) string {
 		return "巴哈姆特"
 	case "youku":
 		return "优酷"
+	case "kan360", "360影视":
+		return "360影视"
 	case "aiyifan":
 		return "爱壹帆"
 	case "hanjutv":

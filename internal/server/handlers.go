@@ -122,6 +122,7 @@ func NewHandler(
 			settings = all
 			danmakuSvc.SetProxyURL(all["danmu_proxy_url"])
 			danmakuSvc.SetMergeSources(all["danmu_merge_sources"] != "0")
+			danmakuSvc.SetSourceModes(parseDanmuSourceModes(all["danmu_source_modes"]))
 		}
 		danmakuSvc.SetTMDBConfig(danmaku.TMDBConfigFromSettings(settings))
 	}
@@ -3041,6 +3042,8 @@ func (h *Handler) getSettings(w http.ResponseWriter, r *http.Request) {
 		"danmu_enabled":          all["danmu_enabled"] != "0",
 		"danmu_proxy_url":        all["danmu_proxy_url"],
 		"danmu_merge_sources":    all["danmu_merge_sources"] != "0",
+		"danmu_source_modes":     danmakuSourceModesForResponse(h.danmaku, parseDanmuSourceModes(all["danmu_source_modes"])),
+		"danmu_sources":          danmaku.SourceCatalog(),
 	})
 }
 
@@ -3091,9 +3094,10 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 		HistoryMaxEntries *string `json:"history_max_entries"`
 		HistoryRetentionDays *string `json:"history_retention_days"`
 		HistoryCleanupInterval *string `json:"history_cleanup_interval_minutes"`
-		DanmuEnabled         *bool     `json:"danmu_enabled"`
-		DanmuProxyURL        *string   `json:"danmu_proxy_url"`
-		DanmuMergeSources    *bool     `json:"danmu_merge_sources"`
+		DanmuEnabled         *bool              `json:"danmu_enabled"`
+		DanmuProxyURL        *string            `json:"danmu_proxy_url"`
+		DanmuMergeSources    *bool              `json:"danmu_merge_sources"`
+		DanmuSourceModes     map[string]string  `json:"danmu_source_modes"`
 		ProxyFallbackEnabled *bool     `json:"proxy_fallback_enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -3309,6 +3313,21 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 			kv["danmu_merge_sources"] = "0"
 		}
 	}
+	var sourceModes map[string]string
+	if body.DanmuSourceModes != nil {
+		for id := range body.DanmuSourceModes {
+			if !danmaku.IsKnownSource(id) {
+				writeJSONError(w, http.StatusBadRequest, "validation", "未知弹幕源："+id)
+				return
+			}
+		}
+		sourceModes = make(map[string]string, len(danmaku.SourceCatalog()))
+		for _, info := range danmaku.SourceCatalog() {
+			sourceModes[info.ID] = danmaku.NormalizeSourceMode(body.DanmuSourceModes[info.ID])
+		}
+		rawModes, _ := json.Marshal(sourceModes)
+		kv["danmu_source_modes"] = string(rawModes)
+	}
 	if body.ProxyFallbackEnabled != nil {
 		if *body.ProxyFallbackEnabled {
 			kv["proxy_fallback_enabled"] = "1"
@@ -3328,6 +3347,9 @@ func (h *Handler) updateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.DanmuMergeSources != nil && h.danmaku != nil {
 		h.danmaku.SetMergeSources(*body.DanmuMergeSources)
+	}
+	if sourceModes != nil && h.danmaku != nil {
+		h.danmaku.SetSourceModes(sourceModes)
 	}
 	actor := "admin"
 	if claims := GetClaims(r.Context()); claims != nil && claims.Username != "" {

@@ -163,6 +163,50 @@ func TestMatchTracksStrongOverseasSkipsSlowDomestic(t *testing.T) {
 	}
 }
 
+// 复现真实问题场景：国内快源先给出弱结果，海外源稍后带回另一批弹幕；
+// 慢搜索源（如超时的 360）不得阻塞快源候选评估，两者应在收尾窗口内合并。
+func TestMatchTracksWeakFastOutcomeMergesLaterOverseasWithoutWaitingSlowSearch(t *testing.T) {
+	anime := scriptedProvider{
+		name: "animeko",
+		search: func(string) []AnimeCandidate {
+			return []AnimeCandidate{{Provider: "animeko", ExternalID: "a1", Title: "穹庐下的魔女", MediaType: "anime", Year: 2026, EpisodeCount: 12}}
+		},
+		eps:      []EpisodeCandidate{{EpisodeNum: 1, EpisodeID: "a-ep1", Title: "第1集", DurationSec: 0}},
+		comments: func() []Comment { return scriptedComments("anime", 37, 1308) },
+	}
+	ov := scriptedProvider{
+		name:  "aiyifan",
+		delay: 250 * time.Millisecond,
+		search: func(string) []AnimeCandidate {
+			return []AnimeCandidate{{Provider: "aiyifan", ExternalID: "o1", Title: "穹庐下的魔女", MediaType: "anime", Year: 2026, EpisodeCount: 12}}
+		},
+		eps:      []EpisodeCandidate{{EpisodeNum: 1, EpisodeID: "o-ep1", Title: "01", DurationSec: 0}},
+		comments: func() []Comment { return scriptedComments("ov", 8, 800) },
+	}
+	slow := scriptedProvider{name: "slow", delay: 4 * time.Second, search: func(string) []AnimeCandidate { return nil }}
+	s := newTrackTestService(
+		map[string]Provider{"animeko": anime, "slow": slow},
+		map[string]Provider{"aiyifan": ov},
+	)
+	req := MatchRequest{Title: "穹庐下的魔女", MediaType: "anime", Year: 2026, Episode: 1}
+	pq := ParseMatchQuery(req)
+	start := time.Now()
+	w, had := s.matchTracks(context.Background(), seriesIdentity(pq, req), pq, req)
+	elapsed := time.Since(start)
+	if !had || w == nil {
+		t.Fatalf("应命中合并结果: winner=%+v had=%t", w, had)
+	}
+	if elapsed >= 2600*time.Millisecond {
+		t.Fatalf("等待慢源或被收尾窗口拖太久: %s", elapsed)
+	}
+	if len(w.sources) != 2 {
+		t.Fatalf("快速弱结果应与稍晚的海外结果合并: sources=%+v items=%d", w.sources, len(w.items))
+	}
+	if len(w.items) != 45 {
+		t.Fatalf("合并后条目=%d，期望 45", len(w.items))
+	}
+}
+
 func TestMatchTracksNoOverseasFallsBackToDomestic(t *testing.T) {
 	s := newTrackTestService(
 		map[string]Provider{"tencent": trackTestProvider{name: "tencent"}},
@@ -173,9 +217,6 @@ func TestMatchTracksNoOverseasFallsBackToDomestic(t *testing.T) {
 	w, had := s.matchTracks(context.Background(), seriesIdentity(pq, req), pq, req)
 	if !had || w == nil || w.cand.Provider != "tencent" {
 		t.Fatalf("无海外源时应回退国内源: winner=%+v had=%t", w, had)
-	}
-	if w, had := s.matchOverseas(context.Background(), seriesIdentity(pq, req), pq, req); w != nil || had {
-		t.Fatalf("无海外源时 matchOverseas 应返回 nil,false: %+v %t", w, had)
 	}
 }
 

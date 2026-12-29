@@ -496,6 +496,25 @@ export interface SettingsResponse {
   danmu_enabled?: boolean;
   danmu_proxy_url?: string;
   danmu_merge_sources?: boolean;
+  danmu_source_modes?: Record<string, string>;
+  danmu_sources?: DanmakuSourceInfo[];
+}
+
+export interface DanmakuSourceInfo {
+  id: string;
+  label: string;
+  group: string;
+}
+
+export interface DanmakuSourceTestResult {
+  id: string;
+  label: string;
+  group: string;
+  mode: string;
+  ok: boolean;
+  latency_ms: number;
+  count: number;
+  message?: string;
 }
 
 export interface DanmakuComment {
