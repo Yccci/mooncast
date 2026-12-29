@@ -59,6 +59,7 @@ type ParsedQuery struct {
 	Episode     int
 	DurationSec float64
 	IsSpecial   bool // 用户本身在看花絮/预告
+	softKind    bool // 版本标签仅来自作品标题（如「XX 特别篇」），只作偏好而非硬过滤
 }
 
 // ParseMatchQuery 清洗并提取标准化片名、季号、集号、年份和类型。

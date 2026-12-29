@@ -9,18 +9,59 @@ import (
 )
 
 var (
-	datePattern = regexp.MustCompile(`(?:^|[^0-9])((?:19|20)\d{2})(?:[年./_-]([0-9]{1,2})[月./_-]([0-9]{1,2})|([0-9]{2})([0-9]{2}))(?:日|[^0-9]|$)`)
-	issuePattern = regexp.MustCompile(`(?:第\s*)?([0-9一二三四五六七八九十百]+)\s*期`)
-	issueSegmentPattern = regexp.MustCompile(`^\s*[（(【\[·:：._-]?\s*([上中下])(?:集|篇|半场|半期|[）)】\]·:： ._-]|$)`)
-	segmentPattern = regexp.MustCompile(`[（(【\[]\s*([上中下])(?:集|篇|半场|半期)?\s*[）)】\]]|(?:^|[ ._·:：-])([上中下])(?:集|篇|半场|半期|$|[ ._·:：-])`)
-	specialPattern = regexp.MustCompile(`(?i)(?:^|[ ._\[(（-])(OVA|OAD|SP)\s*0*(\d*)(?:$|[ ._\])）-])`)
-	partPattern = regexp.MustCompile(`(?i)\bpart[ ._-]*([0-9]{1,2})\b`)
-	absolutePattern = regexp.MustCompile(`(?i)(?:总第|總第|absolute[ ._-]*|abs[ ._-]*)(\d{1,4})(?:集|话|話|\b)`)
+	datePattern         = regexp.MustCompile(`(?:^|[^0-9])((?:19|20)\d{2})(?:[年./_-]([0-9]{1,2})[月./_-]([0-9]{1,2})|([0-9]{2})([0-9]{2}))(?:日|[^0-9]|$)`)
+	issuePattern        = regexp.MustCompile(`(?:第\s*)?([0-9一二三四五六七八九十百]+)\s*期`)
+	issueSegmentPattern = regexp.MustCompile(`^\s*[（(【\[·:：._-]?\s*([上中下]|[一二三四五六七八九十])(?:集|篇|半场|半期|部分|部)?\s*(?:[）)】\]·:： ._-]|$)`)
+	segmentPattern      = regexp.MustCompile(`[（(【\[]\s*([上中下]|[一二三四五六七八九十])(?:集|篇|半场|半期|部分|部)?\s*[）)】\]]|(?:^|[ ._·:：-])([上中下])(?:集|篇|半场|半期|$|[ ._·:：-])`)
+	specialPattern      = regexp.MustCompile(`(?i)(?:^|[ ._\[(（-])(OVA|OAD|SP)\s*0*(\d*)(?:$|[ ._\])）-])`)
+	partPattern         = regexp.MustCompile(`(?i)\bpart[ ._-]*([0-9]{1,2})\b`)
+	absolutePattern     = regexp.MustCompile(`(?i)(?:总第|總第|absolute[ ._-]*|abs[ ._-]*)(\d{1,4})(?:集|话|話|\b)`)
+	reYearOnly          = regexp.MustCompile(`^[0-9]{4}$`)
 )
 
 type episodeEdition struct {
-	Date, Issue int
+	Date, Issue   int
 	Segment, Kind string
+}
+
+// editionTags 标识非正片/衍生栏目，避免花絮、回顾、陪看等条目与正片同号打平或抢跑。
+// 顺序决定归类标签，必须先匹配更具体的词。
+var editionTags = []struct{ tag, kind string }{
+	{"加更", "加更"},
+	{"纯享", "纯享"},
+	{"会员版", "会员版"},
+	{"先导", "先导"},
+	{"番外", "番外"},
+	{"特别篇", "特别篇"},
+	{"特别策划", "特别策划"},
+	{"花絮", "花絮"},
+	{"预告", "预告"},
+	{"精编回顾", "回顾"},
+	{"回顾特辑", "回顾"},
+	{"往期回顾", "回顾"},
+	{"精彩回顾", "回顾"},
+	{"精编", "精编"},
+	{"特辑", "特辑"},
+	{"福利篇", "福利"},
+	{"福利版", "福利"},
+	{"抢鲜", "抢鲜"},
+	{"抢先", "抢鲜"},
+	{"陪看", "陪看"},
+	{"直拍", "直拍"},
+	{"未播", "未播"},
+	{"彩蛋", "彩蛋"},
+	{"母带", "母带"},
+	{"豫见", "豫见"},
+	{"离场之后", "离场之后"},
+	{"赛前集结", "赛前集结"},
+	{"超前企划", "超前企划"},
+	{"高光时刻", "高光"},
+	{"预热直播", "预热直播"},
+	{"旅行日记", "日记"},
+	{"脱友日记", "日记"},
+	{"top10", "精选"},
+	{"好好玩公园", "好好玩"},
+	{"冠军团段子", "精选"},
 }
 
 // Delimited dates require both separators; compact dates require exactly eight digits.
@@ -83,9 +124,10 @@ func parseEdition(s string) (e episodeEdition) {
 	if m := segmentPattern.FindStringSubmatch(s); m != nil && e.Segment == "" {
 		e.Segment = m[1] + m[2]
 	}
-	for _, tag := range []string{"加更", "纯享", "会员版", "先导", "番外", "特别篇", "花絮", "预告"} {
-		if strings.Contains(s, tag) {
-			e.Kind = tag
+	low := strings.ToLower(s)
+	for _, def := range editionTags {
+		if strings.Contains(low, def.tag) {
+			e.Kind = def.kind
 			break
 		}
 	}
@@ -95,11 +137,35 @@ func parseEdition(s string) (e episodeEdition) {
 	return
 }
 
+// requestEdition 合并播放文件名与作品标题的版本提示。
+// 文件名是真实播放内容，其版本标签（加更/花絮/特别篇等）具有强制约束力；
+// 作品标题里出现的「特别篇」等字样可能只是剧集条目名，仅在缺少文件名时才作为软性偏好保留，
+// 否则会像「哈哈哈哈哈 特别篇」一样把所有正片分集都判成 edition_mismatch。
+func requestEdition(fileName, title string) (episodeEdition, bool) {
+	te := parseEdition(title)
+	if strings.TrimSpace(fileName) == "" {
+		return te, te.Kind != ""
+	}
+	fe := parseEdition(fileName)
+	e := fe
+	if e.Date == 0 {
+		e.Date = te.Date
+	}
+	if e.Issue == 0 {
+		e.Issue = te.Issue
+	}
+	if e.Segment == "" {
+		e.Segment = te.Segment
+	}
+	return e, false
+}
+
 func addEpisodeHints(pq *ParsedQuery, req MatchRequest) {
 	pq.original = strings.TrimSpace(req.OriginalTitle)
 	pq.manualEpisode = req.EpisodeOverride > 0 || req.BindEpisodeOffset != 0
 	raw := req.FileName + " " + req.Title
-	e := parseEdition(raw)
+	e, softKind := requestEdition(req.FileName, req.Title)
+	pq.softKind = softKind
 	if pq.MediaType != "movie" && (e.Issue > 0 || pq.MediaType == "variety" || (e.Date != 0 && e.Segment != "")) {
 		pq.MediaType = "variety"
 		if e.Issue > 0 && !pq.manualEpisode {
@@ -153,6 +219,35 @@ func candidateEdition(ep EpisodeCandidate) (episodeEdition, bool) {
 	return a, true
 }
 
+// embeddedIssuePrefix 返回「第N期」之前的前缀（剔除日期与季号标记）。
+// 平台偶尔把衍生栏目命名为「今天宇宙闪烁了吗第2期」这类长前缀形式；
+// 正片的前缀通常为空或就是作品名，据此区分避免裸请求错配到衍生节目。
+func embeddedIssuePrefix(s string) string {
+	if _, _, dateEnd := editionDateSpan(s); dateEnd > 0 {
+		s = strings.TrimPrefix(strings.TrimSpace(s[dateEnd:]), "期")
+	}
+	loc := issuePattern.FindStringIndex(s)
+	if loc == nil || loc[0] == 0 {
+		return ""
+	}
+	prefix := s[:loc[0]]
+	prefix = reSeasonCN.ReplaceAllString(prefix, "")
+	prefix = reSeasonEN.ReplaceAllString(prefix, "")
+	return strings.Trim(prefix, " ._·:：-—()（）[]【】")
+}
+
+func prefixMatchesShow(prefix string, pq ParsedQuery) bool {
+	p := normalizeTitleCore(prefix)
+	if p == "" || reYearOnly.MatchString(p) {
+		return true
+	}
+	want := pq.NormCore
+	if want == "" {
+		return true
+	}
+	return p == want || strings.Contains(want, p) || strings.Contains(p, want)
+}
+
 // editionScore is shared by selection and diagnostics so rejection reasons cannot drift.
 func editionScore(ep EpisodeCandidate, pq ParsedQuery) (int, string) {
 	want := pq.edition
@@ -161,7 +256,9 @@ func editionScore(ep EpisodeCandidate, pq ParsedQuery) (int, string) {
 		return 0, "metadata_conflict"
 	}
 	if got.Kind != want.Kind {
-		return 0, "edition_mismatch"
+		if !(pq.softKind && want.Kind != "" && got.Kind == "") {
+			return 0, "edition_mismatch"
+		}
 	}
 	if got.Segment != want.Segment {
 		if got.Segment == "" {
@@ -169,10 +266,18 @@ func editionScore(ep EpisodeCandidate, pq ParsedQuery) (int, string) {
 		}
 		return 0, "segment_mismatch"
 	}
-	if want.Kind == "" && (containsJunkKeyword(ep.Title) || containsJunkKeyword(ep.alternateTitle)) {
-		return 0, "junk_title"
+	if want.Kind == "" {
+		if containsJunkKeyword(ep.Title) || containsJunkKeyword(ep.alternateTitle) {
+			return 0, "junk_title"
+		}
+		if prefix := embeddedIssuePrefix(ep.Title); prefix != "" && !prefixMatchesShow(prefix, pq) {
+			return 0, "embedded_issue_prefix"
+		}
 	}
 	score := 0
+	if pq.softKind && want.Kind != "" && got.Kind == want.Kind {
+		score += 2
+	}
 	if want.Date != 0 && got.Date != 0 {
 		if want.Date != got.Date {
 			return 0, "date_mismatch"
@@ -210,19 +315,46 @@ func editionScore(ep EpisodeCandidate, pq ParsedQuery) (int, string) {
 }
 
 // 对同一期上下段、加更版及特别篇拒绝按列表下标猜测。
+// 同分时仅以片长裁决：唯一最长且明显更长的条目可视为正片，仍打平则拒配。
 func pickEdition(eps []EpisodeCandidate, pq ParsedQuery) (EpisodeCandidate, bool) {
-	best, tie := 0, false
-	var winner EpisodeCandidate
+	best := 0
+	var top []EpisodeCandidate
 	for _, ep := range eps {
 		score, reason := editionScore(ep, pq)
 		if reason != "" {
 			continue
 		}
 		if score > best {
-			best, winner, tie = score, ep, false
+			best, top = score, append(top[:0], ep)
 		} else if score == best {
-			tie = true
+			top = append(top, ep)
 		}
 	}
-	return winner, best > 0 && !tie
+	if best <= 0 || len(top) == 0 {
+		return EpisodeCandidate{}, false
+	}
+	if len(top) == 1 {
+		return top[0], true
+	}
+	maxDur, maxCount, winner := -1, 0, top[0]
+	for _, ep := range top {
+		switch {
+		case ep.DurationSec > maxDur:
+			maxDur, maxCount, winner = ep.DurationSec, 1, ep
+		case ep.DurationSec == maxDur:
+			maxCount++
+		}
+	}
+	if maxCount == 1 && maxDur > 0 {
+		second := 0
+		for _, ep := range top {
+			if ep.DurationSec != maxDur && ep.DurationSec > second {
+				second = ep.DurationSec
+			}
+		}
+		if maxDur-second >= 60 {
+			return winner, true
+		}
+	}
+	return EpisodeCandidate{}, false
 }

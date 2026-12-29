@@ -30,11 +30,20 @@ func animeFallbackQuery(pq ParsedQuery) bool {
 		(pq.DurationSec == 0 || (pq.DurationSec >= 1080 && pq.DurationSec <= 1800))
 }
 
+func rawSearchTitle(raw string) string {
+	s := strings.TrimSpace(reHTMLTag.ReplaceAllString(raw, ""))
+	s = strings.TrimSpace(reVideoExt.ReplaceAllString(s, ""))
+	if s == "" || len([]rune(s)) > 40 || strings.ContainsAny(s, `/\`) {
+		return ""
+	}
+	return s
+}
+
 func searchTerms(pq ParsedQuery) []string {
 	terms := []string{pq.SearchQuery}
 	add := func(term string) {
 		term = strings.TrimSpace(term)
-		if term == "" || len(term) > 240 || len(terms) >= 3 {
+		if term == "" || len(term) > 240 || len(terms) >= 4 {
 			return
 		}
 		for _, t := range terms {
@@ -45,6 +54,11 @@ func searchTerms(pq ParsedQuery) []string {
 		terms = append(terms, term)
 	}
 	add(pq.original)
+	// 保留原始标点写法（如「奔跑吧·大湾区篇」）：360 搜索对关键词里的间隔号敏感，
+	// cleanMediaTitle 把「·」换成空格后只返回旧季，导致新节目整条漏检。
+	if raw := rawSearchTitle(pq.RawTitle); raw != "" && raw != pq.SearchQuery && normalizeTitleCore(raw) == pq.NormCore {
+		add(raw)
+	}
 	add(pq.CleanTitle)
 	if pq.Season > 1 {
 		add(strings.TrimSpace(reSeasonCN.ReplaceAllString(pq.CleanTitle, "")) + strconv.Itoa(pq.Season))
@@ -76,6 +90,9 @@ func candidateConfidence(pq ParsedQuery, c AnimeCandidate) (int, string) {
 	season := c.Season
 	if season == 0 {
 		season = extractSeasonNumber(c.Title)
+	}
+	if pq.MediaType != "movie" && normalizeMediaType(c.MediaType) != "movie" {
+		probe.NormCore, probe.Season, core, season = resolveImplicitSeason(probe.NormCore, probe.Season, core, season)
 	}
 	if pq.Season > 1 && season == 0 && pq.MediaType != "movie" && core == probe.NormCore+strconv.Itoa(pq.Season) {
 		probe.NormCore, c.Season, season = core, pq.Season, pq.Season

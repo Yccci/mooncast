@@ -61,9 +61,9 @@ func preferredDuration(player float64, platform int) float64 {
 }
 
 func matchCacheKey(pq ParsedQuery, req MatchRequest) string {
-	return fmt.Sprintf("rank5|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|edition=%v|abs=%d|manual=%t",
+	return fmt.Sprintf("rank6|%s|%q|%q|%q|ep=%d|duration=%d|special=%t|soft=%t|edition=%v|abs=%d|manual=%t",
 		seriesIdentity(pq, req), pq.original, req.BindProvider, req.BindExternalID, pq.Episode,
-		int(req.DurationSec), pq.IsSpecial, pq.edition, pq.absolute, pq.manualEpisode)
+		int(req.DurationSec), pq.IsSpecial, pq.softKind, pq.edition, pq.absolute, pq.manualEpisode)
 }
 
 // Match 执行自动匹配或手选绑定拉取（内置 3 级缓存 + singleflight + 多源并发竞速 + 四重防错配校验）。

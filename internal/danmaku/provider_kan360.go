@@ -1,6 +1,7 @@
 package danmaku
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const defaultBrowserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -92,38 +94,61 @@ func map360CatToMediaType(catName, catID string) string {
 	return ""
 }
 
-// SearchKan360 调用 360 影视聚合接口一次性查出多平台正片候选与年份/类型元数据。
-func SearchKan360(ctx context.Context, hc *http.Client, keyword string) ([]AnimeCandidate, error) {
-	u := "https://api.so.360kan.com/index?force_v=1&kw=" + url.QueryEscape(keyword) + "&from=&pageno=1&v_ap=1&tab=all"
-	st, _, body, err := httpGetBytes(ctx, hc, u, map[string]string{
-		"Accept": "application/json",
-	}, 4<<20)
-	if err != nil || st != http.StatusOK {
-		return nil, err
-	}
+type kan360SearchRow struct {
+	TitleTxt  string          `json:"titleTxt"`
+	Title     string          `json:"title"`
+	Year      json.RawMessage `json:"year"`
+	CatName   string          `json:"cat_name"`
+	CatID     json.RawMessage `json:"cat_id"`
+	EnID      string          `json:"en_id"`
+	Playlinks json.RawMessage `json:"playlinks"`
+	Playlink  json.RawMessage `json:"playlink_sites"`
+}
 
-	var resp struct {
-		Data struct {
-			LongData struct {
-				Rows []struct {
-					TitleTxt  string          `json:"titleTxt"`
-					Title     string          `json:"title"`
-					Year      json.RawMessage `json:"year"`
-					CatName   string          `json:"cat_name"`
-					CatID     json.RawMessage `json:"cat_id"`
-					EnID      string          `json:"en_id"`
-					Playlinks json.RawMessage `json:"playlinks"`
-					Playlink  json.RawMessage `json:"playlink_sites"`
-				} `json:"rows"`
-			} `json:"longData"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, err
-	}
+type kan360SearchResponse struct {
+	Code int             `json:"code"`
+	Data json.RawMessage `json:"data"`
+}
 
+// rows 兼容 360 影视搜索接口 data.longData 的两种形态：
+// 有结果时是 {"rows":[...]}，无结果或瞬时波动时会直接返回空数组 []。
+func (r kan360SearchResponse) rows() []kan360SearchRow {
+	raw := bytes.TrimSpace(r.Data)
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil
+	}
+	var data struct {
+		LongData json.RawMessage `json:"longData"`
+	}
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil
+	}
+	ld := bytes.TrimSpace(data.LongData)
+	if len(ld) == 0 {
+		return nil
+	}
+	if ld[0] == '[' {
+		var rows []kan360SearchRow
+		if json.Unmarshal(ld, &rows) == nil {
+			return rows
+		}
+		return nil
+	}
+	if ld[0] != '{' {
+		return nil
+	}
+	var wrapped struct {
+		Rows []kan360SearchRow `json:"rows"`
+	}
+	if json.Unmarshal(ld, &wrapped) != nil {
+		return nil
+	}
+	return wrapped.Rows
+}
+
+func kan360SearchCandidates(rows []kan360SearchRow) []AnimeCandidate {
 	var out []AnimeCandidate
-	for _, row := range resp.Data.LongData.Rows {
+	for _, row := range rows {
 		title := strings.TrimSpace(row.TitleTxt)
 		if title == "" {
 			title = strings.TrimSpace(reHTMLTag.ReplaceAllString(row.Title, ""))
@@ -178,7 +203,59 @@ func SearchKan360(ctx context.Context, hc *http.Client, keyword string) ([]Anime
 			out = append(out, cand)
 		}
 	}
-	return out, nil
+	return out
+}
+
+// SearchKan360 调用 360 影视聚合接口一次性查出多平台正片候选与年份/类型元数据。
+// 360 偶发以 200 + 空 longData([]) 返回瞬时抖动；这里对空结果做有限重试，
+// 既避免把抖动当「真无结果」缓存，也避免空数组触发上层熔断。
+func SearchKan360(ctx context.Context, hc *http.Client, keyword string) ([]AnimeCandidate, error) {
+	u := "https://api.so.360kan.com/index?force_v=1&kw=" + url.QueryEscape(keyword) + "&from=&pageno=1&v_ap=1&tab=all"
+	const attempts = 3
+	var lastErr error
+	ok := false
+	for attempt := 0; attempt < attempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(time.Duration(attempt) * 200 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		st, _, body, err := httpGetBytes(ctx, hc, u, map[string]string{
+			"Accept":  "application/json",
+			"Referer": "https://www.360kan.com/",
+		}, 4<<20)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if st != http.StatusOK {
+			lastErr = fmt.Errorf("360 search HTTP %d", st)
+			continue
+		}
+		var resp kan360SearchResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.Code != 0 {
+			lastErr = fmt.Errorf("360 search code %d", resp.Code)
+			continue
+		}
+		ok = true
+		if rows := resp.rows(); len(rows) > 0 {
+			if cands := kan360SearchCandidates(rows); len(cands) > 0 {
+				return cands, nil
+			}
+		}
+	}
+	if !ok && lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, nil
 }
 
 // ParseKan360ExternalID 解析 "kan360:<catID>:<enID>:<site>"。

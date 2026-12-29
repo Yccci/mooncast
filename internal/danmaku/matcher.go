@@ -3,6 +3,7 @@ package danmaku
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -36,6 +37,17 @@ func ScoreCandidate(pq ParsedQuery, cand AnimeCandidate) (int, string) {
 	if wantCore == "" || candCore == "" {
 		return -1, "empty_core"
 	}
+	candType := normalizeMediaType(cand.MediaType)
+	if candType == "" {
+		candType = inferCandidateType(cand)
+	}
+	wantType := pq.MediaType
+	// 「喜人奇妙夜3」这类紧贴尾数的季号写法与「喜人奇妙夜 第3季」互为等价，
+	// 但仅在另一侧带有明确季号时归一，避免把「XX2」误当成任意无季号的候选。
+	wantSeason := pq.Season
+	if wantType != "movie" && candType != "movie" {
+		wantCore, wantSeason, candCore, candSeason = resolveImplicitSeason(wantCore, wantSeason, candCore, candSeason)
+	}
 
 	// ---- 第一重门禁（续）：标题精确匹配，严禁子串衍生剧误伤（如搜"功夫"绝不命中"功夫熊猫"） ----
 	score := 0
@@ -52,11 +64,6 @@ func ScoreCandidate(pq ParsedQuery, cand AnimeCandidate) (int, string) {
 	}
 
 	// ---- 第二重门禁：媒体类型硬隔离（电影 vs 剧集 vs 动漫） ----
-	candType := normalizeMediaType(cand.MediaType)
-	if candType == "" {
-		candType = inferCandidateType(cand)
-	}
-	wantType := pq.MediaType
 
 	if wantType == "variety" && (candType == "movie" || candType == "anime") {
 		return -1, "variety_type_conflict"
@@ -113,7 +120,6 @@ func ScoreCandidate(pq ParsedQuery, cand AnimeCandidate) (int, string) {
 	}
 
 	// ---- 第三重门禁：季号 + 年份强对齐 ----
-	wantSeason := pq.Season
 	if wantType != "movie" {
 		if wantSeason >= 2 {
 			if candSeason > 0 && candSeason != wantSeason {
@@ -182,6 +188,37 @@ func inferCandidateType(cand AnimeCandidate) string {
 		return "tv"
 	}
 	return ""
+}
+
+// splitTrailingSeason 将紧贴标题末尾的数字季号拆出（如「喜人奇妙夜3」→「喜人奇妙夜」, 3）。
+func splitTrailingSeason(core string) (string, int) {
+	i := len(core)
+	for i > 0 && core[i-1] >= '0' && core[i-1] <= '9' {
+		i--
+	}
+	if i == 0 || i == len(core) {
+		return core, 0
+	}
+	n, err := strconv.Atoi(core[i:])
+	if err != nil || n < 2 || n > 30 {
+		return core, 0
+	}
+	return core[:i], n
+}
+
+// resolveImplicitSeason 归一「紧贴数字季号」与「第N季」两种写法。
+func resolveImplicitSeason(wantCore string, wantSeason int, candCore string, candSeason int) (string, int, string, int) {
+	if wantSeason == 0 && candSeason >= 2 {
+		if base, n := splitTrailingSeason(wantCore); n == candSeason && base == candCore {
+			return base, n, candCore, candSeason
+		}
+	}
+	if wantSeason >= 2 && candSeason == 0 {
+		if base, n := splitTrailingSeason(candCore); n == wantSeason && base == wantCore {
+			return wantCore, wantSeason, base, n
+		}
+	}
+	return wantCore, wantSeason, candCore, candSeason
 }
 
 // matchTitleWithAllowedSuffix 仅允许安全后缀差异（如"4K修复版"/"导演剪辑版"/"粤语版"/"国语版"/"动画版"），
