@@ -240,20 +240,22 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
   ];
 
   return (
-    <div className={`min-w-0 rounded-xl border border-[var(--border-hairline)] overflow-hidden ${isExpanded ? 'col-span-full' : ''}`}>
-      <div className="p-2.5 sm:px-4 sm:py-3 space-y-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <PanTypeBadge item={item} compact />
-          <h3 title={item.title} className="flex-1 min-w-0 truncate text-[14px] sm:text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
-            {item.display_title || item.title}
-          </h3>
-          <span title={item.datetime} className="shrink-0 text-[10.5px] sm:text-xs tabular-nums text-[var(--text-tertiary)]">{date}</span>
+    <div className="min-w-0 rounded-xl border border-[var(--border-hairline)] overflow-hidden">
+      <div className="search-result-summary p-2.5 sm:px-4 sm:py-3">
+        <div className="search-result-heading flex items-center gap-1.5 min-w-0">
+          <div className="search-result-title flex flex-1 items-center gap-1.5 min-w-0">
+            <PanTypeBadge item={item} compact />
+            <h3 title={item.title} className="flex-1 min-w-0 truncate text-[14px] sm:text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
+              {item.display_title || item.title}
+            </h3>
+          </div>
+          <span title={item.datetime} className="search-result-date shrink-0 text-[10.5px] sm:text-xs tabular-nums text-[var(--text-tertiary)]">{date}</span>
         </div>
-        <div className="flex items-center gap-2 min-w-0 text-[11px] sm:text-xs leading-tight">
-          <span title={detail} className="flex-1 min-w-0 truncate text-[var(--text-secondary)]">{detail}</span>
-          <span title={item.source} className="max-w-[40%] shrink-0 truncate text-right text-[var(--text-tertiary)]">{source}</span>
+        <div className="search-result-subheading flex items-center gap-2 min-w-0 text-[11px] sm:text-xs leading-tight">
+          <span title={detail} className="search-result-detail flex-1 min-w-0 truncate text-[var(--text-secondary)]">{detail}</span>
+          <span title={item.source} className="search-result-source max-w-[40%] shrink-0 truncate text-right text-[var(--text-tertiary)]">{source}</span>
         </div>
-        <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+        <div className="search-result-metrics grid grid-cols-4 gap-1.5 sm:gap-2">
           {metrics.map(({label, value}) => (
             <div key={label} className="h-[50px] sm:h-[54px] min-w-0 rounded-lg bg-slate-900/[0.045] dark:bg-white/[0.06] flex flex-col items-center justify-center gap-1 px-1" title={value}>
               <span className="text-[10px] sm:text-[11px] text-[var(--text-tertiary)] leading-none">{label}</span>

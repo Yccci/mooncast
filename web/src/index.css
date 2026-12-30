@@ -221,7 +221,8 @@ video::-webkit-media-text-track-display-backdrop {
 }
 
 
-/* Search results: adapt to usable content width, not the browser viewport. */
+/* Search results stay single-column; only each card's summary changes
+   with the actual available content width. */
 .search-results-container {
   container-name: search-results;
   container-type: inline-size;
@@ -235,15 +236,33 @@ video::-webkit-media-text-track-display-backdrop {
   align-items: start;
 }
 
-@container search-results (min-width: 760px) {
-  .search-results-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
+.search-result-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-@container search-results (min-width: 1120px) {
-  .search-results-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@container search-results (min-width: 760px) {
+  .search-results-grid { gap: 10px; }
+
+  .search-result-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(112px, 0.48fr) minmax(320px, 44%);
+    grid-template-areas: "title date metrics" "detail source metrics";
+    grid-template-rows: 1fr 1fr;
+    column-gap: 16px;
+    row-gap: 4px;
+    align-items: center;
+    padding-block: 10px;
   }
+
+  .search-result-heading,
+  .search-result-subheading { display: contents; }
+
+  .search-result-title { grid-area: title; align-self: end; }
+  .search-result-detail { grid-area: detail; align-self: start; font-size: 12px; line-height: 1.25; }
+  .search-result-date { grid-area: date; min-width: 0; align-self: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .search-result-source { grid-area: source; min-width: 0; max-width: none; align-self: start; text-align: left; font-size: 12px; line-height: 1.25; }
+  .search-result-metrics { grid-area: metrics; min-width: 0; }
+  .search-result-metrics > * { height: 48px; }
 }
