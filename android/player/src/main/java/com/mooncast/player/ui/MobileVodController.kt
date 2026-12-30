@@ -34,6 +34,9 @@ class MobileVodController(
         .let { overlay.findViewById(R.id.mobile_root) }
 
     private val btnBack: ImageView = root.findViewById(R.id.btn_back)
+    private val btnResumePlay: ImageView = root.findViewById(R.id.btn_resume_play)
+    private var hasPlayedCurrentStream = false
+    private var playbackPaused = false
     private val btnCast: ImageView = root.findViewById(R.id.btn_cast)
     private val btnInfo: ImageView = root.findViewById(R.id.btn_info)
     private val btnStar: ImageView = root.findViewById(R.id.btn_star)
@@ -87,6 +90,7 @@ class MobileVodController(
     }
 
     override fun bind(engine: PlayerEngine, callbacks: Callbacks) {
+        resetPausedPlayButton()
         super.bind(engine, callbacks)
         attachGestures()
         // EXO 已通过 PlayerView.subtitleView 原生渲染文字与 PGS 蓝光图形字幕，
@@ -111,8 +115,36 @@ class MobileVodController(
         handler.postDelayed(hideGesture, 800)
     }
 
+    // Independent of the HUD: a paused video can always be resumed even
+    // when the top and bottom controls are hidden. Lock mode still wins.
+    private fun updatePausedPlayButton() {
+        btnResumePlay.isVisible = playbackPaused && !locked
+    }
+
+    fun resetPausedPlayButton() {
+        hasPlayedCurrentStream = false
+        playbackPaused = false
+        updatePausedPlayButton()
+    }
+
+    override fun onPlaybackStateUpdated(isPlaying: Boolean, isBuffering: Boolean) {
+        if (isPlaying) hasPlayedCurrentStream = true
+        playbackPaused = hasPlayedCurrentStream && !isPlaying && !isBuffering &&
+            engine?.expectsProgress() != true
+        updatePausedPlayButton()
+    }
+
+    override fun onPlaybackStopped() {
+        resetPausedPlayButton()
+    }
+
     private fun bindClicks() {
         btnBack.setOnClickListener { callbacks?.onBack() }
+        btnResumePlay.setOnClickListener {
+            if (!locked && playbackPaused) {
+                engine?.play()
+            }
+        }
         telemetryPill?.setOnClickListener {
             val card = telemetryCard ?: return@setOnClickListener
             val show = !card.isVisible
@@ -230,6 +262,7 @@ class MobileVodController(
     }
 
     override fun release() {
+        resetPausedPlayButton()
         overlay.setOnTouchListener(null)
         gestureController = null
         super.release()
@@ -237,6 +270,7 @@ class MobileVodController(
 
     private fun setLocked(lock: Boolean) {
         locked = lock
+        updatePausedPlayButton()
         btnUnlock.isVisible = lock
         btnLock.setImageResource(if (lock) R.drawable.ic_control_lock else R.drawable.ic_control_lock_off)
         if (lock) {

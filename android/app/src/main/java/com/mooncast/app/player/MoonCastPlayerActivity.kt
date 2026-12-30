@@ -1240,6 +1240,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 currentTracks = emptyList()
                 if (prepareMs < 0) prepareMs = android.os.SystemClock.elapsedRealtime() - episodeStartMs
             }
+            (hud as? MobileVodController)?.resetPausedPlayButton()
             targetEngine?.setDetectedDolbyVision(detectedDv && currentQualityKey == "original")
             targetEngine?.load(
                 url = playUrl,

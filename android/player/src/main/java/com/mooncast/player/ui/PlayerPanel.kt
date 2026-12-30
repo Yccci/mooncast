@@ -11,7 +11,7 @@ import android.view.Window
 import android.widget.*
 import com.mooncast.player.R
 
-/** One scrollable surface for touch and D-pad. The close action remains reachable while scrolling. */
+/** One scrollable surface for touch and D-pad. TV keeps a focusable close action. */
 class PlayerPanel(private val host: Activity, private val tv: Boolean, title: String) {
     private val dialog = Dialog(host)
     private val metrics = host.resources.displayMetrics
@@ -38,18 +38,23 @@ class PlayerPanel(private val host: Activity, private val tv: Boolean, title: St
             setBackgroundResource(R.drawable.bg_sheet)
             setPadding(dp(16), dp(12), dp(16), dp(8))
         }
-        val header = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
+        val header = LinearLayout(host).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+        }
         header.addView(label(title, if (tv) 25f else 22f, R.color.moon_card_text).apply {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(dp(5), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        header.addView(label("×", 28f, R.color.moon_card_text).apply {
-            gravity = Gravity.CENTER
-            contentDescription = "关闭"
-            isFocusable = true
-            setBackgroundResource(R.drawable.bg_tv_player_action)
-            setOnClickListener { dialog.dismiss() }
-        }, dp(48), dp(48))
+        if (tv) {
+            header.addView(label("×", 28f, R.color.moon_card_text).apply {
+                gravity = Gravity.CENTER
+                contentDescription = "关闭"
+                isFocusable = true
+                setBackgroundResource(R.drawable.bg_tv_player_action)
+                setOnClickListener { dialog.dismiss() }
+            }, dp(48), dp(48))
+        }
         surface.addView(header, MATCH_PARENT, WRAP_CONTENT)
         surface.addView(ScrollView(host).apply {
             isFocusable = false

@@ -168,11 +168,15 @@ abstract class BasePlayerController(
         }
     }
 
+    protected open fun onPlaybackStateUpdated(isPlaying: Boolean, isBuffering: Boolean) = Unit
+    protected open fun onPlaybackStopped() = Unit
+
     protected val engineListener: PlayerEngineListener = object : SimplePlayerEngineListener() {
         override fun onPlaybackStateChanged(isPlaying: Boolean, isBuffering: Boolean) {
             if (tvControls && !isBuffering) lastSpeedUpdate = 0L
             progressLoading?.isVisible = isBuffering
             txtNetSpeed?.isVisible = isBuffering
+            onPlaybackStateUpdated(isPlaying, isBuffering)
             if (tvControls && lastTvPlaying == isPlaying) return
             lastTvPlaying = isPlaying
             btnPlay?.setImageResource(if (isPlaying) R.drawable.ic_control_pause else R.drawable.ic_control_play)
@@ -186,9 +190,10 @@ abstract class BasePlayerController(
 
         override fun onPlayerError(message: String) {
             progressLoading?.isVisible = false
+            onPlaybackStopped()
         }
 
-        override fun onPlaybackEnded() = Unit
+        override fun onPlaybackEnded() = onPlaybackStopped()
 
         override fun onVideoSizeChanged(size: VideoSizeInfo) {
             if (size.width > 0 && size.height > 0) {

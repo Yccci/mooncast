@@ -165,6 +165,18 @@
         </LinearLayout>
     </LinearLayout>
 
+    <ImageView
+        android:id="@+id/btn_resume_play"
+        android:layout_width="76dp"
+        android:layout_height="76dp"
+        android:layout_gravity="center"
+        android:background="@drawable/shape_control"
+        android:contentDescription="@string/player_desc_play"
+        android:padding="16dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_control_play"
+        android:visibility="gone" />
+
     <ProgressBar
         android:id="@+id/progress_loading"
         android:layout_width="48dp"
