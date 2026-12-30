@@ -90,7 +90,6 @@ abstract class BasePlayerController(
     protected var btnNext: ImageView? = null
     protected var btnSpeed: TextView? = null
     protected var controlTop: View? = null
-    protected var controlCenter: View? = null
     protected var controlBottom: View? = null
     protected var controlRight: View? = null
     protected var telemetryPill: View? = null
@@ -298,7 +297,6 @@ abstract class BasePlayerController(
             else -> View.GONE
         }
         controlTop?.visibility = vis
-        controlCenter?.visibility = vis
         controlBottom?.visibility = vis
         controlRight?.visibility = vis
         if (!visible || locked) {

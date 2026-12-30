@@ -65,12 +65,8 @@ class MobileVodController(
         txtSubtitle = root.findViewById(R.id.txt_subtitle)
         seekBar = root.findViewById(R.id.seek_bar)
         progressLoading = root.findViewById(R.id.progress_loading)
-        btnPlay = root.findViewById(R.id.btn_play)
-        btnPrev = root.findViewById(R.id.btn_prev)
-        btnNext = root.findViewById(R.id.btn_next)
         btnSpeed = root.findViewById(R.id.btn_speed)
         controlTop = root.findViewById(R.id.control_top)
-        controlCenter = root.findViewById(R.id.control_center)
         controlBottom = root.findViewById(R.id.control_bottom)
         controlRight = root.findViewById(R.id.right) ?: root.findViewById(R.id.right_rail)
         telemetryPill = root.findViewById(R.id.telemetry_pill)
@@ -137,9 +133,6 @@ class MobileVodController(
         btnLock.setOnClickListener { setLocked(true) }
         btnUnlock.setOnClickListener { setLocked(false) }
         btnRotate.setOnClickListener { callbacks?.onRotate() }
-        btnPlay?.setOnClickListener { onPlayPause() }
-        btnPrev?.setOnClickListener { callbacks?.onPrev() }
-        btnNext?.setOnClickListener { callbacks?.onNext() }
         btnSpeed?.setOnClickListener { showSpeedPicker() }
         root.findViewById<View>(R.id.player_settings).setOnClickListener { showPlayerSettings() }
         btnQuality.setOnClickListener { callbacks?.onQuality() }
@@ -250,7 +243,6 @@ class MobileVodController(
         btnLock.setImageResource(if (lock) R.drawable.ic_control_lock else R.drawable.ic_control_lock_off)
         if (lock) {
             controlTop?.visibility = View.GONE
-            controlCenter?.visibility = View.GONE
             controlBottom?.visibility = View.GONE
             controlRight?.visibility = View.GONE
             hudVisible = false
