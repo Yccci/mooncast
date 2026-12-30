@@ -32,14 +32,11 @@
                 android:text="@string/player_audio" />
             <TextView android:id="@+id/btn_danmaku" style="@style/TvPlayerActionText"
                 android:text="@string/player_danmaku" />
+            <TextView android:id="@+id/btn_skip_settings" style="@style/TvPlayerActionText"
+                android:contentDescription="跳过片头片尾"
+                android:text="片头片尾" />
+            <TextView android:id="@+id/player_settings" style="@style/TvPlayerActionText"
+                android:text="设置" />
         </LinearLayout>
     </HorizontalScrollView>
-    <TextView android:id="@+id/btn_skip_settings" style="@style/TvPlayerActionText"
-        android:layout_marginStart="6dp"
-        android:contentDescription="跳过片头片尾"
-        android:text="片头片尾" />
-    <TextView android:id="@+id/player_settings" style="@style/TvPlayerActionText"
-        android:layout_marginStart="6dp" android:layout_marginEnd="0dp"
-        android:drawableStart="@drawable/ic_player_settings" android:drawablePadding="6dp"
-        android:text="设置" />
 </LinearLayout>
