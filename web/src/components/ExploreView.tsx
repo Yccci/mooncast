@@ -20,6 +20,7 @@ import type { DoubanItem, NavTab, PrepareResponse, SearchItem, SearchProgress, S
 import { MacButton } from './MacControls';
 import { DiscoveryDetail } from './DiscoveryDetail';
 import { formatSearchSummary } from '../utils/searchProgress';
+import { searchDisplayTags } from '../utils/searchDisplayTags';
 import { PanTypeBadge } from './PanTypeBadge';
 import { ShareFileBrowser, type ShareFolderContext } from './ShareFileBrowser';
 import { useBackHandler } from '../utils/backHandler';
@@ -258,7 +259,7 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
                   全 {item.season_span} 季
                 </span>
               )}
-            {item.tags?.map((tag) => (
+            {searchDisplayTags(item).map((tag) => (
               <span
                 key={tag}
                 className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${

@@ -837,7 +837,7 @@ class TvSearchActivity : AppCompatActivity() {
         id = "$url|$password|$title",
         title = title.ifBlank { datetime },
         meta = buildString {
-            if (tags.isNotEmpty()) append(tags.joinToString(" · "))
+            if (displayTags.isNotEmpty()) append(displayTags.joinToString(" · "))
             val site = friendlySource(source)
             if (site.isNotBlank()) {
                 if (isNotEmpty()) append(" · ")

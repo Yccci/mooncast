@@ -126,8 +126,17 @@ data class SearchItem(
     val datetime: String,
     val tags: List<String>,
     val score: Double,
-    val verified: Boolean
-)
+    val verified: Boolean,
+    val fileCount: Int = 0
+) {
+    val displayTags: List<String>
+        get() = tags.filterNot { EPISODE_DISPLAY_TAG.matches(it.trim()) } +
+            (if (fileCount > 0) listOf("${fileCount}个文件") else emptyList())
+
+    companion object {
+        private val EPISODE_DISPLAY_TAG = Regex("""^(?:(?:全|更(?:至)?|实|共|第)\s*\d{1,4}集|\d{1,4}[-~～]\d{1,4}集)$""")
+    }
+}
 
 data class OriginalStream(
     val url: String,

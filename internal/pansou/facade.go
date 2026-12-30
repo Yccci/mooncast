@@ -40,6 +40,7 @@ type SearchItem struct {
 	Tags             []string `json:"tags"`
 	Score            int      `json:"score"`
 	EpisodeCount     int      `json:"episode_count,omitempty"`
+	FileCount        int      `json:"file_count,omitempty"`
 	SeasonSpan       int      `json:"season_span,omitempty"`
 	ShareSize        int64    `json:"share_size,omitempty"`
 	UnitSizeBytes    int64    `json:"unit_size_bytes,omitempty"`

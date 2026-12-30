@@ -45,7 +45,7 @@ class TvSearchAdapter(
         holder.meta.text = buildString {
             append(if (item.verified) "已验活" else "片源")
             if (item.source.isNotBlank()) append(" · ${item.source}")
-            if (item.tags.isNotEmpty()) append(" · ${item.tags.joinToString("/")}")
+            if (item.displayTags.isNotEmpty()) append(" · ${item.displayTags.joinToString("/")}")
         }
         holder.itemView.setOnClickListener {
             val pos = holder.bindingAdapterPosition

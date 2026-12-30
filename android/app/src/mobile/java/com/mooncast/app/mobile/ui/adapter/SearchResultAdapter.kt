@@ -43,7 +43,7 @@ class SearchResultAdapter(
         if (item.verified) {
             holder.tags.addView(tagView(ctx, ctx.getString(R.string.mobile_verified), verified = true))
         }
-        item.tags.filter { it.isNotBlank() }.take(6).forEach { tag ->
+        item.displayTags.filter { it.isNotBlank() }.take(6).forEach { tag ->
             holder.tags.addView(tagView(ctx, tag, verified = false))
         }
         holder.itemView.setOnClickListener { onClick(item) }
