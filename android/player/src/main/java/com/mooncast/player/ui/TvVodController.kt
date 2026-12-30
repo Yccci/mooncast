@@ -62,8 +62,8 @@ class TvVodController(
     private var controlBottomInset: Int = -1
 
     private val primaryViews: List<View> by lazy {
-        listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnQuality, btnSpeed,
-            btnSubtitle, btnAudio, btnDanmaku, btnSkipSettings, btnSettings)
+        listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnSkipSettings, btnQuality, btnSpeed,
+            btnSubtitle, btnAudio, btnDanmaku, btnSettings)
     }
     init {
         txtTitle = root.findViewById(R.id.txt_title)
