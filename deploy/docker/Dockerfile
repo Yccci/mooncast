@@ -41,7 +41,7 @@ RUN OS="${TARGETOS:-$(go env GOOS)}" && \
     fi
 
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata curl ffmpeg \
+RUN apk add --no-cache ca-certificates tzdata curl \
     && mkdir -p /data
 ENV TZ=Asia/Shanghai \
     MOONCAST_DATA=/data \

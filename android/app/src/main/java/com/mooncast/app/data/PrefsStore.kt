@@ -178,10 +178,6 @@ class PrefsStore(context: Context) {
         get() = plainPrefs.getBoolean(KEY_DANMAKU_ENABLED, true)
         set(value) = plainPrefs.edit().putBoolean(KEY_DANMAKU_ENABLED, value).apply()
 
-    var seekPreviewTier: String
-        get() = if (plainPrefs.getString("seek_preview_tier", null) == "low") "low" else "high"
-        set(value) = plainPrefs.edit().putString("seek_preview_tier", value).apply()
-
     var tvDanmakuFps: Int
         get() = if (plainPrefs.getInt("tv_danmaku_fps", 60) == 30) 30 else 60
         set(value) = plainPrefs.edit().putInt("tv_danmaku_fps", value).apply()

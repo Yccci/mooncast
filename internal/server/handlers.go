@@ -940,28 +940,6 @@ func (h *Handler) canPlay(w http.ResponseWriter, r *http.Request, fid string) bo
 	return true
 }
 
-func (h *Handler) seekFrame(w http.ResponseWriter, r *http.Request) {
-	fid := chi.URLParam(r, "fid")
-	if !h.canPlay(w, r, fid) {
-		return
-	}
-	q := r.URL.Query()
-	at, err := strconv.ParseInt(q.Get("ms"), 10, 64)
-	tier := q.Get("tier")
-	if err != nil || at < 0 || at >= 86400000 || (tier != "" && tier != "high" && tier != "low") {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-	pic, err := h.play.SeekFrame(r.Context(), fid, tier, at)
-	if err != nil {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, max-age=600")
-	w.Write(pic)
-}
-
 func (h *Handler) resolvePlay(w http.ResponseWriter, r *http.Request) {
 	fid := chi.URLParam(r, "fid")
 	if !h.canPlay(w, r, fid) {

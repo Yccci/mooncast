@@ -98,7 +98,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private lateinit var launchArgs: PlayerLaunchArgs
 
     private lateinit var videoContainer: FrameLayout
-    private var seekPreview: SeekPreviewOverlay? = null
     private lateinit var hudContainer: FrameLayout
 
     private var engine: PlayerEngine? = null
@@ -240,7 +239,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     override fun onStop() {
-        hidePreview()
         playerStarted = false
         uiHandler.removeCallbacks(skipTick)
         clearNextSource()
@@ -862,7 +860,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         sourceRefreshJob = null
         sourceRefreshAttempts = 0
         sourceRefreshPosition = startPositionMs
-        hidePreview()
         val gen = ++episodeLoadGen
         episodeStartMs = android.os.SystemClock.elapsedRealtime()
         sourceReadyMs = -1L
@@ -2207,27 +2204,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             content(root)
         }.show()
     }
-
-    override fun previewTier() = prefs.seekPreviewTier
-
-    override fun setPreviewTier(tier: String) {
-        hidePreview()
-        prefs.seekPreviewTier = tier
-    }
-
-    override fun previewFrame(bar: SeekBar?, target: Long, duration: Long) {
-        val info = playInfo ?: return
-        val tier = previewTier()
-        val fid = info.fileId.ifBlank { currentFid }
-        if (fid.isBlank() || duration <= 0 || info.transcodes.none { it.resolution.equals(tier, true) }) {
-            hidePreview()
-            return
-        }
-        val overlay = seekPreview ?: SeekPreviewOverlay(hudContainer, api).also { seekPreview = it }
-        overlay.update(fid, tier, bar, target, duration)
-    }
-
-    override fun hidePreview() { seekPreview?.hide() }
 
     override fun onQuality() = showQualityPicker()
 

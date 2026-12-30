@@ -51,7 +51,7 @@ class TvVodController(
     private var lastPrimary: View? = null
     private var danmakuDownAt: Long? = null
     var onSeekCommitted: (() -> Unit)? = null
-    private val preview = TvSeekPreview()
+    private val seekTarget = TvSeekTarget()
     private var pendingKey = KeyEvent.KEYCODE_UNKNOWN
     private val commitSeek = Runnable { finishKeySeek(true) }
 
@@ -161,7 +161,7 @@ class TvVodController(
             return true
         }
         if (event.action == KeyEvent.ACTION_UP) {
-            if (event.keyCode == pendingKey && preview.target != null) {
+            if (event.keyCode == pendingKey && seekTarget.target != null) {
                 finishKeySeek(!event.isCanceled)
                 return true
             }
@@ -173,7 +173,7 @@ class TvVodController(
             }
             return false
         }
-        if (preview.target != null && event.keyCode != pendingKey) {
+        if (seekTarget.target != null && event.keyCode != pendingKey) {
             finishKeySeek(event.keyCode != KeyEvent.KEYCODE_BACK)
         }
         if (event.repeatCount > 0 && (event.keyCode == KeyEvent.KEYCODE_BACK ||
@@ -265,16 +265,15 @@ class TvVodController(
         return false
     }
 
-    // 连按期间只更新预览。松键后一次提交，固件漏发抬键时由超时兜底。
+    // 连按期间只更新目标时间。松键后一次提交，固件漏发抬键时由超时兜底。
     private fun seekByKey(deltaMs: Long, event: KeyEvent) {
         val player = engine ?: return
         val duration = player.getDurationMs()
-        val base = preview.target ?: player.getCurrentPositionMs()
-        val target = preview.advance(base, duration, deltaMs, event.repeatCount, event.eventTime) ?: return
+        val base = seekTarget.target ?: player.getCurrentPositionMs()
+        val target = seekTarget.advance(base, duration, deltaMs, event.repeatCount, event.eventTime) ?: return
         if (!hudVisible) setHudVisible(true)
         if (!seeking) onSeekStart()
         pendingKey = event.keyCode
-        callbacks?.previewFrame(seekBar, target, duration)
         val formatted = formatTime(target)
         txtGesture.text = (if (deltaMs > 0) "▶  " else "◀  ") + formatted
         txtGesture.isVisible = true
@@ -286,9 +285,8 @@ class TvVodController(
     }
 
     private fun finishKeySeek(commit: Boolean) {
-        if (preview.target == null) return
-        callbacks?.hidePreview()
-        val target = preview.finish(commit)
+        if (seekTarget.target == null) return
+        val target = seekTarget.finish(commit)
         handler.removeCallbacks(commitSeek)
         pendingKey = KeyEvent.KEYCODE_UNKNOWN
         seeking = false

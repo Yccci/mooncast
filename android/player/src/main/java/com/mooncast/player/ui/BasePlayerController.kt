@@ -42,10 +42,6 @@ abstract class BasePlayerController(
         fun onCast()
         fun onStar()
         fun onKernelToggle(current: PlayerKernel)
-        fun previewTier(): String = "high"
-        fun setPreviewTier(tier: String) {}
-        fun previewFrame(bar: SeekBar?, target: Long, duration: Long) {}
-        fun hidePreview() {}
         fun onQuality()
         fun onEpisode()
         fun onRefresh()
@@ -323,7 +319,6 @@ abstract class BasePlayerController(
     }
 
     open fun release() {
-        callbacks?.hidePreview()
         handler.removeCallbacksAndMessages(null)
         deferredInfo = null
         lastTvInfo = null
@@ -462,7 +457,6 @@ abstract class BasePlayerController(
         val duration = engine?.getDurationMs() ?: 0L
         val target = duration * progress / 1000L
         txtPosition?.text = formatTime(target)
-        if (seeking) callbacks?.previewFrame(seekBar, target, duration)
     }
 
     protected fun onSeekStart() {
@@ -471,7 +465,6 @@ abstract class BasePlayerController(
     }
 
     protected fun onSeekStop(progress: Int) {
-        callbacks?.hidePreview()
         seeking = false
         lastPositionSecond = -1L
         val duration = engine?.getDurationMs() ?: 0L
@@ -520,13 +513,6 @@ abstract class BasePlayerController(
             item("画面比例", player.getAspect().label) { showAspectPicker() }
             item("单集循环", if (player.isLooping()) "开" else "关") { toggleLoop() }
             item("画质选择") { actions.onQuality() }
-            item("进度条预览", if (actions.previewTier() == "low") "Low" else "High") {
-                PlayerPanel(activity, tvControls, "进度条预览").apply {
-                    section("只影响服务端抽帧，不改变正片画质")
-                    item("High", active = actions.previewTier() == "high") { actions.setPreviewTier("high") }
-                    item("Low", active = actions.previewTier() == "low") { actions.setPreviewTier("low") }
-                }.show()
-            }
 
             section(if (tvControls) "声音与字幕" else "声音、字幕与弹幕")
             item("音轨选择") { showTracks(TrackKind.AUDIO) }

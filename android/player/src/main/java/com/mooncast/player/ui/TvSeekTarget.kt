@@ -1,7 +1,7 @@
 package com.mooncast.player.ui
 
 /** 同一次按键序列只保留最后的目标。结束后重复抬键或过期超时都不会再次提交。 */
-internal class TvSeekPreview {
+internal class TvSeekTarget {
     var target: Long? = null
         private set
     private var lastEventMs = 0L

@@ -136,7 +136,6 @@ func TestRequireLoginBlocksAllGuestBusinessRoutes(t *testing.T) {
 		{http.MethodPost, "/api/v1/preview/prepare", `{"share_url":"https://pan.quark.cn/s/x"}`},
 		{http.MethodPost, "/api/v1/preview/s1/heartbeat", ""},
 		{http.MethodGet, "/api/v1/play/f1", ""},
-		{http.MethodGet, "/api/v1/play/f1/frame?ms=5000&tier=low", ""},
 		{http.MethodPost, "/api/v1/logs/player", `{}`},
 		{http.MethodGet, "/api/v1/subtitles/online/search?kw=test", ""},
 		{http.MethodGet, "/api/v1/subtitles/cached", ""},

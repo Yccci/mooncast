@@ -109,7 +109,6 @@ func sanitizeErrURL(err error) error {
 }
 
 type PlayService struct {
-	preview previewCache
 	client *Client
 	tv     *TVService
 	pan115 *pan115.Client
@@ -123,10 +122,6 @@ func NewPlayService(client *Client, tv *TVService) *PlayService {
 	return &PlayService{
 		client: client,
 		tv:     tv,
-		preview: previewCache{
-			blocks: playCache[[]byte]{capacity: 32},
-			lists:  playCache[[]previewPart]{capacity: 12},
-		},
 	}
 }
 
