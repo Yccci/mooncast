@@ -3,6 +3,7 @@ package server
 import (
 	"testing"
 
+	"mooncast/internal/database"
 	"mooncast/internal/quark"
 )
 
@@ -167,4 +168,18 @@ func TestExtractEpisodeNumber(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMergeHistoryShare(t *testing.T) {
+	item := database.WatchHistoryItem{UserID: 1, QuarkFID: "saved"}
+	session := &database.PreviewSession{UserID: 2, ShareURL: "https://pan.quark.cn/s/a", SharePwd: "pwd", ShareFIDMap: map[string]database.SavedPreviewFile{"source": {FID:"saved"}}}
+	mergeHistoryShare(&item, session)
+	if item.ShareURL != "" { t.Fatal("cross-user source leak") }
+	session.UserID = 1
+	mergeHistoryShare(&item, session)
+	if item.ShareURL != session.ShareURL || item.SharePwd != "pwd" || item.ShareFID != "source" { t.Fatalf("source not recovered: %+v", item) }
+	item.ShareURL = "https://pan.quark.cn/s/b"
+	item.ShareFID = ""
+	mergeHistoryShare(&item, session)
+	if item.ShareFID != "" { t.Fatal("wrong source mapping") }
 }

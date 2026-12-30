@@ -2148,26 +2148,9 @@ func (h *Handler) upsertHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.UserID = claims.UserID
-	if strings.TrimSpace(body.ShareURL) == "" {
-		if inferred := extractShareURLFromMediaKey(body.MediaKey); inferred != "" {
-			body.ShareURL = inferred
-		}
-	}
-	if strings.TrimSpace(body.ShareURL) != "" && (strings.TrimSpace(body.SharePwd) == "" || strings.TrimSpace(body.ShareFID) == "") {
-		if prev, perr := h.db.FindLatestPreviewByShareURL(r.Context(), claims.UserID, body.ShareURL); perr == nil && prev != nil {
-			if strings.TrimSpace(body.SharePwd) == "" && strings.TrimSpace(prev.SharePwd) != "" {
-				body.SharePwd = prev.SharePwd
-			}
-			if strings.TrimSpace(body.ShareFID) == "" && strings.TrimSpace(body.QuarkFID) != "" {
-				for sfid, saved := range prev.ShareFIDMap {
-					if saved.FID == body.QuarkFID && strings.TrimSpace(sfid) != "" {
-						body.ShareFID = sfid
-						break
-					}
-				}
-			}
-		}
-	}
+	// Clients may send only the saved FID; recover source from their own preview
+	// session and preserve the existing association when updating playback.
+	h.restoreHistoryShare(r.Context(), &body)
 	if err := h.db.UpsertWatchHistory(r.Context(), &body); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
@@ -2267,6 +2250,12 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	beforeSource := *item
+	h.restoreHistoryShare(r.Context(), item)
+	if beforeSource.ShareURL != item.ShareURL || beforeSource.SharePwd != item.SharePwd || beforeSource.ShareFID != item.ShareFID {
+		_ = h.db.RepairWatchHistoryShare(r.Context(), beforeSource, *item)
+	}
+
 	// 1. 优先尝试直接用记录里的 quark_fid 播放（影库文件或未过期临时缓存）
 	if item.QuarkFID != "" {
 		if playResp, perr := h.play.ResolvePlay(r.Context(), item.QuarkFID, clientType, r.UserAgent()); perr == nil {
@@ -2284,7 +2273,7 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 				}
 			} else if previews, perr2 := h.db.ListCachedOrActivePreviews(r.Context()); perr2 == nil {
 				for _, sess := range previews {
-					if sess.UserID > 0 && sess.UserID != claims.UserID {
+					if sess.UserID != claims.UserID || (item.ShareURL != "" && sess.ShareURL != item.ShareURL) {
 						continue
 					}
 					matched := sess.PrimaryFID == item.QuarkFID
@@ -2319,6 +2308,11 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 				"subtitles": subs,
 			}
 			if matchedSession != nil {
+				beforeSource := *item
+				mergeHistoryShare(item, matchedSession)
+				if beforeSource.ShareURL != item.ShareURL || beforeSource.SharePwd != item.SharePwd || beforeSource.ShareFID != item.ShareFID {
+					_ = h.db.RepairWatchHistoryShare(r.Context(), beforeSource, *item)
+				}
 				_ = h.db.ReactivatePreviewSession(r.Context(), matchedSession.ID)
 				matchedSession.Status = "active"
 				matchedSession.LastHeartbeat = time.Now().Unix()
@@ -2349,21 +2343,6 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 	shareFID := strings.TrimSpace(item.ShareFID)
 	if shareURL == "" {
 		shareURL = extractShareURLFromMediaKey(item.MediaKey)
-	}
-	if shareURL != "" && (sharePwd == "" || shareFID == "") {
-		if prev, perr2 := h.db.FindLatestPreviewByShareURL(r.Context(), claims.UserID, shareURL); perr2 == nil && prev != nil {
-			if sharePwd == "" && strings.TrimSpace(prev.SharePwd) != "" {
-				sharePwd = strings.TrimSpace(prev.SharePwd)
-			}
-			if shareFID == "" && strings.TrimSpace(item.QuarkFID) != "" {
-				for sfid, saved := range prev.ShareFIDMap {
-					if saved.FID == item.QuarkFID && strings.TrimSpace(sfid) != "" {
-						shareFID = strings.TrimSpace(sfid)
-						break
-					}
-				}
-			}
-		}
 	}
 	if shareURL != "" {
 		if shareFID == "" && strings.TrimSpace(item.EpisodeName) != "" {
@@ -2405,6 +2384,7 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 			if shareFID != "" {
 				item.ShareFID = shareFID
 			}
+			mergeHistoryShare(item, prep.Session)
 			_ = h.db.UpsertWatchHistory(r.Context(), item)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"mode":      "rebuilt",

@@ -1,6 +1,6 @@
 import { api } from '../api';
 import type { TheaterInput } from '../components/PreviewTheater';
-import type { CloudSubtitle, MediaEpisode, ShareFileItem, WatchHistoryItem } from '../types';
+import type { CloudSubtitle, MediaEpisode, WatchHistoryItem } from '../types';
 
 export function isHistoryFinished(h: WatchHistoryItem): boolean {
   return (
@@ -10,14 +10,8 @@ export function isHistoryFinished(h: WatchHistoryItem): boolean {
   );
 }
 
-function parentDirOf(rel?: string): string {
-  const clean = (rel || '').replace(/^\/+/, '');
-  const idx = clean.lastIndexOf('/');
-  return idx < 0 ? '' : clean.slice(0, idx);
-}
-
 /**
- * 统一从历史续播结果组装 TheaterInput，确保影库集数与分享同级目录选集完整传入 Web 与原生客户端。
+ * 统一组装历史续播参数，分享目录由播放器在起播后异步恢复。
  */
 export async function resolveHistoryTheaterInput(
   h: WatchHistoryItem,
@@ -26,9 +20,6 @@ export async function resolveHistoryTheaterInput(
   let libItemId: number | undefined;
   let libEpisodes: MediaEpisode[] | undefined;
   let cloudSubs: CloudSubtitle[] | undefined = res.subtitles;
-  let shareEpisodes: ShareFileItem[] | undefined;
-  let shareSubtitles: ShareFileItem[] | undefined;
-
   const shareUrl = (
     res.session?.share_url ||
     res.history?.share_url ||
@@ -54,30 +45,10 @@ export async function resolveHistoryTheaterInput(
   }
 
   const isLibrary = Boolean(libEpisodes?.length || libItemId);
-  const hasNativeShell = typeof window !== 'undefined' && Boolean(window.MoonCastNative?.openPlayer);
-  // 原生桌面/移动客户端支持起播后后台异步补全同目录选集；
-  // 已有 res.play 时不再阻塞起播前同步等待 inspectShare，大幅提升首页历史首播拉起速度。
-  if (!isLibrary && shareUrl && !(hasNativeShell && res.play?.file_id)) {
-    const inspected = await api.inspectShare(shareUrl, sharePwd).catch(() => null);
-    const allFiles = inspected?.files || [];
-    const videos = allFiles.filter((f) => f.is_video);
-    const subs = allFiles.filter(
-      (f) => f.is_subtitle || /\.(srt|ass|ssa|vtt)$/i.test(f.file_name || '')
-    );
-    if (videos.length > 0) {
-      const curName = res.play?.file_name || h.episode_name || '';
-      const matched = videos.find((v) => v.file_name === curName);
-      const dir = matched ? parentDirOf(matched.rel_path) : parentDirOf(videos[0].rel_path);
-      const sameDirVideos = videos.filter((v) => parentDirOf(v.rel_path) === dir);
-      const sameDirSubs = subs.filter((s) => parentDirOf(s.rel_path) === dir);
-      shareEpisodes = sameDirVideos.length > 0 ? sameDirVideos : videos;
-      shareSubtitles = sameDirSubs.length > 0 ? sameDirSubs : subs;
-    }
-  }
-
+  // The player refreshes the source directory asynchronously after launch.
   const mode: 'preview' | 'library' = isLibrary
     ? 'library'
-    : res.session || shareEpisodes?.length || shareUrl
+    : res.session || shareUrl
       ? 'preview'
       : 'library';
 
@@ -92,8 +63,7 @@ export async function resolveHistoryTheaterInput(
     play: res.play,
     episodes: libEpisodes,
     cloudSubtitles: cloudSubs,
-    shareEpisodes,
-    shareSubtitles,
+    shareFid: res.history?.share_fid || h.share_fid || undefined,
     shareUrl: shareUrl || undefined,
     sharePwd: sharePwd || undefined,
   };

@@ -251,6 +251,7 @@ export interface PreviewSession {
   primary_fid: string;
   file_name: string;
   files: SavedPreviewFile[];
+  share_fid_map?: Record<string, SavedPreviewFile>;
   media_type: 'movie' | 'tv';
   status: string;
   last_heartbeat_at: number;

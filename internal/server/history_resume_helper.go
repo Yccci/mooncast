@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"mooncast/internal/database"
 	"mooncast/internal/quark"
 )
 
@@ -176,4 +178,37 @@ func isExcludedEpisodeNumber(n int) bool {
 		return true
 	}
 	return false
+}
+
+// Fill the original source without guessing from title or borrowing another user's session.
+func mergeHistoryShare(h *database.WatchHistoryItem, s *database.PreviewSession) {
+	if s == nil || s.UserID != h.UserID || s.ShareURL == "" { return }
+	if h.ShareURL != "" && h.ShareURL != s.ShareURL { return }
+	if h.ShareURL == "" { h.ShareURL = s.ShareURL }
+	if h.SharePwd == "" { h.SharePwd = s.SharePwd }
+	if h.ShareFID != "" || h.QuarkFID == "" { return }
+	var matched string
+	for sfid, saved := range s.ShareFIDMap {
+		if saved.FID != h.QuarkFID || strings.TrimSpace(sfid) == "" { continue }
+		if matched != "" && matched != sfid { return }
+		matched = sfid
+	}
+	h.ShareFID = matched
+}
+
+func (h *Handler) restoreHistoryShare(ctx context.Context, item *database.WatchHistoryItem) {
+	if strings.HasPrefix(item.MediaKey, "lib:") || strings.HasPrefix(item.MediaKey, "library:") { return }
+	if item.ShareURL == "" { item.ShareURL = extractShareURLFromMediaKey(item.MediaKey) }
+	if item.ShareURL != "" && item.ShareFID != "" { return }
+	// A saved file may have been switched into a newer session. Prefer its
+	// exact owner-scoped mapping over the original preview session ID.
+	if s, err := h.db.FindHistoryPreviewByFID(ctx, item.UserID, item.QuarkFID); err == nil {
+		mergeHistoryShare(item, s)
+	}
+	if (item.ShareURL == "" || item.ShareFID == "") && strings.HasPrefix(item.MediaKey, "preview:") {
+		id := strings.TrimPrefix(item.MediaKey, "preview:")
+		if s, err := h.db.GetPreviewSession(ctx, id); err == nil {
+			mergeHistoryShare(item, s)
+		}
+	}
 }

@@ -273,7 +273,9 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                     ?.ifBlank { resumeRes.session?.fileName.orEmpty() }
                     ?: resumeRes.session?.fileName.orEmpty()
 
-                val inspected = if (effShareUrl.isNotBlank()) {
+                // A resolved saved file is enough to start playback; the player
+                // refreshes the complete original share directory asynchronously.
+                val inspected = if (effShareUrl.isNotBlank() && resumeRes.play?.fileId.isNullOrBlank()) {
                     runCatching { api.inspectShare(effShareUrl, effSharePwd, timeoutSeconds = 60L) }
                         .getOrNull().orEmpty()
                 } else {
@@ -335,7 +337,21 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                     emptyList()
                 }
 
-                if (activeFid.isNotBlank() || eps.isNotEmpty()) {
+                val launchEpisodes = eps.toMutableList()
+                if (activeFid.isNotBlank()) {
+                    val actualIndex = launchEpisodes.indexOfFirst { it.fid == activeFid }
+                    if (actualIndex >= 0) {
+                        curIdx = actualIndex
+                        if (launchEpisodes[curIdx].shareFid.isBlank() && effShareFid.isNotBlank()) {
+                            launchEpisodes[curIdx] = launchEpisodes[curIdx].copy(shareFid = effShareFid)
+                        }
+                    } else {
+                        val name = playFileName.ifBlank { effEpisodeName }
+                        curIdx = launchEpisodes.size
+                        launchEpisodes.add(PlayerEpisodeArg(fid = activeFid, title = name, fileName = name, episodeName = name, shareFid = effShareFid))
+                    }
+                }
+                if (activeFid.isNotBlank() || launchEpisodes.isNotEmpty()) {
                     val launchMode = if (sessionId.isNotBlank() || effShareUrl.isNotBlank()) "preview" else "library"
                     MoonCastPlayerActivity.start(
                         context,
@@ -348,7 +364,7 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                             posterPath = effHistory.posterPath.ifBlank { history.posterPath },
                             resumeSec = effPositionSec,
                             currentIndex = curIdx,
-                            episodes = eps,
+                            episodes = launchEpisodes,
                             subtitles = resumeRes.subtitles,
                             shareUrl = effShareUrl,
                             sharePwd = effSharePwd

@@ -110,6 +110,7 @@ export interface TheaterInput {
   shareSubtitles?: ShareFileItem[];
   shareUrl?: string;
   sharePwd?: string;
+  shareFid?: string;
   preferredSubtitleName?: string;
   preferredSubtitleFid?: string;
 }
@@ -433,35 +434,41 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
     };
   }, [showBottomControls, openPopover, paused]);
 
-  // If preview opened directly (without clicking 选集 first), populate sibling share folder episodes & subtitles from 5-min backend cache!
+  // Reload the original directory even if several cached files are already available.
+  // Do not guess a season from the first file when the playing file cannot be matched.
+  const [directoryRetry, setDirectoryRetry] = useState(0);
+  const [directoryState, setDirectoryState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  const shareRefreshTarget = useRef({ name: playData.file_name, fid: currentFid, map: sessionState?.share_fid_map });
+  shareRefreshTarget.current = { name: playData.file_name, fid: currentFid, map: sessionState?.share_fid_map };
   useEffect(() => {
-    if (input.mode === 'preview' && effectiveShareUrl && shareEpisodes.length === 0) {
-      api
-        .inspectShare(effectiveShareUrl, effectiveSharePwd)
-        .then((res) => {
-          const allFiles = res.files || [];
-          const videos = allFiles.filter((f) => f.is_video);
-          const subs = allFiles.filter(
-            (f) => f.is_subtitle || /\.(srt|ass|ssa|vtt)$/i.test(f.file_name || '')
-          );
-          if (videos.length === 0) return;
-          const curName = playData.file_name;
-          const matched = videos.find((v) => v.file_name === curName);
-          const dir = matched ? parentDirOf(matched.rel_path) : parentDirOf(videos[0].rel_path);
-          const sameDirVideos = videos.filter((v) => parentDirOf(v.rel_path) === dir);
-          const sameDirSubs = subs.filter((s) => parentDirOf(s.rel_path) === dir);
-          const chosenVids = sameDirVideos.length > 0 ? sameDirVideos : videos;
-          setShareEpisodes(chosenVids);
-          setShareSubtitles(sameDirSubs.length > 0 ? sameDirSubs : subs);
-          if (chosenVids.length > 1) {
-            setSidebarTab('episodes');
-            setCollectType('tv');
-            setEnableTracking(true);
-          }
-        })
-        .catch(() => {});
-    }
-  }, [input.mode, effectiveShareUrl, effectiveSharePwd]);
+    if (input.mode !== 'preview' || !effectiveShareUrl) return;
+    let cancelled = false;
+    setDirectoryState('loading');
+    api.inspectShare(effectiveShareUrl, effectiveSharePwd).then((res) => {
+      if (cancelled) return;
+      const allFiles = res.files || [];
+      const videos = allFiles.filter(f => f.is_video);
+      const subs = allFiles.filter(f => f.is_subtitle || /\.(srt|ass|ssa|vtt)$/i.test(f.file_name || ''));
+      const active = shareRefreshTarget.current;
+      const sourceFid = Object.entries(active.map || {}).find(([, saved]) => saved.fid === active.fid)?.[0] ||
+        (active.fid === input.play.file_id ? input.shareFid : undefined);
+      const exact = videos.filter(v => v.file_name === active.name);
+      const matched = videos.find(v => v.fid === sourceFid) || (exact.length === 1 ? exact[0] : undefined);
+      if (!matched) { setDirectoryState('failed'); return; }
+      const dir = parentDirOf(matched.rel_path);
+      const chosen = videos.filter(v => parentDirOf(v.rel_path) === dir);
+      if (chosen.length === 0) { setDirectoryState('failed'); return; }
+      setShareEpisodes(chosen);
+      setShareSubtitles(subs.filter(s => parentDirOf(s.rel_path) === dir));
+      setDirectoryState('ready');
+      if (chosen.length > 1) {
+        setSidebarTab('episodes');
+        setCollectType('tv');
+        setEnableTracking(true);
+      }
+    }).catch(() => { if (!cancelled) setDirectoryState('failed'); });
+    return () => { cancelled = true; };
+  }, [input.mode, effectiveShareUrl, effectiveSharePwd, input.shareFid, input.play.file_id, directoryRetry]);
 
   // If library playback, fetch Quark cloud subtitles in that library folder automatically
   useEffect(() => {
@@ -499,8 +506,14 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       }));
     }
     if (shareEpisodes.length > 0) {
-      return shareEpisodes.map((sf, i) => {
-        const savedFid = savedNameToFid.get(sf.file_name);
+      const counts = new Map<string, number>();
+      for (const sf of shareEpisodes) counts.set(sf.file_name, (counts.get(sf.file_name) || 0) + 1);
+      const result: UnifiedEpisode[] = shareEpisodes.map((sf, i) => {
+        const mapped = sessionState?.share_fid_map?.[sf.fid]?.fid;
+        const knownCurrent = sf.fid === input.shareFid && currentFid === input.play.file_id ? currentFid : undefined;
+        const byName = counts.get(sf.file_name) === 1 ? savedNameToFid.get(sf.file_name) : undefined;
+        const nameAlreadyMapped = byName && Object.entries(sessionState?.share_fid_map || {}).some(([id, saved]) => saved.fid === byName && id !== sf.fid);
+        const savedFid = mapped || knownCurrent || (nameAlreadyMapped ? undefined : byName);
         return {
           key: savedFid || `share:${sf.fid}`,
           label: `P${i + 1} · ${sf.file_name}`,
@@ -510,6 +523,17 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           size: sf.size,
         };
       });
+      // A file removed from the share may still be playable in the current cache.
+      for (const saved of sessionState?.files || []) {
+        if (!saved.is_video || result.some(ep => ep.savedFid === saved.fid)) continue;
+        const shareFid = Object.entries(sessionState?.share_fid_map || {}).find(([, file]) => file.fid === saved.fid)?.[0];
+        if (shareFid && result.some(ep => ep.shareFid === shareFid)) continue;
+        result.push({ key: saved.fid, label: saved.file_name, fileName: saved.file_name, savedFid: saved.fid, shareFid, size: saved.size });
+      }
+      if (currentFid && !result.some(ep => ep.savedFid === currentFid)) {
+        result.push({ key: currentFid, label: playData.file_name, fileName: playData.file_name, savedFid: currentFid, shareFid: currentFid === input.play.file_id ? input.shareFid : undefined });
+      }
+      return result;
     }
     if (sessionState?.files?.length) {
       return sessionState.files
@@ -519,11 +543,16 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
           label: `P${i + 1} · ${f.file_name}`,
           fileName: f.file_name,
           savedFid: f.fid,
+          shareFid: Object.entries(sessionState?.share_fid_map || {}).find(([, saved]) => saved.fid === f.fid)?.[0] ||
+            (f.fid === input.play.file_id ? input.shareFid : undefined),
           size: f.size,
         }));
     }
+    if (input.mode === 'preview' && currentFid && playData.file_name) {
+      return [{ key: currentFid, label: playData.file_name, fileName: playData.file_name, savedFid: currentFid, shareFid: currentFid === input.play.file_id ? input.shareFid : undefined }];
+    }
     return [];
-  }, [input.mode, input.episodes, shareEpisodes, savedNameToFid, sessionState?.files]);
+  }, [input.mode, input.episodes, input.shareFid, input.play.file_id, currentFid, playData.file_name, shareEpisodes, savedNameToFid, sessionState?.files, sessionState?.share_fid_map]);
 
   const currentEpIdx = useMemo(() => {
     const byFid = episodeList.findIndex((e) => e.savedFid && e.savedFid === currentFid);
@@ -3145,6 +3174,8 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                     <div className={isDrawerPopover ? 'w-full flex-1 min-h-0 flex flex-col' : 'w-72 sm:w-80 max-h-72 flex flex-col'}>
                       <div className="px-3.5 py-2 border-b border-white/10 flex items-center justify-between text-[11px] text-white/60 shrink-0">
                         <span>选集（{episodeList.length}）</span>
+                        {directoryState === 'loading' && <span>正在补全选集…</span>}
+                        {directoryState === 'failed' && <button type="button" className="text-sky-300 cursor-pointer" onClick={() => setDirectoryRetry(n => n + 1)}>重试目录</button>}
                         {isDrawerPopover && (
                           <button type="button" onClick={() => setOpenPopover(null)} className="text-white/60 hover:text-white cursor-pointer">
                             <X className="w-3.5 h-3.5" />
@@ -4076,6 +4107,8 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
                 <div ref={sidebarEpScrollRef} className="flex-1 overflow-y-auto p-3.5 space-y-4 text-[12px] relative">
                   {sidebarTab === 'episodes' && episodeList.length > 0 ? (
                     <div className="space-y-1.5">
+                      {directoryState === 'loading' && <div className="text-[11px] opacity-70">正在补全选集…</div>}
+                      {directoryState === 'failed' && <button type="button" className="text-[11px] text-sky-500 cursor-pointer" onClick={() => setDirectoryRetry(n => n + 1)}>目录暂不可用，点击重试</button>}
                       {episodeList.map((ep, idx) => {
                         const active = idx === currentEpIdx;
                         return (

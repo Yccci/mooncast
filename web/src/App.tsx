@@ -98,7 +98,9 @@ function buildNativePlayerPayload(input: TheaterInput): NativePlayerPayload {
     }));
   } else if (input.shareEpisodes?.length) {
     episodes = input.shareEpisodes.map((sf) => ({
-      fid: savedByName.get(sf.file_name) || '',
+      fid: input.session?.share_fid_map?.[sf.fid]?.fid ||
+        (sf.fid === input.shareFid ? input.play.file_id : '') ||
+        (input.shareEpisodes?.filter(v => v.file_name === sf.file_name).length === 1 ? savedByName.get(sf.file_name) : '') || '',
       shareFid: sf.fid,
       name: sf.file_name,
       fileName: sf.file_name,
@@ -109,6 +111,8 @@ function buildNativePlayerPayload(input: TheaterInput): NativePlayerPayload {
       .filter((f) => f.is_video)
       .map((f) => ({
         fid: f.fid,
+        shareFid: Object.entries(input.session?.share_fid_map || {}).find(([, saved]) => saved.fid === f.fid)?.[0] ||
+          (f.fid === input.play.file_id ? input.shareFid : undefined),
         name: f.file_name,
         fileName: f.file_name,
         size: f.size,
@@ -119,6 +123,7 @@ function buildNativePlayerPayload(input: TheaterInput): NativePlayerPayload {
     episodes = [
       {
         fid: input.play.file_id,
+        shareFid: input.shareFid,
         name: input.play.file_name || input.title,
         fileName: input.play.file_name,
         size: input.play.file_size,
@@ -130,9 +135,17 @@ function buildNativePlayerPayload(input: TheaterInput): NativePlayerPayload {
     ? episodes.findIndex((ep) => ep.fid && ep.fid === input.play.file_id)
     : -1;
   if (currentIndex < 0 && input.play.file_name) {
-    currentIndex = episodes.findIndex(
-      (ep) => ep.fileName === input.play.file_name || ep.name === input.play.file_name
+    const matches = episodes.map((ep, index) => ({ ep, index })).filter(({ ep }) =>
+      ep.fileName === input.play.file_name || ep.name === input.play.file_name
     );
+    if (matches.length === 1) {
+      currentIndex = matches[0].index;
+      if (input.mode === 'preview') episodes[currentIndex] = { ...episodes[currentIndex], fid: input.play.file_id, shareFid: input.shareFid || episodes[currentIndex].shareFid };
+    }
+  }
+  if (currentIndex < 0 && input.mode === 'preview' && input.play.file_id) {
+    currentIndex = episodes.length;
+    episodes.push({ fid: input.play.file_id, shareFid: input.shareFid, name: input.play.file_name || input.title, fileName: input.play.file_name, size: input.play.file_size });
   }
   if (currentIndex < 0) currentIndex = 0;
 

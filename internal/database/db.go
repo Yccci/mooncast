@@ -666,6 +666,32 @@ func (d *DB) ListCachedOrActivePreviews(ctx context.Context) ([]PreviewSession, 
 	return out, rows.Err()
 }
 
+// FindHistoryPreviewByFID resolves only sessions belonging to this account, including expired ones.
+func (d *DB) FindHistoryPreviewByFID(ctx context.Context, userID int64, fid string) (*PreviewSession, error) {
+	if userID <= 0 || strings.TrimSpace(fid) == "" { return nil, nil }
+	rows, err := d.sql.QueryContext(ctx,
+		`SELECT id, user_id, visitor_id, share_url, share_pwd, share_pwd_id, quark_tmp_dir_fid, primary_fid, file_name, files_json, share_fid_map, total_bytes, media_type, status, last_heartbeat_at, created_at
+		 FROM preview_sessions WHERE user_id=? AND (primary_fid=? OR instr(files_json,?)>0 OR instr(share_fid_map,?)>0) ORDER BY last_heartbeat_at DESC`, userID, fid, fid, fid)
+	if err != nil { return nil, err }
+	defer rows.Close()
+	for rows.Next() {
+		s, err := scanPreviewRow(rows)
+		if err != nil { return nil, err }
+		if s.PrimaryFID == fid { return &s, nil }
+		for _, file := range s.Files { if file.FID == fid { return &s, nil } }
+		for _, file := range s.ShareFIDMap { if file.FID == fid { return &s, nil } }
+	}
+	return nil, rows.Err()
+}
+
+// Repair source metadata without changing playback position, recency, or a concurrently changed record.
+func (d *DB) RepairWatchHistoryShare(ctx context.Context, before, after WatchHistoryItem) error {
+	_, err := d.sql.ExecContext(ctx, `UPDATE watch_history SET share_url=?, share_pwd=?, share_fid=?
+		WHERE id=? AND user_id=? AND quark_fid=? AND share_url=? AND share_pwd=? AND share_fid=?`,
+		after.ShareURL, after.SharePwd, after.ShareFID, before.ID, before.UserID, before.QuarkFID, before.ShareURL, before.SharePwd, before.ShareFID)
+	return err
+}
+
 func (d *DB) FindLatestPreviewByShareURL(ctx context.Context, userID int64, shareURL string) (*PreviewSession, error) {
 	shareURL = strings.TrimSpace(shareURL)
 	if shareURL == "" {
@@ -1848,8 +1874,8 @@ func (d *DB) UpsertWatchHistory(ctx context.Context, h *WatchHistoryItem) error 
 		   poster_path=CASE WHEN excluded.poster_path != "" THEN excluded.poster_path ELSE watch_history.poster_path END,
 		   quark_fid=excluded.quark_fid,
 		   share_url=CASE WHEN excluded.share_url != "" THEN excluded.share_url ELSE watch_history.share_url END,
-		   share_pwd=CASE WHEN excluded.share_pwd != "" THEN excluded.share_pwd ELSE watch_history.share_pwd END,
-		   share_fid=CASE WHEN excluded.share_fid != "" THEN excluded.share_fid ELSE watch_history.share_fid END,
+		   share_pwd=CASE WHEN excluded.share_url != "" AND excluded.share_url != watch_history.share_url THEN excluded.share_pwd WHEN excluded.share_pwd != "" THEN excluded.share_pwd ELSE watch_history.share_pwd END,
+		   share_fid=CASE WHEN excluded.share_fid != "" THEN excluded.share_fid WHEN excluded.quark_fid != watch_history.quark_fid OR (excluded.share_url != "" AND excluded.share_url != watch_history.share_url) THEN "" ELSE watch_history.share_fid END,
 		   tmdb_id=CASE WHEN excluded.tmdb_id > 0 THEN excluded.tmdb_id ELSE watch_history.tmdb_id END,
 		   episode_name=excluded.episode_name,
 		   position_sec=excluded.position_sec,

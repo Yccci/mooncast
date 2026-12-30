@@ -326,8 +326,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             runOnUiThread { engine?.listener?.onNetworkSpeed(bps) }
         }
         setupBackHandling()
-        backfillShareEpisodesIfNeeded()
         loadEpisodeAt(currentIndex, pendingSeekMs, isExplicitSwitch = false)
+        backfillShareEpisodesIfNeeded()
         startBackgroundJobs()
     }
 
@@ -656,45 +656,65 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
     }
 
-    private fun backfillShareEpisodesIfNeeded() {
-        if (launchArgs.mode != "preview" || episodeList.size > 1 || launchArgs.shareUrl.isBlank()) return
-        lifecycleScope.launch {
-            val allFiles = runCatching { api.inspectShare(launchArgs.shareUrl, launchArgs.sharePwd) }
-                .getOrNull().orEmpty()
-            val videos = allFiles.filter { it.isVideo }
-            if (videos.size <= 1) return@launch
-            val curName = episodeList.getOrNull(currentIndex)?.fileName
-                ?.ifBlank { currentEpisodeName }
-                ?.ifBlank { playInfo?.fileName.orEmpty() }
-                ?: playInfo?.fileName.orEmpty()
-            val normCurName = normalizeEpisodeName(curName)
-            val matchedDir = videos.firstOrNull {
-                curName.isNotBlank() &&
-                    (it.fileName.equals(curName, ignoreCase = true) ||
-                        (normCurName.isNotBlank() && normalizeEpisodeName(it.fileName) == normCurName))
-            }?.relPath?.substringBeforeLast('/', "")
-                ?: videos.first().relPath.substringBeforeLast('/', "")
-            val sameDir = videos.filter { it.relPath.substringBeforeLast('/', "") == matchedDir }
-            val chosen = if (sameDir.isNotEmpty()) sameDir else videos
-            if (chosen.size <= 1) return@launch
+    private var shareDirectoryJob: Job? = null
+    private var shareDirectoryReady = false
 
-            if (episodeList.size > 1) return@launch
+    private fun backfillShareEpisodesIfNeeded() {
+        if (launchArgs.mode != "preview" || launchArgs.shareUrl.isBlank() || shareDirectoryReady || shareDirectoryJob?.isActive == true) return
+        shareDirectoryJob = lifecycleScope.launch {
+            val videos = runCatching { api.inspectShare(launchArgs.shareUrl, launchArgs.sharePwd, timeoutSeconds = 60L) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull().orEmpty().filter { it.isVideo && it.fid.isNotBlank() }
+            if (videos.isEmpty()) return@launch
+
+            // A pending episode switch owns the list indices until it completes.
+            while (episodeLoadJob?.isActive == true) {
+                episodeLoadJob?.join()
+            }
+            if (!isActive || isFinishing || isDestroyed) return@launch
+            val previous = episodeList.toList()
             val activeFid = currentFid.ifBlank { launchArgs.fid }
+            val active = previous.getOrNull(currentIndex)?.takeIf { it.fid == activeFid }
+                ?: previous.firstOrNull { it.fid.isNotBlank() && it.fid == activeFid }
+            val names = listOfNotNull(active?.fileName, playInfo?.fileName, currentEpisodeName).filter { it.isNotBlank() }
+            val activeShareFid = active?.shareFid.orEmpty()
+            val matched = videos.firstOrNull { activeShareFid.isNotBlank() && it.fid == activeShareFid }
+                ?: names.firstNotNullOfOrNull { name -> videos.singleOrNull { it.fileName.equals(name, ignoreCase = true) } }
+                ?: names.firstNotNullOfOrNull { name ->
+                    val normalized = normalizeEpisodeName(name)
+                    videos.singleOrNull { normalized.isNotBlank() && normalizeEpisodeName(it.fileName) == normalized }
+                }
+                ?: return@launch // never guess another season/version from the first file
+            val dir = matched.relPath.substringBeforeLast('/', "")
+            val chosen = videos.filter { it.relPath.substringBeforeLast('/', "") == dir }.distinctBy { it.fid }
             val rebuilt = chosen.map { sf ->
-                val isCurrent = curName.isNotBlank() &&
-                    (sf.fileName.equals(curName, ignoreCase = true) ||
-                        (normCurName.isNotBlank() && normalizeEpisodeName(sf.fileName) == normCurName))
+                val existing = previous.singleOrNull { it.shareFid.isNotBlank() && it.shareFid == sf.fid }
+                    ?: previous.singleOrNull { it.shareFid.isBlank() && it.fileName.equals(sf.fileName, ignoreCase = true) }
+                        ?.takeIf { chosen.count { other -> other.fileName.equals(sf.fileName, ignoreCase = true) } == 1 }
                 PlayerEpisodeArg(
-                    fid = if (isCurrent) activeFid else "",
+                    fid = if (sf.fid == matched.fid) activeFid else existing?.fid?.takeIf { it != activeFid }.orEmpty(),
                     title = sf.fileName,
                     fileName = sf.fileName,
                     episodeName = sf.fileName,
                     shareFid = sf.fid
                 )
+            }.toMutableList()
+            // Retain saved files that disappeared from the share, without mixing in
+            // unsaved entries from a different folder.
+            for (saved in previous) {
+                if (saved.fid.isBlank() || saved.fid == activeFid) continue
+                if (rebuilt.none { it.fid == saved.fid || (saved.shareFid.isNotBlank() && it.shareFid == saved.shareFid) }) {
+                    rebuilt.add(saved)
+                }
             }
+            val selected = rebuilt.indexOfFirst { it.shareFid == matched.fid }
+            if (selected < 0) return@launch
             episodeList.clear()
             episodeList.addAll(rebuilt)
-            calibrateEpisodeSelection(playInfo, currentIndex, isExplicitSwitch = false)
+            currentIndex = selected
+            shareDirectoryReady = true
+            calibrateEpisodeSelection(playInfo, selected, isExplicitSwitch = false)
+            clearNextSource()
             scheduleSkip()
         }
     }
@@ -2308,6 +2328,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     }
 
     private fun showEpisodePicker() {
+        if (!shareDirectoryReady && launchArgs.mode == "preview" && launchArgs.shareUrl.isNotBlank()) {
+            backfillShareEpisodesIfNeeded()
+        }
         if (episodeList.isEmpty()) {
             Toast.makeText(this, "没有可切换的选集", Toast.LENGTH_SHORT).show()
             return
@@ -2318,7 +2341,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 val name = ep.fileName.ifBlank { ep.episodeName.ifBlank { ep.title } }
                 versionHints.containsMatchIn(name)
             }
-        val items = episodeList.mapIndexed { idx, ep ->
+        val pickerSnapshot = episodeList.toList()
+        val items = pickerSnapshot.mapIndexed { idx, ep ->
             val display = if (multiVersion) {
                 ep.fileName.ifBlank { ep.episodeName.ifBlank { ep.title } }
             } else {
@@ -2339,8 +2363,14 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             spanCount = span,
             tv = BuildConfig.IS_TV,
             onPicked = { item ->
-                val idx = item.id.toIntOrNull() ?: -1
-                if (idx in episodeList.indices) switchToEpisode(idx)
+                val original = pickerSnapshot.getOrNull(item.id.toIntOrNull() ?: -1)
+                if (original != null) {
+                    val idx = episodeList.indexOfFirst { ep ->
+                        (original.shareFid.isNotBlank() && ep.shareFid == original.shareFid) ||
+                            (original.fid.isNotBlank() && ep.fid == original.fid)
+                    }
+                    if (idx >= 0) switchToEpisode(idx)
+                }
             }
         )
     }
