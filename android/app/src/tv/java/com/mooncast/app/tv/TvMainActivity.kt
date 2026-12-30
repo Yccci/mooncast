@@ -325,7 +325,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         }
     }
 
-    /** 内容页 Tab 随焦点切换；搜索、设置仅确认进入；下键进入当前内容。 */
+    /** 所有顶部 Tab 随焦点切换；下键进入当前内容。 */
     private fun bindRail() {
         railItems.forEachIndexed { index, item ->
             item.setOnClickListener { activateRail(index) }
@@ -335,11 +335,11 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                     .scaleY(if (hasFocus) 1.04f else 1f)
                     .setDuration(120L)
                     .start()
-                if (hasFocus && isContentTab(index) && tabsReady && !externalPageOpen && !changingContent) {
+                if (hasFocus && tabsReady && !externalPageOpen && !changingContent) {
                     // Defer Fragment transactions until focus dispatch finishes. If another
                     // tab gained focus meanwhile, ignore this obsolete selection.
                     v.post {
-                        if (v.hasFocus() && !isFinishing && !isDestroyed) selectRail(index)
+                        if (v.hasFocus() && hasWindowFocus() && !isFinishing && !isDestroyed) selectRail(index)
                     }
                 }
             }
@@ -356,8 +356,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
                     }
                     KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (event.repeatCount == 0 && tabsReady && !externalPageOpen && !changingContent) {
-                            if (isContentTab(index)) selectRail(index)
-                            enterContent()
+                            activateRail(index)
                         }
                         true
                     }
@@ -376,10 +375,8 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         val target = TvRail.adjacentTab(index, direction)
         railItems[target].requestFocus()
     }
-    private fun isContentTab(index: Int): Boolean =
-        index == TvRail.TAB_HOME || index == TvRail.TAB_LIBRARY || index == TvRail.TAB_HISTORY
 
-    // 内容页随焦点切换；确认键仍可进入内容区或打开搜索、设置。
+    // 顶部导航随焦点切换；确认键或下键进入当前内容。
     private fun activateRail(index: Int) {
         if (!tabsReady || externalPageOpen || changingContent) return
         selectRail(index)
@@ -394,7 +391,7 @@ class TvMainActivity : AppCompatActivity(), TvHost {
             TvRail.TAB_LIBRARY -> showLibrary()
             TvRail.TAB_HISTORY -> showHistory()
             TvRail.TAB_SEARCH -> openSearch("")
-            TvRail.TAB_SETTINGS -> openSettings()
+            TvRail.TAB_SETTINGS -> openSettingsPage(focusRail = true)
         }
     }
 
@@ -472,11 +469,13 @@ class TvMainActivity : AppCompatActivity(), TvHost {
         TvDetailActivity.start(this, mediaId)
     }
 
-    override fun openSettings() {
+    override fun openSettings() = openSettingsPage(focusRail = false)
+
+    private fun openSettingsPage(focusRail: Boolean) {
         if (externalPageOpen) return
         externalPageOpen = true
         highlightRail(TvRail.TAB_SETTINGS)
-        TvSettingsActivity.start(this)
+        TvSettingsActivity.start(this, focusRail = focusRail)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

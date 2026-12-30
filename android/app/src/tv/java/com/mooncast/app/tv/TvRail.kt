@@ -32,7 +32,7 @@ object TvRail {
         return displayOrder[(index + direction + displayOrder.size) % displayOrder.size]
     }
 
-    /** 高亮当前页对应的导航项，并让点击直接跳到目标页。 */
+    /** 高亮当前页；导航焦点移动时直接切页，确认或下键进入当前内容。 */
     fun bind(activity: Activity, activeIndex: Int, onEnterContent: (() -> Unit)? = null) {
         val items = listOf(
             R.id.rail_home,
@@ -44,12 +44,20 @@ object TvRail {
 
         var switching = false
         fun switchTo(index: Int) {
-            if (switching || index == activeIndex || activity.isFinishing) return
+            if (switching || index == activeIndex || activity.isFinishing || activity.isDestroyed) return
             switching = true
             open(activity, index)
         }
         items.forEachIndexed { index, item ->
             item.isSelected = index == activeIndex
+            item.setOnFocusChangeListener { view, focused ->
+                if (focused && index != activeIndex) {
+                    // Wait for focus dispatch to finish; ignore obsolete or background focus.
+                    view.post {
+                        if (view.hasFocus() && activity.hasWindowFocus()) switchTo(index)
+                    }
+                }
+            }
             item.setOnClickListener { if (index == activeIndex) onEnterContent?.invoke() else switchTo(index) }
             item.setOnKeyListener { _, keyCode, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
@@ -92,7 +100,7 @@ object TvRail {
                 activity.finish()
             }
             TAB_SETTINGS -> if (activity !is TvSettingsActivity) {
-                TvSettingsActivity.start(activity)
+                TvSettingsActivity.start(activity, focusRail = true)
                 activity.finish()
             }
             else -> {

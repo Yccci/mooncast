@@ -154,7 +154,11 @@ class TvSettingsActivity : AppCompatActivity() {
             listOf(hdmiBtn, rateBtn, audioBtn, threadsBtn, colorToneBtn), listOf(checkUpdateBtn, autoUpdateBtn),
             listOf(logoutBtn))
         bindSections(savedInstanceState?.getInt("section") ?: 0)
-        categories[section].requestFocus()
+        if (intent.getBooleanExtra(EXTRA_FOCUS_RAIL, false) && savedInstanceState == null) {
+            findViewById<View>(R.id.rail_settings).requestFocus()
+        } else {
+            categories[section].requestFocus()
+        }
     }
 
     private fun bindSections(initial: Int) {
@@ -369,8 +373,11 @@ class TvSettingsActivity : AppCompatActivity() {
     }
 
     companion object {
-        fun start(context: Context) {
-            context.startActivity(Intent(context, TvSettingsActivity::class.java))
+        private const val EXTRA_FOCUS_RAIL = "focus_rail"
+
+        fun start(context: Context, focusRail: Boolean = false) {
+            context.startActivity(Intent(context, TvSettingsActivity::class.java)
+                .putExtra(EXTRA_FOCUS_RAIL, focusRail))
         }
     }
 }
