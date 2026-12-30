@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <ImageView
+        android:id="@+id/search_discovery_poster"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/tv_discovery_scrim" />
+    <View
+        android:id="@+id/discovery_shade"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#B509101C"
+        android:alpha="0" />
+    <FrameLayout
+        android:id="@+id/search_discovery_panel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <LinearLayout
+            android:id="@+id/discovery_copy"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/search_discovery_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:textSize="34sp"
+                android:textStyle="bold"
+                android:textColor="@color/tv_search_white" />
+            <TextView
+                android:id="@+id/search_discovery_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:textSize="13sp"
+                android:textColor="#DDE7F5" />
+            <TextView
+                android:id="@+id/search_discovery_intro"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="9dp"
+                android:maxLines="3"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:lineSpacingExtra="2dp"
+                android:textSize="13sp"
+                android:textColor="#EFF4FB" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/discovery_all"
+            android:layout_width="wrap_content"
+            android:layout_height="24dp"
+            android:background="@drawable/bg_tv_chip"
+            android:textColor="@color/tv_chip_text"
+            android:focusable="true"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:paddingLeft="10dp"
+            android:paddingRight="10dp"
+            android:textSize="13sp"
+            android:text="全部"
+            android:contentDescription="查看全部简介"
+            android:visibility="invisible" />
+        <LinearLayout
+            android:id="@+id/search_discovery_cast_row"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:orientation="horizontal"
+            android:visibility="gone" />
+    </FrameLayout>
+</FrameLayout>

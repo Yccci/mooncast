@@ -45,6 +45,7 @@ class TvSearchPosterAdapter(
 
     fun submit(list: List<SearchCard>) = submitList(list)
 
+    var discoveryLayout = false
     private var cardWidth = 0
     fun resizeCards(width: Int) {
         if (width <= 0 || cardWidth == width) return
@@ -56,8 +57,9 @@ class TvSearchPosterAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         if (viewType == 1) {
-            val view = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_search_resource, parent, false)
-            val holder = ResourceHolder(view)
+            val layout = if (discoveryLayout) R.layout.item_tv_discovery_resource else R.layout.item_tv_search_resource
+            val view = LayoutInflater.from(parent.context).inflate(layout, parent, false)
+            val holder = ResourceHolder(view, discoveryLayout)
             (view as? TvFocusCard)?.apply {
                 focusScaleX = 1f
                 focusScaleY = 1.02f
@@ -146,7 +148,7 @@ class TvSearchPosterAdapter(
         return palette[(source.hashCode() and 0x7fffffff) % palette.size]
     }
 
-    class ResourceHolder(view: View) : RecyclerView.ViewHolder(view) {
+    class ResourceHolder(view: View, private val compact: Boolean) : RecyclerView.ViewHolder(view) {
         private val title: TextView = view.findViewById(R.id.resource_title)
         private val platform: TextView = view.findViewById(R.id.resource_platform)
         private val date: TextView = view.findViewById(R.id.resource_date)
@@ -163,7 +165,8 @@ class TvSearchPosterAdapter(
             platform.backgroundTintList = android.content.res.ColorStateList.valueOf(
                 Color.parseColor(if (orange) "#55381E" else "#233B65"))
             platform.setTextColor(Color.parseColor(if (orange) "#FFD79A" else "#8FC7FF"))
-            date.text = item.datetime.replace(Regex("""^\d{4}-(?=\d{2}-\d{2})"""), "")
+            val timestamp = item.datetime.replace(Regex("""^\d{4}-(?=\d{2}-\d{2})"""), "")
+            date.text = if (compact) timestamp.substringBefore(" ").substringBefore("T") else timestamp
             val tags = item.displayTags
             val resolution = tags.firstOrNull { it.matches(Regex("(?i)^(4K|1080P|720P|8K)$")) }
             val q = listOfNotNull(resolution, "HDR".takeIf { it in tags }).joinToString(" ").ifBlank { "—" }
@@ -174,7 +177,7 @@ class TvSearchPosterAdapter(
             detail.text = item.displayDetail.ifBlank {
                 tags.filter { it != resolution && it != ep }.joinToString(" · ").ifBlank { "—" }
             }
-            source.text = sourceLabel.ifBlank { "未知来源" }
+            source.text = (if (compact) sourceLabel.removePrefix("tg:") else sourceLabel).ifBlank { "未知来源" }
             itemView.contentDescription = listOf(badge, item.title, item.datetime, sourceLabel, "画质 $q", "集数 $ep", "文件大小 ${size.text}", "查看片源").filter { it.isNotBlank() }.joinToString("，")
         }
 

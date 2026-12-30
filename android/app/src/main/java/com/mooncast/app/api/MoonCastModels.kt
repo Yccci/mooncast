@@ -62,7 +62,8 @@ data class DiscoveryDetail(
     val source: String = "",
     val fieldSources: Map<String, String> = emptyMap(),
     val hasMoreSources: Boolean = false,
-    val castMembers: List<DiscoveryCastMember> = emptyList()
+    val castMembers: List<DiscoveryCastMember> = emptyList(),
+    val backdropPath: String = ""
 )
 
 data class DoubanCategoryPage(

@@ -158,7 +158,8 @@ class MoonCastApiClient(
             director = obj.optString("director"), cast = obj.optString("cast"),
             source = obj.optString("source"), fieldSources = fields,
             hasMoreSources = obj.optBoolean("has_more_sources", false),
-            castMembers = castMembers
+            castMembers = castMembers,
+            backdropPath = resolveAbsoluteUrl(obj.optString("backdrop_path"))
         )
     }
 

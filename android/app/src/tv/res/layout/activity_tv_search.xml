@@ -13,6 +13,12 @@
 
     <include layout="@layout/view_tv_page_backdrop" />
 
+    <ViewStub
+        android:id="@+id/discovery_stub"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout="@layout/view_tv_discovery_hero" />
+
     <LinearLayout
         android:id="@+id/search_root"
         android:layout_width="match_parent"
@@ -246,72 +252,6 @@
                 android:orientation="vertical">
 
                 <LinearLayout
-                    android:id="@+id/search_discovery_panel"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/tv_search_gap"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical"
-                    android:visibility="gone">
-                    <ImageView
-                        android:id="@+id/search_discovery_poster"
-                        android:layout_width="76dp"
-                        android:layout_height="114dp"
-                        android:scaleType="centerCrop"
-                        android:contentDescription="影视海报" />
-                    <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:layout_marginStart="@dimen/tv_search_gap"
-                        android:orientation="vertical">
-                        <TextView
-                            android:id="@+id/search_discovery_title"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:maxLines="1"
-                            android:ellipsize="end"
-                            android:textSize="@dimen/tv_discovery_title_size"
-                            android:textStyle="bold"
-                            android:textColor="@color/tv_search_white" />
-                        <TextView
-                            android:id="@+id/search_discovery_meta"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:maxLines="2"
-                            android:ellipsize="end"
-                            android:textSize="@dimen/tv_discovery_meta_size"
-                            android:textColor="@color/tv_search_muted" />
-                        <TextView
-                            android:id="@+id/search_discovery_intro"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:maxLines="3"
-                            android:ellipsize="end"
-                            android:textSize="@dimen/tv_discovery_meta_size"
-                            android:textColor="@color/tv_search_white" />
-                    </LinearLayout>
-                    <Button
-                        android:id="@+id/search_discovery_more"
-                        style="@style/Tv.SectionButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="@dimen/tv_search_gap"
-                        android:text="完整简介"
-                        android:textSize="@dimen/tv_discovery_filter_text_size" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/search_discovery_cast_row"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/tv_search_gap"
-                    android:orientation="horizontal"
-                    android:gravity="start"
-                    android:focusable="false"
-                    android:visibility="gone" />
-
-                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:baselineAligned="false"
@@ -522,15 +462,32 @@
             android:orientation="vertical"
             android:padding="@dimen/tv_search_dir_padding">
 
-            <TextView
-                android:id="@+id/search_dir_title"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="2"
-                android:textColor="@color/tv_text"
-                android:textSize="@dimen/tv_search_dir_title_size"
-                android:textStyle="bold" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/search_dir_title"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/tv_medium_gap"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:textColor="@color/tv_text"
+                    android:textSize="@dimen/tv_search_dir_title_size"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/search_dir_collect"
+                    style="@style/Tv.PrimaryButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="加入影库"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/search_dir_status"
@@ -544,6 +501,7 @@
                 android:id="@+id/search_dir_grid"
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/tv_search_dir_height"
+                android:layout_weight="1"
                 android:layout_marginTop="@dimen/tv_medium_gap"
                 android:clipChildren="false"
                 android:clipToPadding="false"
@@ -558,22 +516,6 @@
                 android:layout_marginTop="@dimen/tv_medium_gap"
                 android:orientation="horizontal"
                 android:visibility="gone">
-
-                <Button
-                    android:id="@+id/search_dir_copy"
-                    style="@style/Tv.SectionButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="@dimen/tv_small_gap"
-                    android:text="复制链接" />
-
-                <Button
-                    android:id="@+id/search_dir_collect"
-                    style="@style/Tv.PrimaryButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="加入影库"
-                    android:visibility="gone" />
 
                 <Button
                     android:id="@+id/search_dir_retry"
