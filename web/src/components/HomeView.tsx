@@ -100,7 +100,7 @@ function FilterRow({ label, value, options, onChange, all = true }: {
 interface HomeViewProps {
   user: UserMe;
   refreshTrigger?: number;
-  onSelectTitle: (title: string, posterUrl?: string) => void;
+  onSelectTitle: (title: string, posterUrl?: string, discovery?: DoubanItem) => void;
   onGoSearch: () => void;
   onNavigate?: (tab: NavTab) => void;
   onPlayHistory: (input: TheaterInput) => void;
@@ -501,7 +501,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   transition={{ type: 'spring', stiffness: 400, damping: 32, delay: Math.min(idx * 0.015, 0.25) }}
                   whileHover={{ y: -4 }}
                   whileTap={{ scale: 0.97 }}
-                  onClick={() => onSelectTitle(it.title, it.poster_url)}
+                  onClick={() => onSelectTitle(it.title, it.poster_url, it)}
                   className="group text-left cursor-pointer focus:outline-none"
                 >
                   <div className="relative aspect-[2/3] rounded-2xl overflow-hidden bento-card shadow-sm">

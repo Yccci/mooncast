@@ -167,6 +167,8 @@ export const api = {
     }),
 
   doubanHome: () => request<DoubanHomeResponse>('/api/v1/douban/home'),
+  discoveryDetail: (item: { id: string; media_type: 'movie' | 'tv' }, signal?: AbortSignal) =>
+    request<ScraperDetail>(`/api/v1/douban/detail?${new URLSearchParams({ id: item.id, media_type: item.media_type })}`, { signal }),
   doubanCategory: (id: string, page = 1) =>
     request<DoubanCategoryResponse>(`/api/v1/douban/category?id=${encodeURIComponent(id)}&page=${page}`),
   reportPlayerLog: (payload: PlayerLogPayload) =>

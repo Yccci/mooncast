@@ -65,6 +65,17 @@ func (h *Handler) scraperDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, m)
 }
 
+func (h *Handler) discoveryDetail(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	m, err := h.scraper.DiscoveryDetail(r.Context(), q.Get("id"), q.Get("media_type"))
+	if err != nil {
+		writeScraperError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	writeJSON(w, 200, m)
+}
+
 func (h *Handler) scraperThumbnail(w http.ResponseWriter, r *http.Request) {
 	path := h.scraper.Thumbnail(r.Context(), chi.URLParam(r, "token"))
 	if path == "" {

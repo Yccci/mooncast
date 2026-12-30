@@ -374,6 +374,7 @@ export interface ScraperDetail {
   year: string;
   overview: string;
   poster_path?: string;
+  backdrop_path?: string;
   genres?: string;
   rating?: number;
   season_count?: number;

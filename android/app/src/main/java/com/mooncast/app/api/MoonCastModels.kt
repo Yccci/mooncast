@@ -48,6 +48,17 @@ data class DoubanItem(
     val mediaType: String
 )
 
+data class DiscoveryDetail(
+    val title: String,
+    val year: String,
+    val overview: String,
+    val posterPath: String,
+    val genres: String,
+    val rating: Double,
+    val director: String,
+    val cast: String
+)
+
 data class DoubanCategoryPage(
     val items: List<DoubanItem>,
     val page: Int,

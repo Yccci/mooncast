@@ -70,6 +70,8 @@ type Service struct {
 	log                 *slog.Logger
 	posterHTTP          *http.Client
 	quickPosterCooldown sync.Map
+	discoveryMu sync.Mutex
+	discoveryCache map[string]discoveryDetailEntry
 }
 
 type quickPosterCooldownEntry struct {
@@ -897,6 +899,8 @@ func (s *Service) doubanDetail(ctx context.Context, doubanID, mediaType, fallbac
 					Year   string   `json:"year"`
 					Intro  string   `json:"intro"`
 					Genres []string `json:"genres"`
+					Directors []struct { Name string `json:"name"` } `json:"directors"`
+					Actors []struct { Name string `json:"name"` } `json:"actors"`
 					Pic    struct {
 						Large  string `json:"large"`
 						Normal string `json:"normal"`
@@ -916,6 +920,19 @@ func (s *Service) doubanDetail(ctx context.Context, doubanID, mediaType, fallbac
 						meta.Year = det.Year
 					}
 					meta.Overview = strings.TrimSpace(det.Intro)
+					var directors, actors []string
+					for _, person := range det.Directors {
+						if name := strings.TrimSpace(person.Name); name != "" {
+							directors = append(directors, name)
+						}
+					}
+					for _, person := range det.Actors {
+						if name := strings.TrimSpace(person.Name); name != "" {
+							actors = append(actors, name)
+						}
+					}
+					meta.Director = strings.Join(directors, " / ")
+					meta.Cast = strings.Join(actors, " / ")
 					meta.Rating = det.Rating.Value
 					if len(det.Genres) > 0 {
 						meta.Genres = strings.Join(det.Genres, " / ")

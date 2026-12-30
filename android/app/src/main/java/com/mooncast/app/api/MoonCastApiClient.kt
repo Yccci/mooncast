@@ -136,6 +136,17 @@ class MoonCastApiClient(
         )
     }
 
+    suspend fun discoveryDetail(id: String, mediaType: String): DiscoveryDetail = withContext(Dispatchers.IO) {
+        val obj = requestJson("GET", "/api/v1/douban/detail?id=${encode(id)}&media_type=${encode(mediaType)}") as? JSONObject
+            ?: throw IllegalStateException("影视详情为空")
+        DiscoveryDetail(
+            title = obj.optString("title"), year = obj.optString("year"),
+            overview = obj.optString("overview"), posterPath = obj.optString("poster_path"),
+            genres = obj.optString("genres"), rating = obj.optDouble("rating", 0.0),
+            director = obj.optString("director"), cast = obj.optString("cast")
+        )
+    }
+
     suspend fun doubanHome(): DoubanHome = withContext(Dispatchers.IO) {
         val obj = requestJson("GET", "/api/v1/douban/home") as? JSONObject ?: JSONObject()
         val tabsArr = obj.optJSONArray("tabs") ?: JSONArray()

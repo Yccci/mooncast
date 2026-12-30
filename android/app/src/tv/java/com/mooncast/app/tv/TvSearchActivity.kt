@@ -15,6 +15,7 @@ import androidx.leanback.widget.VerticalGridView
 import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
 import com.mooncast.app.api.ApiException
+import com.mooncast.app.api.DoubanItem
 import com.mooncast.app.api.SearchItem
 import com.mooncast.app.api.ShareFileItem
 import com.mooncast.app.tv.adapter.SearchCard
@@ -58,6 +59,7 @@ class TvSearchActivity : AppCompatActivity() {
     private lateinit var refreshButton: Button
     private var resultsOnly = false
     private var initialPoster = ""
+    private lateinit var discoveryButton: Button
     private var effectiveKeyword = ""
     private var searchJob: Job? = null
     private var resultColumns = 2
@@ -155,6 +157,8 @@ class TvSearchActivity : AppCompatActivity() {
         keyboard = findViewById(R.id.search_keyboard)
         resultTitle = findViewById(R.id.search_result_title)
         refreshButton = findViewById(R.id.search_refresh)
+        discoveryButton = findViewById(R.id.search_discovery_more)
+        showDiscoveryDetails()
         refreshButton.setOnClickListener {
             if (!hasSearched && !resultsOnly) {
                 if (query.isBlank()) keyboard.focusFirstKey() else submit()
@@ -289,6 +293,49 @@ class TvSearchActivity : AppCompatActivity() {
             } else {
                 if (resultsOnly) refreshButton.requestFocus() else findViewById<View>(R.id.rail_search).requestFocus()
             }
+        }
+    }
+
+    private fun showDiscoveryDetails() {
+        val id = intent.getStringExtra(EXTRA_DISCOVERY_ID).orEmpty()
+        val type = intent.getStringExtra(EXTRA_DISCOVERY_TYPE).orEmpty()
+        if (id.isBlank() || type !in listOf("movie", "tv")) return
+        val panel = findViewById<View>(R.id.search_discovery_panel)
+        val poster = findViewById<android.widget.ImageView>(R.id.search_discovery_poster)
+        val title = findViewById<TextView>(R.id.search_discovery_title)
+        val meta = findViewById<TextView>(R.id.search_discovery_meta)
+        val intro = findViewById<TextView>(R.id.search_discovery_intro)
+        panel.visibility = View.VISIBLE
+        poster.loadTvPoster(initialPoster)
+        title.text = initialKeyword
+        val year = intent.getStringExtra(EXTRA_DISCOVERY_YEAR).orEmpty()
+        val rating = intent.getDoubleExtra(EXTRA_DISCOVERY_RATING, 0.0)
+        val subtitle = intent.getStringExtra(EXTRA_DISCOVERY_SUBTITLE).orEmpty()
+        meta.text = listOf(year, if (rating > 0) "豆瓣 ${String.format(java.util.Locale.ROOT, "%.1f", rating)}" else "", subtitle)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        intro.text = "正在加载影视简介…"
+        discoveryButton.setOnClickListener {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(title.text)
+                .setMessage(listOf(meta.text.toString(), intro.text.toString()).filter { it.isNotBlank() }.joinToString("\n\n"))
+                .setPositiveButton("关闭", null).show()
+        }
+        lifecycleScope.launch {
+            val result = runCatching { services.api.discoveryDetail(id, type) }
+            if (result.exceptionOrNull() is CancellationException) return@launch
+            val detail = result.getOrNull()
+            if (detail == null) {
+                intro.text = "暂时无法获取完整简介，资源搜索不受影响。"
+                return@launch
+            }
+            title.text = detail.title.ifBlank { initialKeyword }
+            if (detail.posterPath.isNotBlank()) poster.loadTvPoster(detail.posterPath)
+            val score = if (detail.rating > 0) detail.rating else rating
+            meta.text = listOf(detail.year.ifBlank { year }, detail.genres, if (score > 0) "豆瓣 ${String.format(java.util.Locale.ROOT, "%.1f", score)}" else "",
+                detail.director.takeIf { it.isNotBlank() }?.let { "导演：$it" }.orEmpty(),
+                detail.cast.takeIf { it.isNotBlank() }?.let { "主演：$it" }.orEmpty()
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+            intro.text = detail.overview.ifBlank { "暂无剧情简介" }
         }
     }
 
@@ -913,7 +960,11 @@ class TvSearchActivity : AppCompatActivity() {
     private fun moveUp(cur: View?): Boolean {
         if (cur == null) return false
         if (isInside(cur, chips)) return refreshButton.requestFocus()
-        if (resultsOnly && cur === refreshButton) return true
+        if (resultsOnly && cur === refreshButton) {
+            if (discoveryButton.isShown) discoveryButton.requestFocus()
+            return true
+        }
+        if (resultsOnly && cur === discoveryButton) return true
         val row = if (resultsOnly) -1 else keyboard.rowIndexOf(cur)
         if (row == 0) return focusTab()
         if (cur === candidate) {
@@ -937,6 +988,7 @@ class TvSearchActivity : AppCompatActivity() {
 
     private fun moveDown(cur: View?): Boolean {
         if (cur == null) return false
+        if (cur === discoveryButton) return refreshButton.requestFocus()
         if (cur === refreshButton) return focusRight()
         if (resultsOnly) return if (isInside(cur, chips)) focusResults() else false
         if (cur === field || cur === input) {
@@ -1236,6 +1288,11 @@ class TvSearchActivity : AppCompatActivity() {
     companion object {
         private const val EXTRA_KEYWORD = "keyword"
         private const val EXTRA_POSTER = "poster"
+        private const val EXTRA_DISCOVERY_ID = "discovery_id"
+        private const val EXTRA_DISCOVERY_TYPE = "discovery_type"
+        private const val EXTRA_DISCOVERY_YEAR = "discovery_year"
+        private const val EXTRA_DISCOVERY_RATING = "discovery_rating"
+        private const val EXTRA_DISCOVERY_SUBTITLE = "discovery_subtitle"
 
 
         /** 插件 id → 站名；只影响展示，不影响筛选用的原始值 */
@@ -1258,11 +1315,17 @@ class TvSearchActivity : AppCompatActivity() {
             TvSearchKeyboard.Mode.NUMBER
         )
 
-        fun start(context: Context, keyword: String = "", poster: String = "") {
-            context.startActivity(
-                Intent(context, TvSearchActivity::class.java).putExtra(EXTRA_KEYWORD, keyword)
-                    .putExtra(EXTRA_POSTER, poster)
-            )
+        fun start(context: Context, keyword: String = "", poster: String = "", discovery: DoubanItem? = null) {
+            val intent = Intent(context, TvSearchActivity::class.java).putExtra(EXTRA_KEYWORD, keyword)
+                .putExtra(EXTRA_POSTER, poster)
+            if (discovery != null) {
+                intent.putExtra(EXTRA_DISCOVERY_ID, discovery.id)
+                    .putExtra(EXTRA_DISCOVERY_TYPE, discovery.mediaType)
+                    .putExtra(EXTRA_DISCOVERY_YEAR, discovery.year)
+                    .putExtra(EXTRA_DISCOVERY_RATING, discovery.rating)
+                    .putExtra(EXTRA_DISCOVERY_SUBTITLE, discovery.subtitle)
+            }
+            context.startActivity(intent)
         }
     }
 }

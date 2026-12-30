@@ -16,8 +16,9 @@ import {
 import { api, ApiError, formatBytes } from '../api';
 import { useViewport } from '../hooks/useViewport';
 import { copyToClipboard } from '../utils/clipboard';
-import type { NavTab, PrepareResponse, SearchItem, SearchProgress, SearchStats, ShareFileItem, UserMe } from '../types';
+import type { DoubanItem, NavTab, PrepareResponse, SearchItem, SearchProgress, SearchStats, ShareFileItem, UserMe } from '../types';
 import { MacButton } from './MacControls';
+import { DiscoveryDetail } from './DiscoveryDetail';
 import { PanTypeBadge } from './PanTypeBadge';
 import { ShareFileBrowser, type ShareFolderContext } from './ShareFileBrowser';
 import { useBackHandler } from '../utils/backHandler';
@@ -41,7 +42,7 @@ interface ExploreViewProps {
   onCollectedFolder?: (title: string) => void;
   onNotify: (msg: string, tone?: 'info' | 'error') => void;
   focusSearchSignal: number;
-  externalSearch?: { kw: string; posterUrl?: string; nonce: number } | null;
+  externalSearch?: { kw: string; posterUrl?: string; discovery?: DoubanItem; nonce: number } | null;
   onConsumeExternalSearch?: () => void;
 }
 
@@ -418,6 +419,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   onConsumeExternalSearch,
 }) => {
   const [query, setQuery] = useState('');
+  const [discovery, setDiscovery] = useState<DoubanItem | null>(null);
+  const [searchError, setSearchError] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState<SearchProgress | null>(null);
@@ -635,6 +638,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     itemsRef.current = [];
     statsRef.current = null;
     setHasSearched(false);
+    setDiscovery(null);
+    setSearchError('');
     setSearching(false);
     setHasMore(false);
     setItems([]);
@@ -781,15 +786,25 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const guestSearchBlocked = !user.authenticated && user.guest_search_enabled === false;
 
   const runSearch = useCallback(
-    async (kw: string, refresh = false, posterUrl?: string) => {
+    async (kw: string, refresh = false, posterUrl?: string, selected?: DoubanItem) => {
+      const trimmed = kw.trim();
+      if (!trimmed) return;
+      if (selected) setDiscovery(selected);
+      else if (!refresh || trimmed !== activeQueryRef.current) setDiscovery(null);
       if (guestSearchBlocked) {
+        cancelActiveSearch();
+        activeQueryRef.current = trimmed;
+        setSearching(false);
+        setItems([]);
+        setStats(null);
+        setHasMore(false);
+        setHasSearched(Boolean(selected));
+        setQuery(trimmed);
+        setSearchError('请登录后搜索资源');
         onNotify('管理员已关闭游客搜片功能，请登录后使用', 'error');
         onOpenAuth();
         return;
       }
-      const trimmed = kw.trim();
-      if (!trimmed) return;
-
       const prevKw = activeQueryRef.current;
       if (posterUrl !== undefined) {
         activeSearchPosterUrlRef.current = posterUrl;
@@ -808,6 +823,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       setHistoryOpen(false);
       setQuery(trimmed);
       setHasSearched(true);
+      setSearchError('');
       setSearching(true);
       setExpandedURL(null);
       setHasMore(false);
@@ -845,6 +861,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         }
       } catch (err: unknown) {
         if (seq !== searchSeqRef.current || ctrl.signal.aborted || isAbortError(err)) return;
+        setSearchError(err instanceof Error ? err.message : '搜索失败');
         if (err instanceof ApiError && err.errCode === 'guest_search_disabled') {
           onNotify(err.message || '管理员已关闭游客搜片功能，请登录后使用', 'error');
           onOpenAuth();
@@ -914,10 +931,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
       externalSearch.kw.trim()
     ) {
       lastExternalNonceRef.current = externalSearch.nonce;
-      runSearch(externalSearch.kw.trim(), false, externalSearch.posterUrl || '');
+      runSearch(externalSearch.kw.trim(), false, externalSearch.posterUrl || '', externalSearch.discovery);
       onConsumeExternalSearch?.();
     }
-  }, [externalSearch?.nonce, externalSearch?.kw, externalSearch?.posterUrl, runSearch, onConsumeExternalSearch]);
+  }, [externalSearch?.nonce, externalSearch?.kw, externalSearch?.posterUrl, externalSearch?.discovery, runSearch, onConsumeExternalSearch]);
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
@@ -1130,6 +1147,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto pb-10 space-y-5">
+      {discovery && <DiscoveryDetail key={`${discovery.media_type}:${discovery.id}`} item={discovery} />}
       {/* Top Hero Bento Grid (when idle) OR Compact Search Bar (after search) */}
       <AnimatePresence mode="wait">
         {!hasSearched ? (
@@ -1442,8 +1460,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             )}
 
             {!searching && !autoFilling && items.length === 0 && (
-              <div className="bento-card rounded-3xl py-16 text-center text-[14px] text-[var(--text-secondary)]">
-                未找到相关夸克资源，可尝试更换关键词或点击刷新
+              <div className="bento-card rounded-3xl py-10 text-center text-[14px] text-[var(--text-secondary)] space-y-3">
+                <p>{searchError || '未找到相关影视资源，可尝试更换关键词或点击刷新'}</p>
+                <MacButton size="sm" onClick={() => runSearch(query, true)}><RefreshCw className="w-3.5 h-3.5" />重新搜索</MacButton>
               </div>
             )}
 

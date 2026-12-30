@@ -3,7 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { CheckCircle2, AlertCircle, Sparkles, Play, Loader2, X, Tv, ShieldCheck, KeyRound, Search } from 'lucide-react';
 import { api, formatBytes, setUnauthorizedHandler } from './api';
 import { fmtClock } from './utils/playerMetrics';
-import type { NavTab, SearchItem, UserMe, WatchHistoryItem } from './types';
+import type { DoubanItem, NavTab, SearchItem, UserMe, WatchHistoryItem } from './types';
 import {
   isNativePlayerAvailable,
   openNativePlayer,
@@ -273,7 +273,7 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
   const [focusSearchSignal, setFocusSearchSignal] = useState(0);
-  const [externalSearch, setExternalSearch] = useState<{ kw: string; posterUrl?: string; nonce: number } | null>(null);
+  const [externalSearch, setExternalSearch] = useState<{ kw: string; posterUrl?: string; discovery?: DoubanItem; nonce: number } | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [nativeShell, setNativeShell] = useState(() => isNativePlayerAvailable());
   const [tvPairCode, setTvPairCode] = useState<string | null>(() => parseTvPairCodeFromUrl());
@@ -416,9 +416,9 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
-  const triggerSearchFromNavOrHome = (kw: string, posterUrl?: string) => {
+  const triggerSearchFromNavOrHome = (kw: string, posterUrl?: string, discovery?: DoubanItem) => {
     switchTab('explore');
-    setExternalSearch({ kw, posterUrl, nonce: Date.now() });
+    setExternalSearch({ kw, posterUrl, discovery, nonce: Date.now() });
   };
 
   const dismissTvPair = () => {

@@ -127,6 +127,7 @@ func NewRouter(h *Handler) http.Handler {
 				guest.Get("/public/stats", h.publicStats)
 				guest.Get("/douban/home", h.doubanHome)
 				guest.Get("/douban/category", h.doubanCategory)
+				guest.Get("/douban/detail", h.discoveryDetail)
 				guest.Post("/logs/player", h.reportPlayerLog)
 				guest.Get("/search", h.search)
 				guest.Post("/share/inspect", h.inspectShare)

@@ -52,7 +52,7 @@ class TvHomeFragment : Fragment() {
         ratingPrefix = "豆 ",
         shouldFade = { grid.scrollState == RecyclerView.SCROLL_STATE_IDLE }
     ) { card ->
-        (card.payload as? DoubanItem)?.let { TvSearchActivity.start(requireContext(), it.title, it.posterUrl) }
+        (card.payload as? DoubanItem)?.let { TvSearchActivity.start(requireContext(), it.title, it.posterUrl, it) }
     }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View =
