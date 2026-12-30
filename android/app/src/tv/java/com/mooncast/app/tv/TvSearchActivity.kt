@@ -17,6 +17,7 @@ import com.mooncast.app.R
 import com.mooncast.app.api.ApiException
 import com.mooncast.app.api.DoubanItem
 import com.mooncast.app.api.DiscoveryDetail
+import com.mooncast.app.api.DiscoveryCastMember
 import com.mooncast.app.api.SearchItem
 import com.mooncast.app.api.ShareFileItem
 import com.mooncast.app.tv.adapter.SearchCard
@@ -317,49 +318,79 @@ class TvSearchActivity : AppCompatActivity() {
         val title = findViewById<TextView>(R.id.search_discovery_title)
         val meta = findViewById<TextView>(R.id.search_discovery_meta)
         val intro = findViewById<TextView>(R.id.search_discovery_intro)
+        val castRow = findViewById<android.widget.LinearLayout>(R.id.search_discovery_cast_row)
         panel.visibility = View.VISIBLE
         poster.loadTvPoster(initialPoster)
         title.text = initialKeyword
         val year = intent.getStringExtra(EXTRA_DISCOVERY_YEAR).orEmpty()
         val rating = intent.getDoubleExtra(EXTRA_DISCOVERY_RATING, 0.0)
         val subtitle = intent.getStringExtra(EXTRA_DISCOVERY_SUBTITLE).orEmpty()
-        meta.text = listOf(year, if (rating > 0) "豆瓣 ${String.format(java.util.Locale.ROOT, "%.1f", rating)}" else "", subtitle)
+        meta.text = listOf(year, if (rating > 0) "★ ${String.format(java.util.Locale.ROOT, "%.1f", rating)}" else "", subtitle)
             .filter { it.isNotBlank() }.joinToString(" · ")
         intro.text = "正在加载影视简介…"
+        var castNames = ""
         discoveryButton.setOnClickListener {
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(title.text)
-                .setMessage(listOf(meta.text.toString(), intro.text.toString()).filter { it.isNotBlank() }.joinToString("\n\n"))
+                .setMessage(listOf(meta.text.toString(), castNames, intro.text.toString()).filter { it.isNotBlank() }.joinToString("\n\n"))
                 .setPositiveButton("关闭", null).show()
         }
-        fun sourceName(source: String): String = when (source) {
-            "douban" -> "豆瓣"
-            "tmdb" -> "TMDB"
-            "fnos" -> "飞牛"
-            else -> ""
-        }
-        fun tagged(value: String, source: String): String {
-            if (value.isBlank()) return ""
-            val label = sourceName(source)
-            return if (label.isBlank()) value else "[$label] $value"
+        fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+        fun renderCast(people: List<DiscoveryCastMember>) {
+            castRow.removeAllViews()
+            castRow.visibility = if (people.isEmpty()) View.GONE else View.VISIBLE
+            for (person in people.take(6)) {
+                val column = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    layoutParams = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setPadding(dp(2), 0, dp(2), 0)
+                }
+                val avatar = android.widget.ImageView(this).apply {
+                    layoutParams = android.widget.LinearLayout.LayoutParams(dp(44), dp(44))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(0xFF293545.toInt())
+                    }
+                    clipToOutline = true
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    contentDescription = person.name
+                    loadTvPoster(person.avatarPath)
+                }
+                val name = TextView(this).apply {
+                    text = person.name
+                    textSize = 12f
+                    setTextColor(androidx.core.content.ContextCompat.getColor(this@TvSearchActivity, R.color.tv_text))
+                    gravity = android.view.Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    includeFontPadding = false
+                    layoutParams = android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                }
+                column.addView(avatar)
+                column.addView(name)
+                castRow.addView(column)
+            }
         }
         fun render(detail: DiscoveryDetail) {
-            fun source(field: String) = detail.fieldSources[field] ?: detail.source
-            title.text = tagged(detail.title.ifBlank { initialKeyword }, if (detail.title.isBlank()) "douban" else source("title"))
+            title.text = detail.title.ifBlank { initialKeyword }
             if (detail.posterPath.isNotBlank()) {
                 poster.loadTvPoster(detail.posterPath)
-                poster.contentDescription = tagged("影视海报", source("poster_path"))
+                poster.contentDescription = "影视海报"
             }
             val score = if (detail.rating > 0) detail.rating else rating
-            val scoreSource = if (detail.rating > 0) source("rating") else "douban"
             meta.text = listOf(
-                tagged(detail.year.ifBlank { year }, if (detail.year.isBlank()) "douban" else source("year")),
-                tagged(detail.genres, source("genres")),
-                if (score > 0) tagged("★ ${String.format(java.util.Locale.ROOT, "%.1f", score)}", scoreSource) else "",
-                tagged(detail.director.takeIf { it.isNotBlank() }?.let { "导演：$it" }.orEmpty(), source("director")),
-                tagged(detail.cast.takeIf { it.isNotBlank() }?.let { "主演：$it" }.orEmpty(), source("cast"))
+                detail.year.ifBlank { year },
+                detail.genres,
+                if (score > 0) "★ ${String.format(java.util.Locale.ROOT, "%.1f", score)}" else "",
+                detail.director.takeIf { it.isNotBlank() }?.let { "导演：$it" }.orEmpty()
             ).filter { it.isNotBlank() }.joinToString(" · ")
-            intro.text = if (detail.overview.isNotBlank()) tagged(detail.overview, source("overview")) else
+            val cast = detail.castMembers.ifEmpty {
+                detail.cast.split('/').map { it.trim() }.filter { it.isNotBlank() }.map { DiscoveryCastMember(it) }
+            }
+            castNames = cast.joinToString(" / ") { it.name }.takeIf { it.isNotBlank() }?.let { "主演：$it" }.orEmpty()
+            renderCast(cast)
+            intro.text = if (detail.overview.isNotBlank()) detail.overview else
                 if (detail.hasMoreSources) "正在补全剧情简介…" else "暂无剧情简介"
         }
         lifecycleScope.launch {

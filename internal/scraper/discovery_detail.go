@@ -66,6 +66,7 @@ func mergeDiscovery(out *DiscoveryMetadata, m ScrapedMetadata) {
 	fill("genres", &out.Genres, m.Genres)
 	fill("director", &out.Director, m.Director)
 	fill("cast", &out.Cast, m.Cast)
+	mergeDiscoveryCast(out, m)
 	if out.Rating <= 0 && m.Rating > 0 && m.Rating <= 10 {
 		out.Rating = m.Rating
 		out.FieldSources["rating"] = m.Source
@@ -83,6 +84,9 @@ func mergeDiscovery(out *DiscoveryMetadata, m ScrapedMetadata) {
 }
 
 func discoveryNeedsMore(m *DiscoveryMetadata) bool {
+	for _, person := range m.CastMembers {
+		if person.AvatarPath == "" { return true }
+	}
 	return m.Overview == "" || m.PosterPath == "" || m.BackdropPath == "" ||
 		m.Year == "" || m.Genres == "" || m.Rating <= 0 || m.Cast == "" ||
 		m.Director == "" || (m.MediaType == "tv" && m.SeasonCount <= 0)
@@ -154,6 +158,9 @@ func (s *Service) discoverySource(ctx context.Context, key, source, id, mediaTyp
 				}
 			}
 		}
+	}
+	if m != nil {
+		s.prepareDiscoveryCast(work, m)
 	}
 	if ctx.Err() != nil {
 		return m

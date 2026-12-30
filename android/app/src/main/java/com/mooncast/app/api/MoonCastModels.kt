@@ -48,6 +48,8 @@ data class DoubanItem(
     val mediaType: String
 )
 
+data class DiscoveryCastMember(val name: String, val avatarPath: String = "")
+
 data class DiscoveryDetail(
     val title: String,
     val year: String,
@@ -59,7 +61,8 @@ data class DiscoveryDetail(
     val cast: String,
     val source: String = "",
     val fieldSources: Map<String, String> = emptyMap(),
-    val hasMoreSources: Boolean = false
+    val hasMoreSources: Boolean = false,
+    val castMembers: List<DiscoveryCastMember> = emptyList()
 )
 
 data class DoubanCategoryPage(

@@ -143,13 +143,22 @@ class MoonCastApiClient(
             ?: throw IllegalStateException("影视详情为空")
         val sourceFields = obj.optJSONObject("field_sources") ?: JSONObject()
         val fields = sourceFields.keys().asSequence().associateWith { sourceFields.optString(it) }
+        val people = obj.optJSONArray("cast_members") ?: JSONArray()
+        val castMembers = buildList {
+            for (i in 0 until minOf(people.length(), 6)) {
+                val person = people.optJSONObject(i) ?: continue
+                val name = person.optString("name").trim()
+                if (name.isNotBlank()) add(DiscoveryCastMember(name, resolveAbsoluteUrl(person.optString("avatar_path"))))
+            }
+        }
         DiscoveryDetail(
             title = obj.optString("title"), year = obj.optString("year"),
-            overview = obj.optString("overview"), posterPath = obj.optString("poster_path"),
+            overview = obj.optString("overview"), posterPath = resolveAbsoluteUrl(obj.optString("poster_path")),
             genres = obj.optString("genres"), rating = obj.optDouble("rating", 0.0),
             director = obj.optString("director"), cast = obj.optString("cast"),
             source = obj.optString("source"), fieldSources = fields,
-            hasMoreSources = obj.optBoolean("has_more_sources", false)
+            hasMoreSources = obj.optBoolean("has_more_sources", false),
+            castMembers = castMembers
         )
     }
 

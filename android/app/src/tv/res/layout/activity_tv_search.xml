@@ -302,6 +302,16 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/search_discovery_cast_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="@dimen/tv_search_gap"
+                    android:orientation="horizontal"
+                    android:gravity="start"
+                    android:focusable="false"
+                    android:visibility="gone" />
+
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:baselineAligned="false"

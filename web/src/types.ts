@@ -386,6 +386,7 @@ export interface ScraperDetail {
   season_count?: number;
   director?: string;
   cast?: string;
+  cast_members?: { name: string; avatar_path?: string }[];
 }
 
 export interface TVSubscription {

@@ -84,3 +84,15 @@ func TestDiscoveryCandidateStrictIdentity(t *testing.T) {
 		t.Fatal("ambiguous result accepted")
 	}
 }
+
+func TestDiscoveryCastMerge(t *testing.T) {
+	out := &DiscoveryMetadata{}
+	mergeDiscovery(out, ScrapedMetadata{Source:"fnos",Title:"片名",Cast:"甲 / 乙"})
+	mergeDiscovery(out, ScrapedMetadata{Source:"tmdb",Title:"片名",Cast:"乙 / 丙",CastMembers:[]CastMember{{Name:"乙",AvatarPath:"/b.jpg"},{Name:"丙",AvatarPath:"/c.jpg"}}})
+	if len(out.CastMembers) != 2 || out.CastMembers[0].Name != "甲" || out.CastMembers[0].AvatarPath != "" || out.CastMembers[1].AvatarPath != "/b.jpg" {
+		t.Fatalf("incorrect actor match or order: %+v",out.CastMembers)
+	}
+	mergeDiscovery(out,ScrapedMetadata{Source:"douban",Title:"片名",Cast:"乙",CastMembers:[]CastMember{{Name:"乙",AvatarPath:"/other.jpg"}}})
+	if out.CastMembers[1].AvatarPath != "/b.jpg" { t.Fatal("overwrote higher-priority image") }
+	if doubanActorProxy("https://example.com/a.jpg") != "" { t.Fatal("accepted non-Douban host") }
+}

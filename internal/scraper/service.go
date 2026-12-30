@@ -42,6 +42,7 @@ type ScrapedMetadata struct {
 	PosterPath    string  `json:"poster_path"`
 	BackdropPath  string  `json:"backdrop_path"`
 	Cast          string  `json:"cast,omitempty"`
+	CastMembers   []CastMember `json:"cast_members,omitempty"`
 	Director      string  `json:"director,omitempty"`
 	Rating        float64 `json:"rating"`
 	Genres        string  `json:"genres"`
@@ -500,6 +501,7 @@ func decodeDetail(raw json.RawMessage, mediaType string) *ScrapedMetadata {
 		Credits struct {
 			Cast []struct {
 				Name string `json:"name"`
+				ProfilePath string `json:"profile_path"`
 			} `json:"cast"`
 			Crew []struct {
 				Name       string `json:"name"`
@@ -533,6 +535,7 @@ func decodeDetail(raw json.RawMessage, mediaType string) *ScrapedMetadata {
 		}
 	}
 	var castNames []string
+	var castMembers []CastMember
 	seenCast := map[string]bool{}
 	for _, c := range d.Credits.Cast {
 		n := strings.TrimSpace(c.Name)
@@ -541,6 +544,7 @@ func decodeDetail(raw json.RawMessage, mediaType string) *ScrapedMetadata {
 		}
 		seenCast[n] = true
 		castNames = append(castNames, n)
+		castMembers = append(castMembers, CastMember{Name: n, avatarRef: c.ProfilePath})
 		if len(castNames) >= 6 {
 			break
 		}
@@ -573,6 +577,7 @@ func decodeDetail(raw json.RawMessage, mediaType string) *ScrapedMetadata {
 		PosterPath:    d.PosterPath,
 		BackdropPath:  d.BackdropPath,
 		Cast:          strings.Join(castNames, " / "),
+		CastMembers:   castMembers,
 		Director:      strings.Join(dirNames, " / "),
 		Rating:        d.VoteAverage,
 		Genres:        strings.Join(gs, " / "),
@@ -904,7 +909,8 @@ func (s *Service) doubanDetail(ctx context.Context, doubanID, mediaType, fallbac
 					Intro  string   `json:"intro"`
 					Genres []string `json:"genres"`
 					Directors []struct { Name string `json:"name"` } `json:"directors"`
-					Actors []struct { Name string `json:"name"` } `json:"actors"`
+					Actors []doubanCastPerson `json:"actors"`
+					Casts []doubanCastPerson `json:"casts"`
 					Pic    struct {
 						Large  string `json:"large"`
 						Normal string `json:"normal"`
@@ -930,9 +936,14 @@ func (s *Service) doubanDetail(ctx context.Context, doubanID, mediaType, fallbac
 							directors = append(directors, name)
 						}
 					}
-					for _, person := range det.Actors {
+					people := det.Actors
+					if len(people) == 0 {
+						people = det.Casts
+					}
+					for _, person := range people {
 						if name := strings.TrimSpace(person.Name); name != "" {
 							actors = append(actors, name)
+							meta.CastMembers = append(meta.CastMembers, CastMember{Name: name, avatarRef: person.imageURL()})
 						}
 					}
 					meta.Director = strings.Join(directors, " / ")
