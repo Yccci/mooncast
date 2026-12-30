@@ -240,7 +240,7 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
   ];
 
   return (
-    <div className="rounded-xl border border-[var(--border-hairline)] overflow-hidden">
+    <div className={`min-w-0 rounded-xl border border-[var(--border-hairline)] overflow-hidden ${isExpanded ? 'col-span-full' : ''}`}>
       <div className="p-2.5 sm:px-4 sm:py-3 space-y-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <PanTypeBadge item={item} compact />
@@ -1105,7 +1105,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   }, [items, resultFilter]);
 
   return (
-    <div className="max-w-6xl mx-auto pb-10 space-y-5">
+    <div className={`mx-auto pb-10 space-y-5 w-full min-w-0 ${hasSearched ? 'max-w-7xl' : 'max-w-6xl'}`}>
       {discovery && <DiscoveryDetail key={`${discovery.media_type}:${discovery.id}`} item={discovery} />}
       {/* Top Hero Bento Grid (when idle) OR Compact Search Bar (after search) */}
       <AnimatePresence mode="wait">
@@ -1381,26 +1381,28 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 </MacButton>
               </div>
             ) : (
-              <div className="space-y-2.5">
-                {filteredItems.map((item) => {
-                  const isExpanded = expandedURL === item.url;
-                  return (
-                    <SearchResultCard
-                      key={item.url}
-                      item={item}
-                      isExpanded={isExpanded}
-                      isInspecting={isExpanded && inspectingURL === item.url}
-                      files={inspectedFiles[item.url] ?? EMPTY_FILES}
-                      isCopied={copiedUrl === item.url}
-                      preparingKey={isExpanded ? preparingKey : null}
-                      collectingKey={isExpanded ? collectingKey : null}
-                      onToggleInspect={handleToggleInspect}
-                      onCopy={handleCopyItem}
-                      onPreviewFiles={handlePreview}
-                      onCollectFolder={handleCollectFolder}
-                    />
-                  );
-                })}
+              <div className="search-results-container">
+                <div className="search-results-grid">
+                  {filteredItems.map((item) => {
+                    const isExpanded = expandedURL === item.url;
+                    return (
+                      <SearchResultCard
+                        key={item.url}
+                        item={item}
+                        isExpanded={isExpanded}
+                        isInspecting={isExpanded && inspectingURL === item.url}
+                        files={inspectedFiles[item.url] ?? EMPTY_FILES}
+                        isCopied={copiedUrl === item.url}
+                        preparingKey={isExpanded ? preparingKey : null}
+                        collectingKey={isExpanded ? collectingKey : null}
+                        onToggleInspect={handleToggleInspect}
+                        onCopy={handleCopyItem}
+                        onPreviewFiles={handlePreview}
+                        onCollectFolder={handleCollectFolder}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             )}
 

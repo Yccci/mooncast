@@ -219,3 +219,31 @@ video::-webkit-media-text-track-display-backdrop {
     transform: scale(0.97) translateZ(0);
   }
 }
+
+
+/* Search results: adapt to usable content width, not the browser viewport. */
+.search-results-container {
+  container-name: search-results;
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.search-results-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+@container search-results (min-width: 760px) {
+  .search-results-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@container search-results (min-width: 1120px) {
+  .search-results-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
