@@ -4,6 +4,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DanmakuScheduleTest {
+    @Test fun frameRateFollowsDisplayClock() {
+        for (hz in listOf(60, 90, 120)) {
+            for (fps in listOf(30, 60)) {
+                val clock = FramePacer()
+                assertEquals(fps, (0 until hz).count { clock.due(it * 1_000_000_000L / hz, fps) })
+                assertEquals(true, clock.due(3_000_000_000L, fps))
+                assertEquals(false, clock.due(3_001_000_000L, fps))
+                clock.reset()
+                assertEquals(true, clock.due(3_002_000_000L, fps))
+            }
+        }
+    }
+
     @Test fun sampleDelayTracksSpeedAndBoundsSeekLatency() {
         assertEquals(80L, nextSampleMs(1.0, 2.0, 1f))
         assertEquals(500L, nextSampleMs(1.5, 1.0, 1f))

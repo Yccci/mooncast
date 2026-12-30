@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="moon_sheet_bg">@color/tv_surface</color>
+    <color name="moon_card_text">@color/tv_text</color>
+    <color name="moon_card_muted">#C5CDDB</color>
+    <color name="moon_card_accent">#8FB9FF</color>
+    <color name="moon_seek_progress">@color/tv_accent</color>
+    <color name="player_action_surface">#F01F2329</color>
+</resources>

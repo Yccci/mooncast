@@ -19,7 +19,7 @@ import com.mooncast.player.TrackItem
 import com.mooncast.player.track.TrackFormatter
 
 /**
- * 白底圆角音轨 / 视轨 / 字幕选择弹窗。
+ * 深色圆角音轨 / 视轨 / 字幕选择弹窗。
  */
 object TrackBottomSheet {
 

@@ -23,7 +23,7 @@
             android:ellipsize="middle"
             android:singleLine="true"
             android:textColor="@color/moon_card_text"
-            android:textSize="18sp" />
+            android:textSize="21sp" />
 
         <TextView
             android:id="@+id/txt_info_body"

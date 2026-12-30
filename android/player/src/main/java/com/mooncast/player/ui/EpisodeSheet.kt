@@ -103,7 +103,7 @@ object EpisodeSheet {
         panel.addView(recycler, LinearLayout.LayoutParams(-1, 0, 1f))
         panel.addView(TextView(activity).apply {
             text = "方向键选择 · 确认播放 · 返回关闭"
-            textSize = 14f
+            textSize = 16f
             setTextColor(Color.parseColor("#ADB6C6"))
             gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
@@ -134,7 +134,7 @@ object EpisodeSheet {
             val view = LayoutInflater.from(parent.context)
                 .inflate(R.layout.player_item_episode, parent, false)
             if (tv) (view as TextView).apply {
-                textSize = 16f
+                textSize = 18f
                 minHeight = (60 * resources.displayMetrics.density).toInt()
                 gravity = Gravity.CENTER
                 maxLines = 3

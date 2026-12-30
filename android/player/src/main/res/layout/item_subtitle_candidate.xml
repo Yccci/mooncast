@@ -15,7 +15,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:textColor="@color/moon_card_text"
-        android:textSize="14sp"
+        android:textSize="17sp"
         tools:text="Empty Gun.chs.srt" />
 
     <LinearLayout
@@ -34,7 +34,7 @@
             android:paddingEnd="8dp"
             android:paddingBottom="2dp"
             android:textColor="@color/moon_card_accent"
-            android:textSize="11sp"
+            android:textSize="14sp"
             tools:text="简中" />
 
         <TextView
@@ -43,7 +43,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:textColor="@color/moon_card_muted"
-            android:textSize="11sp"
+            android:textSize="14sp"
             tools:text="BluRay" />
 
         <TextView
@@ -52,8 +52,8 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:text="@string/player_subtitle_same_source"
-            android:textColor="#059669"
-            android:textSize="11sp"
+            android:textColor="#48DBAE"
+            android:textSize="14sp"
             android:visibility="gone"
             tools:visibility="visible" />
 
@@ -67,7 +67,7 @@
             android:gravity="end"
             android:singleLine="true"
             android:textColor="@color/moon_card_muted"
-            android:textSize="11sp"
+            android:textSize="14sp"
             tools:text="subhd" />
     </LinearLayout>
 </LinearLayout>

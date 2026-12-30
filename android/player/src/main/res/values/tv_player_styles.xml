@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="TvPlayerActionText" parent="ControlActionText">
-        <item name="android:layout_height">40dp</item>
-        <item name="android:layout_marginEnd">4dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginEnd">6dp</item>
         <item name="android:background">@drawable/bg_tv_player_action</item>
         <item name="android:paddingStart">12dp</item>
         <item name="android:paddingEnd">12dp</item>
-        <item name="android:textSize">14sp</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:minHeight">50dp</item>
     </style>
 </resources>

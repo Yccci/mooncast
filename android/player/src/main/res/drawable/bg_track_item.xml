@@ -3,7 +3,7 @@
     android:color="#332563EB">
     <item>
         <selector>
-            <item android:state_selected="true">
+            <item android:state_selected="true" android:state_focused="false">
                 <shape android:shape="rectangle">
                     <solid android:color="@color/moon_card_accent_bg" />
                     <corners android:radius="8dp" />

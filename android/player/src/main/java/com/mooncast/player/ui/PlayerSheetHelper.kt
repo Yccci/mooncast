@@ -17,7 +17,7 @@ import androidx.core.widget.NestedScrollView
 import kotlin.math.min
 
 /**
- * 播放器内向内收的白底圆角悬浮卡片：居中显示、自带右上角关闭按钮、点击卡片外空白区域可关闭。
+ * 播放器内向内收的深色圆角悬浮卡片：居中显示、自带右上角关闭按钮、点击卡片外空白区域可关闭。
  */
 fun Activity.showPlayerCard(content: View): Dialog {
     val dialog = Dialog(this)
@@ -39,17 +39,17 @@ fun Activity.showPlayerCard(content: View): Dialog {
             ViewGroup.LayoutParams(maxW, ViewGroup.LayoutParams.WRAP_CONTENT)
         )
     }
-    val closeSize = (32 * density).toInt()
-    val closeMargin = (12 * density).toInt()
+    val closeSize = (40 * density).toInt()
+    val closeMargin = (8 * density).toInt()
     val closeBtn = TextView(this).apply {
         text = "✕"
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        setTextColor(Color.parseColor("#475569"))
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        setTextColor(Color.parseColor("#F4F5F7"))
         gravity = Gravity.CENTER
         contentDescription = "关闭"
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#140F172A"))
+            setColor(Color.parseColor("#25FFFFFF"))
         }
         setOnClickListener { dialog.dismiss() }
     }

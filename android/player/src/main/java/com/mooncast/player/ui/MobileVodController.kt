@@ -41,12 +41,10 @@ class MobileVodController(
     private val btnLock: ImageView = root.findViewById(R.id.btn_lock)
     private val btnRotate: ImageView = root.findViewById(R.id.btn_rotate)
     private val btnUnlock: ImageView = root.findViewById(R.id.btn_unlock)
-    private val btnRefresh: TextView = root.findViewById(R.id.btn_refresh)
     private val btnQuality: TextView = root.findViewById(R.id.btn_quality)
     private val btnSubtitle: TextView = root.findViewById(R.id.btn_subtitle)
     private val btnDanmaku: TextView = root.findViewById(R.id.btn_danmaku)
     private val btnAudio: TextView = root.findViewById(R.id.btn_audio)
-    private val btnVideo: TextView = root.findViewById(R.id.btn_video)
     private val btnEpisode: TextView = root.findViewById(R.id.btn_episode)
     private val gestureCapsule: View = root.findViewById(R.id.gesture_capsule)
     private val imgGesture: ImageView = root.findViewById(R.id.img_gesture)
@@ -70,11 +68,7 @@ class MobileVodController(
         btnPlay = root.findViewById(R.id.btn_play)
         btnPrev = root.findViewById(R.id.btn_prev)
         btnNext = root.findViewById(R.id.btn_next)
-        btnKernel = root.findViewById(R.id.btn_kernel)
-        btnDecode = root.findViewById(R.id.btn_decode)
         btnSpeed = root.findViewById(R.id.btn_speed)
-        btnAspect = root.findViewById(R.id.btn_aspect)
-        btnLoop = root.findViewById(R.id.btn_loop)
         controlTop = root.findViewById(R.id.control_top)
         controlCenter = root.findViewById(R.id.control_center)
         controlBottom = root.findViewById(R.id.control_bottom)
@@ -146,14 +140,8 @@ class MobileVodController(
         btnPlay?.setOnClickListener { onPlayPause() }
         btnPrev?.setOnClickListener { callbacks?.onPrev() }
         btnNext?.setOnClickListener { callbacks?.onNext() }
-        btnKernel?.setOnClickListener {
-            engine?.kernel?.let { callbacks?.onKernelToggle(it) }
-        }
-        btnDecode?.setOnClickListener { toggleDecode() }
-        btnSpeed?.setOnClickListener { cycleSpeed() }
-        btnAspect?.setOnClickListener { cycleAspect() }
-        btnRefresh.setOnClickListener { callbacks?.onRefresh() }
-        btnLoop?.setOnClickListener { toggleLoop() }
+        btnSpeed?.setOnClickListener { showSpeedPicker() }
+        root.findViewById<View>(R.id.player_settings).setOnClickListener { showPlayerSettings() }
         btnQuality.setOnClickListener { callbacks?.onQuality() }
         btnSubtitle.setOnClickListener { showTracks(TrackKind.TEXT) }
         btnDanmaku.setOnClickListener { callbacks?.onDanmakuToggle() }
@@ -162,7 +150,6 @@ class MobileVodController(
             true
         }
         btnAudio.setOnClickListener { showTracks(TrackKind.AUDIO) }
-        btnVideo.setOnClickListener { showTracks(TrackKind.VIDEO) }
         btnEpisode.setOnClickListener { callbacks?.onEpisode() }
     }
 

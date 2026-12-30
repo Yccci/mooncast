@@ -16,6 +16,8 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import com.mooncast.player.AspectMode
+import com.mooncast.player.BuildConfig
 import com.mooncast.player.DecodeMode
 import com.mooncast.player.MediaInfoSnapshot
 import com.mooncast.player.PlayerConfig
@@ -49,6 +51,9 @@ abstract class BasePlayerController(
         fun onSubtitleSearch() {}
         fun onDanmakuToggle() {}
         fun onDanmakuSettings() {}
+        fun onSkipSettings() {}
+        fun onDanmakuSource() {}
+        fun onDanmakuOffset() {}
         fun onAudioDelay() {}
         fun tvDiagnostics(): List<String> = emptyList()
         fun onPrev() {}
@@ -79,11 +84,7 @@ abstract class BasePlayerController(
     protected var btnPlay: ImageView? = null
     protected var btnPrev: ImageView? = null
     protected var btnNext: ImageView? = null
-    protected var btnKernel: TextView? = null
-    protected var btnDecode: TextView? = null
     protected var btnSpeed: TextView? = null
-    protected var btnAspect: TextView? = null
-    protected var btnLoop: TextView? = null
     protected var controlTop: View? = null
     protected var controlCenter: View? = null
     protected var controlBottom: View? = null
@@ -375,15 +376,7 @@ abstract class BasePlayerController(
 
     protected fun refreshActionLabels() {
         val player = engine ?: return
-        btnKernel?.text = player.kernel.label
-        btnDecode?.text = player.getDecodeMode().label
-        btnSpeed?.text = String.format(Locale.US, "%.2f", player.getSpeed())
-        btnAspect?.text = player.getAspect().label
-        btnLoop?.text = if (player.isLooping()) {
-            activity.getString(R.string.player_loop)
-        } else {
-            activity.getString(R.string.player_loop_off)
-        }
+        btnSpeed?.text = speedLabel(player.getSpeed())
     }
 
     private fun updateTelemetryPillText(info: MediaInfoSnapshot? = engine?.getMediaInfo()) {
@@ -411,8 +404,6 @@ abstract class BasePlayerController(
             val extra = info.videoCodec.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
             txtResolution?.text = "${info.width} × ${info.height}$extra"
         }
-        btnKernel?.text = info.kernel.ifBlank { engine?.kernel?.label }
-        btnDecode?.text = info.decodeMode.ifBlank { engine?.getDecodeMode()?.label }
 
         if (tvControls) return
         updateTelemetryPillText(info)
@@ -483,20 +474,69 @@ abstract class BasePlayerController(
         scheduleHide()
     }
 
-    protected fun cycleSpeed() {
+    private fun speedLabel(rate: Float) = rate.toString().removeSuffix(".0") + "×"
+
+    protected fun showSpeedPicker() {
         val player = engine ?: return
-        val steps = PlayerConfig.SPEED_STEPS
-        val current = player.getSpeed()
-        val index = steps.indexOfFirst { kotlin.math.abs(it - current) < 0.01f }
-        val next = steps[(index + 1).coerceAtLeast(0) % steps.size]
-        player.setSpeed(next)
-        refreshActionLabels()
+        PlayerPanel(activity, tvControls, "播放速度").apply {
+            for (rate in PlayerConfig.SPEED_STEPS) {
+                item(speedLabel(rate), active = kotlin.math.abs(player.getSpeed() - rate) < .01f) {
+                    player.setSpeed(rate)
+                    refreshActionLabels()
+                }
+            }
+        }.show()
     }
 
-    protected fun cycleAspect() {
+    private fun showAspectPicker() {
         val player = engine ?: return
-        player.setAspect(player.getAspect().next())
-        refreshActionLabels()
+        PlayerPanel(activity, tvControls, "画面比例").apply {
+            for (mode in AspectMode.entries) {
+                item(mode.label, active = player.getAspect() == mode) { player.setAspect(mode) }
+            }
+        }.show()
+    }
+
+    protected fun showPlayerSettings() {
+        val player = engine ?: return
+        val actions = callbacks ?: return
+        val restoreHud = hudVisible
+        val focused = activity.currentFocus
+        setHudVisible(false)
+        PlayerPanel(activity, tvControls, "播放设置").apply {
+            onCancel {
+                if (restoreHud && !activity.isFinishing) {
+                    setHudVisible(true)
+                    if (tvControls) focused?.requestFocus()
+                }
+            }
+            section("播放与画面")
+            item("播放速度", speedLabel(player.getSpeed())) { showSpeedPicker() }
+            item("画面比例", player.getAspect().label) { showAspectPicker() }
+            item("单集循环", if (player.isLooping()) "开" else "关") { toggleLoop() }
+            item("画质选择") { actions.onQuality() }
+
+            section(if (tvControls) "声音与字幕" else "声音、字幕与弹幕")
+            item("音轨选择") { showTracks(TrackKind.AUDIO) }
+            item("字幕选择") { showTracks(TrackKind.TEXT) }
+            if (tvControls) item("音画同步") { actions.onAudioDelay() }
+            item("字幕设置") { showSubtitleTools() }
+
+            if (tvControls) section("弹幕与跳过")
+            item("弹幕显示") { actions.onDanmakuSettings() }
+            if (tvControls) {
+                item("更换弹幕源") { actions.onDanmakuSource() }
+                item("集数校准") { actions.onDanmakuOffset() }
+                item("跳过片头片尾") { actions.onSkipSettings() }
+            }
+
+            section("播放器与诊断")
+            if (BuildConfig.HAS_MPV) item("内核", player.kernel.label) { actions.onKernelToggle(player.kernel) }
+            item("解码", player.getDecodeMode().label) { toggleDecode() }
+            item("视频轨道") { showTracks(TrackKind.VIDEO) }
+            item("重新加载") { actions.onRefresh() }
+            item("播放参数") { showMediaInfo() }
+        }.show()
     }
 
     protected fun toggleDecode() {
@@ -508,6 +548,7 @@ abstract class BasePlayerController(
     protected fun toggleLoop() {
         val player = engine ?: return
         player.setLooping(!player.isLooping())
+        android.widget.Toast.makeText(activity, if (player.isLooping()) "已开启单集循环" else "已关闭单集循环", android.widget.Toast.LENGTH_SHORT).show()
         refreshActionLabels()
     }
 

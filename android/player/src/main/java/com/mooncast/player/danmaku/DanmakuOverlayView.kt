@@ -75,9 +75,43 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
     }
 
+    private var targetFps = 60
+    private val pacer = FramePacer()
+    private var framePending = false
+    private var sampleStart = 0L
+    private var sampleFrames = 0
+    private var measuredFps = 0
+    private val animation = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (pacer.due(frameTimeNanos, targetFps)) {
+                framePending = false
+                invalidate()
+            } else {
+                android.view.Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+    }
+
+    private fun stopAnimation() {
+        if (framePending) android.view.Choreographer.getInstance().removeFrameCallback(animation)
+        framePending = false
+        pacer.reset()
+        sampleStart = 0L
+        measuredFps = 0
+    }
+
+    fun setFrameRate(fps: Int) {
+        val rate = if (fps == 30) 30 else 60
+        if (targetFps == rate) return
+        targetFps = rate
+        stopAnimation()
+        invalidate()
+    }
+
     override fun onDetachedFromWindow() {
         scheduleExpiry(Long.MAX_VALUE)
         lastFrameNs = 0L
+        stopAnimation()
         super.onDetachedFromWindow()
     }
 
@@ -89,7 +123,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     fun diagnostics(): String {
         val avg = renderNanos / renderCount.coerceAtLeast(1L) / 1000
-        return "弹幕：在屏 ${live.size} 条 · 绘制均值 $avg μs · 峰值 ${longestNanos / 1000} μs"
+        return "弹幕：$measuredFps/$targetFps FPS · 在屏 ${live.size} 条 · 绘制均值 $avg μs · 峰值 ${longestNanos / 1000} μs"
     }
 
     fun sampleDelayMs(speed: Float): Long =
@@ -117,8 +151,42 @@ class DanmakuOverlayView @JvmOverloads constructor(
         var y: Float,
         val width: Float,
         val baseSpeed: Float,
-        var expiresAt: Long
+        var expiresAt: Long,
+        val row: Int,
+        var cached: CachedText? = null
     )
+
+    // Only retain display lists for live comments. No per-comment bitmap allocation.
+    @android.annotation.TargetApi(29)
+    private class CachedText {
+        val node = android.graphics.RenderNode("Danmaku").apply { clipToBounds = false }
+    }
+
+    private fun drawComment(canvas: Canvas, item: Live, baseline: Float, opacity: Int) {
+        if (android.os.Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated) {
+            val node = (item.cached ?: CachedText().also { item.cached = it }).node
+            if (!node.hasDisplayList()) {
+                node.setPosition(0, 0, item.width.toInt() + 1, baseline.toInt() + 1)
+                val recording = node.beginRecording()
+                try {
+                    textPaint.color = item.color or Color.BLACK
+                    textPaint.alpha = opacity
+                    recording.drawText(item.text, 0f, baseline, strokePaint)
+                    recording.drawText(item.text, 0f, baseline, textPaint)
+                } finally {
+                    node.endRecording()
+                }
+            }
+            node.translationX = item.x
+            node.translationY = item.y
+            canvas.drawRenderNode(node)
+        } else {
+            textPaint.color = item.color or Color.BLACK
+            textPaint.alpha = opacity
+            canvas.drawText(item.text, item.x, item.y + baseline, strokePaint)
+            canvas.drawText(item.text, item.x, item.y + baseline, textPaint)
+        }
+    }
 
     init {
         applyPaintStyle()
@@ -177,7 +245,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         buffering = isBuffering
         if (!overlayEnabled || (comments.isEmpty() && openingText == null)) return
         val due = !paused && !buffering && cursor < comments.size && comments[cursor].time <= timeSec
-        if (changed || resetPending || due || (!paused && now >= nextExpiry)) invalidate()
+        if (isPaused) stopAnimation()
+        if (changed || resetPending || (!framePending && (due || (!paused && now >= nextExpiry)))) invalidate()
     }
 
     fun setOverlayEnabled(on: Boolean) {
@@ -187,6 +256,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (!on) {
             scheduleExpiry(Long.MAX_VALUE)
             live.clear()
+            stopAnimation()
             clearOpeningNotice()
         }
         invalidate()
@@ -205,6 +275,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             lastMeasured = null
             openingWidth = 0f
         }
+        if (style.opacity != next.opacity) for (item in live) item.cached = null
         style = next
         applyPaintStyle()
         invalidate()
@@ -284,10 +355,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         for (index in live.indices) {
             val it = live[index]
             if (scroll(it.mode)) moving = true else nextExpiry = min(nextExpiry, it.expiresAt)
-            textPaint.color = it.color or Color.BLACK
-            textPaint.alpha = opacity
-            canvas.drawText(it.text, it.x, it.y + rowH, strokePaint)
-            canvas.drawText(it.text, it.x, it.y + rowH, textPaint)
+            drawComment(canvas, it, rowH, opacity)
         }
         openingText?.let { message ->
             if (!openingX.isNaN()) {
@@ -298,7 +366,24 @@ class DanmakuOverlayView @JvmOverloads constructor(
             }
         }
         scheduleExpiry(if (paused || moving) Long.MAX_VALUE else nextExpiry)
-        if (!paused && moving) postInvalidateOnAnimation()
+        if (!paused && moving) {
+            if (sampleStart == 0L) {
+                sampleStart = nowNs
+                sampleFrames = 0
+            } else {
+                sampleFrames++
+                val elapsed = nowNs - sampleStart
+                if (elapsed >= 1_000_000_000L) {
+                    measuredFps = ((sampleFrames * 1_000_000_000L + elapsed / 2) / elapsed).toInt()
+                    sampleStart = nowNs
+                    sampleFrames = 0
+                }
+            }
+            if (!framePending) {
+                framePending = true
+                android.view.Choreographer.getInstance().postFrameCallback(animation)
+            }
+        } else stopAnimation()
         val cost = System.nanoTime() - nowNs
         renderCount++
         renderNanos += cost
@@ -328,10 +413,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
             // Constant screen-relative speed prevents a synchronized wave of long-lived tracks on 4K.
             val speed = max(60f, width / 7f)
             val count = if (scroll(c.mode)) rows else min(4, allRows)
+            var scrollRow = -1
             var y: Float? = null
             if (scroll(c.mode)) {
                 val row = pickScrollRow(count, rowH, speed)
-                if (row != null) y = 8f + row * rowH
+                if (row != null) {
+                    scrollRow = row
+                    y = 8f + row * rowH
+                }
             } else {
                 for (row in 0 until count) {
                     val candidate = if (c.mode == 4) height - 8f - (row + 1) * rowH else 8f + row * rowH
@@ -352,7 +441,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             cursor++
             live.add(Live(c.text, rgb(c.color), c.mode,
                 if (scroll(c.mode)) width + 8f else (width - textW) / 2f,
-                targetY, textW, speed, nowMs + 4200L))
+                targetY, textW, speed, nowMs + 4200L, scrollRow))
             nextSpawnMs = nowMs + intervalMs
             recent[key] = playbackTime
             return
@@ -376,17 +465,17 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (openingText != null) lanes.block(0)
         for (i in live.indices) {
             val item = live[i]
+            if (item.row >= 0) {
+                val edge = item.x + item.width
+                val closing = max(0f, speed - item.baseSpeed) * max(0f, edge + 20f) / item.baseSpeed
+                lanes.record(item.row, width + 8f - edge - closing)
+                continue
+            }
             val row = kotlin.math.floor((item.y - 8f) / rowH).toInt()
             // Bottom-aligned fixed comments may intersect two scrolling lanes.
             for (r in row - 1..row + 1) {
                 if (r !in 0 until rowCount || abs(item.y - (8f + r * rowH)) >= rowH) continue
-                if (!scroll(item.mode)) {
-                    lanes.block(r)
-                } else {
-                    val edge = item.x + item.width
-                    val closing = max(0f, speed - item.baseSpeed) * max(0f, edge + 20f) / item.baseSpeed
-                    lanes.record(r, width + 8f - edge - closing)
-                }
+                lanes.block(r)
             }
         }
         return lanes.pick().takeIf { it >= 0 }

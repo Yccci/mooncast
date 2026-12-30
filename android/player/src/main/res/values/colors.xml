@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="moon_bg">#0B1120</color>
-    <color name="moon_card">#F7FFFFFF</color>
+    <color name="moon_card">#FC111827</color>
     <color name="moon_cyan">#38BDF8</color>
     <color name="moon_blue">#2563EB</color>
     <color name="moon_yellow">#FFFFFFFF</color>
@@ -15,11 +15,12 @@
     <color name="moon_scrim_start">#CC000000</color>
     <color name="moon_transparent">#00000000</color>
     <color name="moon_track_unsupported">#FF2563EB</color>
-    <color name="moon_sheet_bg">#F7FFFFFF</color>
+    <color name="moon_sheet_bg">#FC111827</color>
     <color name="moon_seek_track">#4DFFFFFF</color>
-    <color name="moon_seek_progress">#FFFFFFFF</color>
-    <color name="moon_card_text">#111827</color>
-    <color name="moon_card_muted">#64748B</color>
-    <color name="moon_card_accent">#2563EB</color>
-    <color name="moon_card_accent_bg">#EFF6FF</color>
+    <color name="moon_seek_progress">#38BDF8</color>
+    <color name="moon_card_text">#F8FAFC</color>
+    <color name="moon_card_muted">#BECADD</color>
+    <color name="moon_card_accent">#65CCFF</color>
+    <color name="moon_card_accent_bg">#22395B</color>
+    <color name="player_action_surface">#E4212D42</color>
 </resources>

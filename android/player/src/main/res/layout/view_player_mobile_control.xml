@@ -54,7 +54,7 @@
                 android:marqueeRepeatLimit="marquee_forever"
                 android:singleLine="true"
                 android:textColor="@color/moon_white"
-                android:textSize="16sp"
+                android:textSize="18sp"
                 tools:text="空枪 4K HDR" />
 
             <TextView
@@ -64,7 +64,7 @@
                 android:ellipsize="end"
                 android:singleLine="true"
                 android:textColor="@color/moon_white_80"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:visibility="gone"
                 tools:text="3840 × 1608" />
         </LinearLayout>
@@ -95,7 +95,7 @@
                 android:fontFeatureSettings="tnum"
                 android:singleLine="true"
                 android:textColor="@color/moon_white"
-                android:textSize="11sp"
+                android:textSize="13sp"
                 tools:text="3840×2160 4K | 58.2 Mbps | MKV" />
         </LinearLayout>
 
@@ -150,7 +150,7 @@
                 android:layout_marginStart="2dp"
                 android:fontFeatureSettings="tnum"
                 android:textColor="@color/moon_white"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 tools:text="85%" />
 
             <TextView
@@ -160,7 +160,7 @@
                 android:layout_marginStart="8dp"
                 android:fontFeatureSettings="tnum"
                 android:textColor="@color/moon_white"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 tools:text="21:16" />
         </LinearLayout>
     </LinearLayout>
@@ -175,33 +175,36 @@
 
         <ImageView
             android:id="@+id/btn_prev"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/shape_control"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:background="@drawable/bg_mobile_transport"
             android:contentDescription="@string/player_desc_prev"
-            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:padding="4dp"
             android:src="@drawable/ic_control_prev"
             android:visibility="gone"
             tools:visibility="visible" />
 
         <ImageView
             android:id="@+id/btn_play"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:layout_marginStart="40dp"
-            android:layout_marginEnd="40dp"
-            android:background="@drawable/shape_control"
+            android:layout_width="84dp"
+            android:layout_height="84dp"
+            android:layout_marginStart="32dp"
+            android:layout_marginEnd="32dp"
+            android:background="@drawable/bg_mobile_transport"
             android:contentDescription="@string/player_desc_play"
-            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:padding="6dp"
             android:src="@drawable/ic_control_play" />
 
         <ImageView
             android:id="@+id/btn_next"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@drawable/shape_control"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:background="@drawable/bg_mobile_transport"
             android:contentDescription="@string/player_desc_next"
-            android:padding="8dp"
+            android:scaleType="fitCenter"
+            android:padding="4dp"
             android:src="@drawable/ic_control_next"
             android:visibility="gone"
             tools:visibility="visible" />
@@ -225,7 +228,7 @@
         android:layout_marginTop="56dp"
         android:fontFeatureSettings="tnum"
         android:textColor="@color/moon_white_80"
-        android:textSize="12sp"
+        android:textSize="14sp"
         android:visibility="gone"
         tools:text="2.4 MB/s"
         tools:visibility="visible" />
@@ -255,14 +258,14 @@
                 android:layout_weight="1"
                 android:text="实时流遥测"
                 android:textColor="#38BDF8"
-                android:textSize="12sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
             <TextView
                 android:id="@+id/txt_tm_container"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:textColor="@color/moon_white_80"
-                android:textSize="11sp" />
+                android:textSize="13sp" />
         </LinearLayout>
 
         <TextView
@@ -272,7 +275,7 @@
             android:fontFeatureSettings="tnum"
             android:paddingTop="2dp"
             android:textColor="@color/moon_white"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/txt_tm_bitrate"
@@ -281,7 +284,7 @@
             android:fontFeatureSettings="tnum"
             android:paddingTop="2dp"
             android:textColor="#38BDF8"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/txt_tm_size"
@@ -290,7 +293,7 @@
             android:fontFeatureSettings="tnum"
             android:paddingTop="2dp"
             android:textColor="@color/moon_white"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/txt_tm_buffer"
@@ -299,7 +302,7 @@
             android:fontFeatureSettings="tnum"
             android:paddingTop="2dp"
             android:textColor="@color/moon_white"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/txt_tm_vcodec"
@@ -307,7 +310,7 @@
             android:layout_height="wrap_content"
             android:paddingTop="2dp"
             android:textColor="@color/moon_white_80"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/txt_tm_acodec"
@@ -315,7 +318,7 @@
             android:layout_height="wrap_content"
             android:paddingTop="2dp"
             android:textColor="@color/moon_white_80"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/txt_tm_decode"
@@ -323,7 +326,7 @@
             android:layout_height="wrap_content"
             android:paddingTop="2dp"
             android:textColor="#34D399"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
 
         <TextView
             android:id="@+id/txt_tm_mode"
@@ -331,7 +334,7 @@
             android:layout_height="wrap_content"
             android:paddingTop="2dp"
             android:textColor="@color/moon_white_80"
-            android:textSize="11sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
     <LinearLayout
@@ -420,7 +423,7 @@
                 android:fontFeatureSettings="tnum"
                 android:text="@string/player_time_placeholder"
                 android:textColor="@color/moon_white"
-                android:textSize="12sp" />
+                android:textSize="14sp" />
 
             <SeekBar
                 android:id="@+id/seek_bar"
@@ -441,7 +444,7 @@
                 android:fontFeatureSettings="tnum"
                 android:text="@string/player_time_placeholder"
                 android:textColor="@color/moon_white"
-                android:textSize="12sp" />
+                android:textSize="14sp" />
         </LinearLayout>
 
         <include

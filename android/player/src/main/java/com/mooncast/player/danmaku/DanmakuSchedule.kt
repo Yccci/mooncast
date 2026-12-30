@@ -68,3 +68,16 @@ internal class ScrollLanes {
         return if (best >= 0) best else fallback
     }
 }
+
+/** Use display timestamps to avoid accumulating rounding error on 59.94 Hz TVs. */
+internal class FramePacer {
+    private var deadline = 0L
+    fun reset() { deadline = 0L }
+
+    fun due(timeNs: Long, fps: Int): Boolean {
+        val period = 1_000_000_000L / fps
+        if (timeNs + 1_000_000L < deadline) return false
+        deadline = if (deadline == 0L || timeNs - deadline >= period) timeNs + period else deadline + period
+        return true
+    }
+}

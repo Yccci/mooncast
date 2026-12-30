@@ -1957,29 +1957,21 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             }.show()
     }
 
-    override fun onDanmakuSettings() {
-        if (!BuildConfig.IS_TV) {
-            showDanmakuSettings()
-            return
-        }
-        MaterialAlertDialogBuilder(this).setTitle("弹幕与跳过")
-            .setItems(arrayOf("弹幕显示设置", "本集更换弹幕源", "本剧集数校准 · ${episodeOffset()}", "自动跳过片头片尾")) { _, index ->
-                when (index) {
-                    0 -> showDanmakuSettings()
-                    1 -> chooseSource()
-                    2 -> {
-                        val offset = episodeOffset()
-                        val markGeneration = episodeLoadGen
-                        MaterialAlertDialogBuilder(this).setTitle("弹幕集数偏移 · $offset")
-                            .setItems(arrayOf("减一集", "加一集", "重置为 0")) calibrate@{ _, choice ->
-                                val next = when (choice) { 0 -> offset - 1; 1 -> offset + 1; else -> 0 }
-                                if (episodeLoadGen != markGeneration) return@calibrate
-                                replaceComments(0L, next)
-                            }.show()
-                    }
-                    else -> showSkipMarks()
+    override fun onDanmakuSettings() = showDanmakuSettings()
+    override fun onSkipSettings() = showSkipMarks()
+    override fun onDanmakuSource() = chooseSource()
+
+    override fun onDanmakuOffset() {
+        val offset = episodeOffset()
+        val generation = episodeLoadGen
+        com.mooncast.player.ui.PlayerPanel(this, true, "弹幕集数校准").apply {
+            section("当前偏移  $offset 集")
+            for ((label, next) in listOf("减一集" to offset - 1, "加一集" to offset + 1, "重置" to 0)) {
+                item(label) {
+                    if (episodeLoadGen == generation) replaceComments(0L, next)
                 }
-            }.show()
+            }
+        }.show()
     }
 
     private fun chooseSource() {
@@ -2048,6 +2040,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private fun applyDanmakuOverlayPrefs() {
         syncDanmakuTick()
         danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
+        if (BuildConfig.IS_TV) danmakuOverlay?.setFrameRate(prefs.tvDanmakuFps)
         danmakuOverlay?.setStyle(
             prefs.danmakuFontScale,
             prefs.danmakuArea,
@@ -2061,7 +2054,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private fun showDanmakuSettings() {
         val density = resources.displayMetrics.density
         fun dp(n: Int) = (n * density).toInt()
-        val pad = dp(20)
+        val pad = dp(6)
+        val bodySize = if (BuildConfig.IS_TV) 18f else 16f
+        val ink = getColor(com.mooncast.player.R.color.moon_card_text)
+        val tint = android.content.res.ColorStateList.valueOf(getColor(com.mooncast.player.R.color.moon_card_accent))
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, dp(12), pad, dp(8))
@@ -2069,7 +2065,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         val enable = CheckBox(this).apply {
             text = getString(com.mooncast.player.R.string.player_danmaku)
             isChecked = prefs.danmakuEnabled
-            textSize = 16f
+            textSize = bodySize
+            minHeight = dp(48)
+            setTextColor(ink)
+            buttonTintList = tint
             setOnCheckedChangeListener { _, checked ->
                 if (prefs.danmakuEnabled != checked) onDanmakuToggle()
             }
@@ -2081,20 +2080,45 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
+        if (BuildConfig.IS_TV) {
+            val rates = android.widget.RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (fps in listOf(60, 30)) {
+                rates.addView(android.widget.RadioButton(this).apply {
+                    id = android.view.View.generateViewId()
+                    text = getString(com.mooncast.player.R.string.player_danmaku_fps, fps)
+                    textSize = bodySize
+                    minHeight = dp(48)
+                    buttonTintList = tint
+                    setTextColor(ink)
+                    isChecked = prefs.tvDanmakuFps == fps
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) {
+                            prefs.tvDanmakuFps = fps
+                            danmakuOverlay?.setFrameRate(fps)
+                        }
+                    }
+                })
+            }
+            root.addView(rates)
+        }
         val sliderLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         )
         fun addSlider(titleRes: Int, minPct: Int, maxPct: Int, current: Float, onChange: (Float) -> Unit) {
             val label = TextView(this).apply {
-                textSize = 13f
+                textSize = bodySize
+                setTextColor(ink)
                 setPadding(0, dp(12), 0, dp(4))
             }
             fun render(v: Float) {
-                label.text = getString(titleRes) + "  ${kotlin.math.round(v * 100)}%"
+                label.text = getString(titleRes) + "  ${kotlin.math.round(v * 100).toInt()}%"
             }
             render(current)
             val bar = SeekBar(this).apply {
+                minimumHeight = dp(44)
+                progressTintList = tint
+                thumbTintList = tint
                 max = maxPct - minPct
                 progress = ((current * 100f).toInt().coerceIn(minPct, maxPct) - minPct)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -2112,11 +2136,15 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
         val densityLabels = resources.getStringArray(com.mooncast.player.R.array.player_danmaku_density_labels)
         val densityLabel = TextView(this).apply {
-            textSize = 13f
+            textSize = bodySize
+            setTextColor(ink)
             setPadding(0, dp(12), 0, dp(4))
             text = getString(com.mooncast.player.R.string.player_danmaku_density) + " · " + densityLabels[prefs.danmakuDensity]
         }
         val densityBar = SeekBar(this).apply {
+            minimumHeight = dp(44)
+            progressTintList = tint
+            thumbTintList = tint
             max = 4
             progress = prefs.danmakuDensity
             contentDescription = getString(com.mooncast.player.R.string.player_danmaku_density)
@@ -2150,11 +2178,9 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             prefs.danmakuOpacity = it
             applyDanmakuOverlayPrefs()
         }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(com.mooncast.player.R.string.player_danmaku_settings)
-            .setView(android.widget.ScrollView(this).apply { addView(root) })
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+        com.mooncast.player.ui.PlayerPanel(this, BuildConfig.IS_TV, "弹幕设置").apply {
+            content(root)
+        }.show()
     }
 
     override fun onQuality() = showQualityPicker()

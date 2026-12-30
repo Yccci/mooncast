@@ -18,7 +18,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
-import com.mooncast.player.BuildConfig
 import com.mooncast.player.PlayerConfig
 import com.mooncast.player.PlayerEngine
 import com.mooncast.player.R
@@ -39,17 +38,11 @@ class TvVodController(
         .inflate(R.layout.view_player_tv_control, overlay, true)
         .let { overlay.findViewById(R.id.tv_root) }
 
-    private val settingsRow: View = root.findViewById(R.id.tv_settings_row)
-    private val btnSettings: TextView = root.findViewById(R.id.tv_player_settings)
-    private val btnInfo: TextView = root.findViewById(R.id.tv_player_info)
-    private val btnDelay: TextView = root.findViewById(R.id.tv_audio_delay)
-    private val btnDanmakuSettings: TextView = root.findViewById(R.id.tv_danmaku_settings)
-    private val btnRefresh: TextView = root.findViewById(R.id.btn_refresh)
+    private val btnSettings: TextView = root.findViewById(R.id.player_settings)
     private val btnQuality: TextView = root.findViewById(R.id.btn_quality)
     private val btnSubtitle: TextView = root.findViewById(R.id.btn_subtitle)
     private val btnDanmaku: TextView? = root.findViewById(R.id.btn_danmaku)
     private val btnAudio: TextView = root.findViewById(R.id.btn_audio)
-    private val btnVideo: TextView = root.findViewById(R.id.btn_video)
     private val btnEpisode: TextView = root.findViewById(R.id.btn_episode)
     private val txtGesture: TextView = root.findViewById(R.id.txt_gesture)
     private val hideGesture = Runnable { txtGesture.isVisible = false }
@@ -69,30 +62,8 @@ class TvVodController(
 
     private val primaryViews: List<View> by lazy {
         listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnQuality, btnSpeed,
-            btnSubtitle, btnAudio, btnDanmaku, btnSettings, btnInfo)
+            btnSubtitle, btnAudio, btnDanmaku, btnSettings)
     }
-    private val advancedViews: List<View> by lazy {
-        listOfNotNull(btnKernel?.takeIf { BuildConfig.HAS_MPV }, btnDecode, btnAspect,
-            btnRefresh, btnLoop, btnVideo, btnDelay, btnDanmakuSettings)
-    }
-    private val actionViews: List<View> by lazy { primaryViews + advancedViews }
-
-    private fun closeSettings() {
-        settingsRow.isVisible = false
-        btnSettings.isSelected = false
-    }
-
-    private fun toggleSettings() {
-        if (settingsRow.isVisible) {
-            closeSettings()
-            btnSettings.requestFocus()
-        } else {
-            settingsRow.isVisible = true
-            btnSettings.isSelected = true
-            advancedViews.firstOrNull { it.isShown && it.isEnabled }?.requestFocus()
-        }
-    }
-
     init {
         txtTitle = root.findViewById(R.id.txt_title)
         txtResolution = root.findViewById(R.id.txt_resolution)
@@ -106,12 +77,7 @@ class TvVodController(
         btnPrev = root.findViewById<ImageView>(R.id.btn_prev)
         btnPlay = root.findViewById<ImageView>(R.id.btn_play)
         btnNext = root.findViewById<ImageView>(R.id.btn_next)
-        btnKernel = root.findViewById(R.id.btn_kernel)
-        if (!BuildConfig.HAS_MPV) btnKernel?.isVisible = false
-        btnDecode = root.findViewById(R.id.btn_decode)
         btnSpeed = root.findViewById(R.id.btn_speed)
-        btnAspect = root.findViewById(R.id.btn_aspect)
-        btnLoop = root.findViewById(R.id.btn_loop)
         controlTop = root.findViewById(R.id.control_top)
         controlBottom = root.findViewById(R.id.control_bottom)
         applyWindowInsets(root)
@@ -126,11 +92,11 @@ class TvVodController(
     private fun bindActionFocus() {
         val listener = View.OnFocusChangeListener { view, focused ->
             if (focused && view in primaryViews) lastPrimary = view
-            actionFocused = focused || actionViews.any { it.isFocused }
+            actionFocused = focused || primaryViews.any { it.isFocused }
             if (focused && !hudVisible) setHudVisible(true)
             if (!actionFocused && hudVisible) scheduleHide()
         }
-        actionViews.forEach { it.setOnFocusChangeListener(listener) }
+        primaryViews.forEach { it.setOnFocusChangeListener(listener) }
     }
 
     override fun canAutoHideHud(): Boolean = !actionFocused
@@ -217,8 +183,7 @@ class TvVodController(
         if (hudVisible && actionFocused) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val row = if (advancedViews.any { it.isFocused }) advancedViews else primaryViews
-                    val visible = row.filter { it.isShown && it.isEnabled }
+                    val visible = primaryViews.filter { it.isShown && it.isEnabled }
                     val index = visible.indexOfFirst { it.isFocused }
                     if (index >= 0 && visible.isNotEmpty()) {
                         val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
@@ -226,28 +191,18 @@ class TvVodController(
                     }
                     return true
                 }
-                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (settingsRow.isVisible && primaryViews.any { it.isFocused }) {
-                        advancedViews.firstOrNull { it.isShown && it.isEnabled }?.requestFocus()
-                    }
-                    return true
-                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> return true
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER -> {
                     // 直接触发焦点项点击：走系统默认链路在部分固件上不会回调 onClick
                     if (event.repeatCount == 0) {
-                        actionViews.firstOrNull { it.isFocused }?.performClick()
+                        primaryViews.firstOrNull { it.isFocused }?.performClick()
                     }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_BACK -> {
-                    if (settingsRow.isVisible) {
-                        closeSettings()
-                        btnSettings.requestFocus()
-                    } else {
-                        root.requestFocus()
-                        setHudVisible(false)
-                    }
+                    root.requestFocus()
+                    setHudVisible(false)
                     return true
                 }
             }
@@ -280,8 +235,11 @@ class TvVodController(
                 seekByKey(PlayerConfig.SEEK_STEP_MS, event)
                 return true
             }
-            KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_MENU -> {
+                showPlayerSettings()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
                 setHudVisible(true)
                 (lastPrimary?.takeIf { it.isShown && it.isEnabled } ?: btnPlay)?.requestFocus()
                 return true
@@ -292,7 +250,6 @@ class TvVodController(
             }
             KeyEvent.KEYCODE_BACK -> {
                 if (hudVisible) {
-                    closeSettings()
                     root.requestFocus()
                     setHudVisible(false)
                     return true
@@ -360,17 +317,8 @@ class TvVodController(
         btnPlay?.setOnClickListener { onPlayPause() }
         btnPrev?.setOnClickListener { callbacks?.onPrev() }
         btnNext?.setOnClickListener { callbacks?.onNext() }
-        btnSettings.setOnClickListener { toggleSettings() }
-        btnInfo.setOnClickListener { showMediaInfo() }
-        btnDelay.setOnClickListener { callbacks?.onAudioDelay() }
-        btnDanmakuSettings.text = "弹幕与跳过"
-        btnDanmakuSettings.setOnClickListener { callbacks?.onDanmakuSettings() }
-        btnKernel?.setOnClickListener { engine?.kernel?.let { callbacks?.onKernelToggle(it) } }
-        btnDecode?.setOnClickListener { toggleDecode() }
-        btnSpeed?.setOnClickListener { cycleSpeed() }
-        btnAspect?.setOnClickListener { cycleAspect() }
-        btnRefresh.setOnClickListener { callbacks?.onRefresh() }
-        btnLoop?.setOnClickListener { toggleLoop() }
+        btnSpeed?.setOnClickListener { showSpeedPicker() }
+        btnSettings.setOnClickListener { showPlayerSettings() }
         btnQuality.setOnClickListener { callbacks?.onQuality() }
         btnSubtitle.setOnClickListener { showTracks(TrackKind.TEXT) }
         btnDanmaku?.setOnClickListener { callbacks?.onDanmakuToggle() }
@@ -379,7 +327,6 @@ class TvVodController(
             true
         }
         btnAudio.setOnClickListener { showTracks(TrackKind.AUDIO) }
-        btnVideo.setOnClickListener { showTracks(TrackKind.VIDEO) }
         btnEpisode.setOnClickListener { callbacks?.onEpisode() }
     }
 

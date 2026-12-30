@@ -48,7 +48,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:textColor="@color/moon_white_80"
-                android:textSize="14sp"
+                android:textSize="16sp"
                 tools:text="3840 × 1608 · HEVC" />
         </LinearLayout>
 
@@ -77,7 +77,7 @@
         android:layout_gravity="center"
         android:layout_marginTop="64dp"
         android:textColor="@color/moon_white_80"
-        android:textSize="14sp"
+        android:textSize="16sp"
         android:visibility="gone" />
 
     <TextView
@@ -130,7 +130,7 @@
                 android:fontFeatureSettings="tnum"
                 android:text="@string/player_time_placeholder"
                 android:textColor="@color/moon_white"
-                android:textSize="16sp" />
+                android:textSize="18sp" />
 
             <SeekBar
                 android:id="@+id/seek_bar"
@@ -154,7 +154,7 @@
                 android:fontFeatureSettings="tnum"
                 android:text="@string/player_time_placeholder"
                 android:textColor="@color/moon_white"
-                android:textSize="16sp" />
+                android:textSize="18sp" />
         </LinearLayout>
 
         <include

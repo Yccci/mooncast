@@ -19,7 +19,7 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:textColor="@color/moon_card_text"
-        android:textSize="14sp"
+        android:textSize="17sp"
         tools:text="DTS5.1 国语 [Gyweb]" />
 
     <TextView
@@ -28,7 +28,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:textColor="@color/moon_card_accent"
-        android:textSize="11sp"
+        android:textSize="14sp"
         android:visibility="gone"
         tools:text="需切 MPV"
         tools:visibility="visible" />
