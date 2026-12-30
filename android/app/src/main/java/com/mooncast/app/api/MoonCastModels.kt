@@ -56,7 +56,10 @@ data class DiscoveryDetail(
     val genres: String,
     val rating: Double,
     val director: String,
-    val cast: String
+    val cast: String,
+    val source: String = "",
+    val fieldSources: Map<String, String> = emptyMap(),
+    val hasMoreSources: Boolean = false
 )
 
 data class DoubanCategoryPage(

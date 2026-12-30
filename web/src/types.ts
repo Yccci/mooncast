@@ -370,6 +370,9 @@ export interface ScraperCandidate extends TMDBSearchHit {
 }
 
 export interface ScraperDetail {
+  source?: string;
+  field_sources?: Record<string, string>;
+  has_more_sources?: boolean;
   title: string;
   year: string;
   overview: string;

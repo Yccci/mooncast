@@ -141,6 +141,10 @@ func (s *Service) InvalidateCaches() {
 	s.candidates.entries = nil
 	s.candidates.mu.Unlock()
 
+	s.discoveryMu.Lock()
+	s.discoveryCache = nil
+	s.discoveryMu.Unlock()
+
 	s.quickPosterCooldown.Range(func(k, _ any) bool {
 		s.quickPosterCooldown.Delete(k)
 		return true

@@ -16,6 +16,7 @@ import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
 import com.mooncast.app.api.ApiException
 import com.mooncast.app.api.DoubanItem
+import com.mooncast.app.api.DiscoveryDetail
 import com.mooncast.app.api.SearchItem
 import com.mooncast.app.api.ShareFileItem
 import com.mooncast.app.tv.adapter.SearchCard
@@ -320,22 +321,52 @@ class TvSearchActivity : AppCompatActivity() {
                 .setMessage(listOf(meta.text.toString(), intro.text.toString()).filter { it.isNotBlank() }.joinToString("\n\n"))
                 .setPositiveButton("关闭", null).show()
         }
+        fun sourceName(source: String): String = when (source) {
+            "douban" -> "豆瓣"
+            "tmdb" -> "TMDB"
+            "fnos" -> "飞牛"
+            else -> ""
+        }
+        fun tagged(value: String, source: String): String {
+            if (value.isBlank()) return ""
+            val label = sourceName(source)
+            return if (label.isBlank()) value else "[$label] $value"
+        }
+        fun render(detail: DiscoveryDetail) {
+            fun source(field: String) = detail.fieldSources[field] ?: detail.source
+            title.text = tagged(detail.title.ifBlank { initialKeyword }, if (detail.title.isBlank()) "douban" else source("title"))
+            if (detail.posterPath.isNotBlank()) {
+                poster.loadTvPoster(detail.posterPath)
+                poster.contentDescription = tagged("影视海报", source("poster_path"))
+            }
+            val score = if (detail.rating > 0) detail.rating else rating
+            val scoreSource = if (detail.rating > 0) source("rating") else "douban"
+            meta.text = listOf(
+                tagged(detail.year.ifBlank { year }, if (detail.year.isBlank()) "douban" else source("year")),
+                tagged(detail.genres, source("genres")),
+                if (score > 0) tagged("★ ${String.format(java.util.Locale.ROOT, "%.1f", score)}", scoreSource) else "",
+                tagged(detail.director.takeIf { it.isNotBlank() }?.let { "导演：$it" }.orEmpty(), source("director")),
+                tagged(detail.cast.takeIf { it.isNotBlank() }?.let { "主演：$it" }.orEmpty(), source("cast"))
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+            intro.text = if (detail.overview.isNotBlank()) tagged(detail.overview, source("overview")) else
+                if (detail.hasMoreSources) "正在补全剧情简介…" else "暂无剧情简介"
+        }
         lifecycleScope.launch {
-            val result = runCatching { services.api.discoveryDetail(id, type) }
-            if (result.exceptionOrNull() is CancellationException) return@launch
-            val detail = result.getOrNull()
+            val primary = runCatching { services.api.discoveryDetail(id, type, initialKeyword, year, true) }
+            if (primary.exceptionOrNull() is CancellationException) return@launch
+            val detail = primary.getOrNull()
             if (detail == null) {
                 intro.text = "暂时无法获取完整简介，资源搜索不受影响。"
                 return@launch
             }
-            title.text = detail.title.ifBlank { initialKeyword }
-            if (detail.posterPath.isNotBlank()) poster.loadTvPoster(detail.posterPath)
-            val score = if (detail.rating > 0) detail.rating else rating
-            meta.text = listOf(detail.year.ifBlank { year }, detail.genres, if (score > 0) "豆瓣 ${String.format(java.util.Locale.ROOT, "%.1f", score)}" else "",
-                detail.director.takeIf { it.isNotBlank() }?.let { "导演：$it" }.orEmpty(),
-                detail.cast.takeIf { it.isNotBlank() }?.let { "主演：$it" }.orEmpty()
-            ).filter { it.isNotBlank() }.joinToString(" · ")
-            intro.text = detail.overview.ifBlank { "暂无剧情简介" }
+            render(detail)
+            if (detail.hasMoreSources) {
+                val full = runCatching { services.api.discoveryDetail(id, type, initialKeyword, year, false) }
+                if (full.exceptionOrNull() is CancellationException) return@launch
+                full.getOrNull()?.let(::render) ?: run {
+                    if (detail.overview.isBlank()) intro.text = "暂无剧情简介，补全失败不影响资源搜索。"
+                }
+            }
         }
     }
 

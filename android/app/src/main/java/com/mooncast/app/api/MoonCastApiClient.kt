@@ -136,14 +136,20 @@ class MoonCastApiClient(
         )
     }
 
-    suspend fun discoveryDetail(id: String, mediaType: String): DiscoveryDetail = withContext(Dispatchers.IO) {
-        val obj = requestJson("GET", "/api/v1/douban/detail?id=${encode(id)}&media_type=${encode(mediaType)}") as? JSONObject
+    suspend fun discoveryDetail(id: String, mediaType: String, title: String, year: String, primary: Boolean): DiscoveryDetail = withContext(Dispatchers.IO) {
+        val safeYear = year.takeIf { it.matches(Regex("[0-9]{4}")) }.orEmpty()
+        val phase = if (primary) "primary" else "full"
+        val obj = requestJson("GET", "/api/v1/douban/detail?id=${encode(id)}&media_type=${encode(mediaType)}&title=${encode(title)}&year=${encode(safeYear)}&phase=$phase", timeoutSeconds = 30L) as? JSONObject
             ?: throw IllegalStateException("影视详情为空")
+        val sourceFields = obj.optJSONObject("field_sources") ?: JSONObject()
+        val fields = sourceFields.keys().asSequence().associateWith { sourceFields.optString(it) }
         DiscoveryDetail(
             title = obj.optString("title"), year = obj.optString("year"),
             overview = obj.optString("overview"), posterPath = obj.optString("poster_path"),
             genres = obj.optString("genres"), rating = obj.optDouble("rating", 0.0),
-            director = obj.optString("director"), cast = obj.optString("cast")
+            director = obj.optString("director"), cast = obj.optString("cast"),
+            source = obj.optString("source"), fieldSources = fields,
+            hasMoreSources = obj.optBoolean("has_more_sources", false)
         )
     }
 

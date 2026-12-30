@@ -67,12 +67,12 @@ func (h *Handler) scraperDetail(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) discoveryDetail(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	m, err := h.scraper.DiscoveryDetail(r.Context(), q.Get("id"), q.Get("media_type"))
+	m, err := h.scraper.DiscoveryDetail(r.Context(), q.Get("id"), q.Get("media_type"), q.Get("title"), q.Get("year"), q.Get("phase") == "primary")
 	if err != nil {
 		writeScraperError(w, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, 200, m)
 }
 

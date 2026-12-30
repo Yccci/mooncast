@@ -381,6 +381,12 @@ func (s *Service) fallbackPosterForFnos(ctx context.Context, h Candidate, m *Scr
 }
 
 func (s *Service) resolve(ctx context.Context, h Candidate) (*ScrapedMetadata, error) {
+	return s.resolveWithPosterFallback(ctx, h, true)
+}
+
+// Discovery resolves one provider at a time so cross-provider image fallback
+// cannot mislabel image provenance or bypass the configured order.
+func (s *Service) resolveWithPosterFallback(ctx context.Context, h Candidate, allowPosterFallback bool) (*ScrapedMetadata, error) {
 	_, lang, _ := s.scraperSettings(ctx)
 	var m *ScrapedMetadata
 	var fnosDoubanID int
@@ -460,8 +466,13 @@ func (s *Service) resolve(ctx context.Context, h Candidate) (*ScrapedMetadata, e
 	}
 	m.PosterPath = s.localImage(ctx, h, "w500", m.PosterPath)
 	m.BackdropPath = s.localImage(ctx, h, "w1280", m.BackdropPath)
-	if h.Source == "fnos" && m.PosterPath == "" {
-		s.fallbackPosterForFnos(ctx, h, m, fnosDoubanID)
+	if h.Source == "fnos" {
+		if !allowPosterFallback && fnosDoubanID > 0 {
+			m.DoubanID = strconv.Itoa(fnosDoubanID)
+		}
+		if allowPosterFallback && m.PosterPath == "" {
+			s.fallbackPosterForFnos(ctx, h, m, fnosDoubanID)
+		}
 	}
 	return m, nil
 }
