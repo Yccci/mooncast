@@ -160,6 +160,8 @@ export interface SearchItem {
   url: string;
   password: string;
   title: string;
+  display_title?: string;
+  display_detail?: string;
   source: string;
   pan_type?: string;
   datetime: string;

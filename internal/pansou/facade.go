@@ -34,6 +34,8 @@ type SearchItem struct {
 	URL              string   `json:"url"`
 	Password         string   `json:"password"`
 	Title            string   `json:"title"`
+	DisplayTitle     string   `json:"display_title,omitempty"`
+	DisplayDetail    string   `json:"display_detail,omitempty"`
 	Source           string   `json:"source"`
 	PanType          string   `json:"pan_type,omitempty"`
 	Datetime         string   `json:"datetime"`
@@ -778,10 +780,13 @@ func (f *Facade) buildSearchPool(ctx context.Context, keyword string, forceRefre
 		if is115 {
 			panType = "115"
 		}
+		displayTitle, displayDetail := splitSearchCardTitle(title, keyword)
 		items = append(items, SearchItem{
 			URL:            u,
 			Password:       pwd,
 			Title:          title,
+			DisplayTitle:   displayTitle,
+			DisplayDetail:  displayDetail,
 			Source:         lk.Source,
 			PanType:        panType,
 			Datetime:       dt,

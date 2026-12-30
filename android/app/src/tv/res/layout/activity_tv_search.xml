@@ -517,7 +517,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:maxLines="1"
+                android:maxLines="2"
                 android:textColor="@color/tv_text"
                 android:textSize="@dimen/tv_search_dir_title_size"
                 android:textStyle="bold" />
@@ -548,6 +548,14 @@
                 android:layout_marginTop="@dimen/tv_medium_gap"
                 android:orientation="horizontal"
                 android:visibility="gone">
+
+                <Button
+                    android:id="@+id/search_dir_copy"
+                    style="@style/Tv.SectionButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="@dimen/tv_small_gap"
+                    android:text="复制链接" />
 
                 <Button
                     android:id="@+id/search_dir_collect"

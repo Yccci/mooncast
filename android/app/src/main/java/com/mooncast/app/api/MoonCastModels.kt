@@ -127,7 +127,12 @@ data class SearchItem(
     val tags: List<String>,
     val score: Double,
     val verified: Boolean,
-    val episodeLabel: String = ""
+    val episodeLabel: String = "",
+    val displayTitle: String = "",
+    val displayDetail: String = "",
+    val panType: String = "",
+    val shareSize: Long = 0L,
+    val seasonSpan: Int = 0
 ) {
     val displayTags: List<String>
         get() = tags.filterNot { EPISODE_DISPLAY_TAG.matches(it.trim()) } +

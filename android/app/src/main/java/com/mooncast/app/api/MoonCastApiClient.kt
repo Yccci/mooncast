@@ -395,7 +395,12 @@ class MoonCastApiClient(
                             tags = tags,
                             score = o.optDouble("score", 0.0),
                             verified = o.optBoolean("verified", false),
-                            episodeLabel = o.optString("episode_label", "")
+                            episodeLabel = o.optString("episode_label", ""),
+                            displayTitle = o.optString("display_title", ""),
+                            displayDetail = o.optString("display_detail", ""),
+                            panType = o.optString("pan_type", ""),
+                            shareSize = o.optLong("share_size", 0L),
+                            seasonSpan = o.optInt("season_span", 0)
                         )
                     )
                 }

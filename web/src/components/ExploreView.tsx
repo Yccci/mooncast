@@ -9,12 +9,10 @@ import {
   Loader2,
   RefreshCw,
   KeyRound,
-  ChevronRight,
   Clock,
   X,
 } from 'lucide-react';
-import { api, ApiError, formatBytes } from '../api';
-import { useViewport } from '../hooks/useViewport';
+import { api, ApiError } from '../api';
 import { copyToClipboard } from '../utils/clipboard';
 import type { DoubanItem, NavTab, PrepareResponse, SearchItem, SearchProgress, SearchStats, ShareFileItem, UserMe } from '../types';
 import { MacButton } from './MacControls';
@@ -170,13 +168,24 @@ function formatCompactBytes(bytes: number, shortUnit = false): string {
     val /= 1024;
     idx++;
   }
-  const text = val.toFixed(idx >= 2 ? 1 : 0);
+  const text = val.toFixed(idx >= 3 && val < 10 ? 2 : idx >= 2 ? 1 : 0);
   return shortUnit ? `${text}${units[idx]}` : `${text} ${units[idx]}`;
+}
+
+const SEARCH_SOURCE_NAMES: Record<string, string> = {
+  haitunsou: '海豚搜', xiaokupan: '小酷盘', yingso: '影搜', wanou: '玩偶哥哥',
+  meitizy: '美剧资源', ash: 'ASH', '488run': '488盘', feikuai: '飞快盘', btbtlb: 'BT之家',
+};
+
+function searchSourceLabel(raw: string): string {
+  const source = (raw || '').trim();
+  if (/^tg:/i.test(source)) return source;
+  const id = source.replace(/^plugin[:.]/i, '');
+  return SEARCH_SOURCE_NAMES[id.toLowerCase()] || id || '未知来源';
 }
 
 interface SearchResultCardProps {
   item: SearchItem;
-  isNarrow: boolean;
   isExpanded: boolean;
   isInspecting: boolean;
   files: ShareFileItem[];
@@ -203,7 +212,6 @@ interface SearchResultCardProps {
 
 const SearchResultCard = React.memo<SearchResultCardProps>(({
   item,
-  isNarrow,
   isExpanded,
   isInspecting,
   files,
@@ -229,103 +237,64 @@ const SearchResultCard = React.memo<SearchResultCardProps>(({
     [item, onCollectFolder]
   );
 
+  const tags = searchDisplayTags(item);
+  const resolution = tags.find(tag => /^(?:4K|1080P|720P|8K)$/i.test(tag));
+  const quality = [resolution, tags.includes('HDR') ? 'HDR' : undefined].filter(Boolean).join(' ') || '—';
+  const episode = item.episode_label || (item.season_span && item.season_span >= 2 ? `全${item.season_span}季` : '—');
+  const size = formatCompactBytes(item.share_size || 0);
+  const detail = item.display_detail || tags.filter(tag => tag !== resolution && tag !== episode).join(' · ') || '—';
+  const date = (item.datetime || '').replace(/^\d{4}-(?=\d{2}-\d{2})/, '');
+  const source = searchSourceLabel(item.source);
+  const metrics = [
+    { label: '画质', value: quality },
+    { label: '集数', value: episode },
+    { label: '文件大小', value: size },
+  ];
+
   return (
     <div className="rounded-xl border border-[var(--border-hairline)] overflow-hidden">
-      <div className="p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-        <div className="min-w-0 flex-1 cursor-pointer" onClick={() => onToggleInspect(item)}>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-[14px] sm:text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
-              {item.title}
-            </h3>
-            <PanTypeBadge item={item} />
-          </div>
-          <div className="mt-2 flex items-center flex-wrap gap-1.5">
-            {typeof item.share_size === 'number' && item.share_size > 0 && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-secondary)] tabular-nums whitespace-nowrap shrink-0">
-                {typeof item.episode_count === 'number' &&
-                item.episode_count > 1 &&
-                typeof item.unit_size_bytes === 'number' &&
-                item.unit_size_bytes > 0
-                  ? isNarrow
-                    ? `${formatCompactBytes(item.share_size)} · 均${formatCompactBytes(item.unit_size_bytes, true)}/集`
-                    : `${formatBytes(item.share_size)} · 均 ${formatBytes(item.unit_size_bytes)}/集`
-                  : formatBytes(item.share_size)}
-              </span>
-            )}
-            {typeof item.season_span === 'number' &&
-              item.season_span >= 2 &&
-              !item.tags?.some((tg) => /^全\d+季$/.test(tg)) && (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium text-[var(--text-secondary)] whitespace-nowrap shrink-0">
-                  全 {item.season_span} 季
-                </span>
-              )}
-            {searchDisplayTags(item).map((tag) => (
-              <span
-                key={tag}
-                className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
-                  tag === '4K' || tag === '杜比' || tag === 'HDR'
-                    ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA]'
-                    : 'subtle-chip text-[var(--text-secondary)]'
-                }`}
-              >
-                {tag}
-              </span>
-            ))}
-            {item.password && (
-              <span className="text-[11px] text-[var(--text-secondary)] whitespace-nowrap">提取码 {item.password}</span>
-            )}
-            <span className="text-[11px] text-[var(--text-tertiary)] ml-1">
-              {item.source} {item.datetime ? `· ${item.datetime}` : ''}
-            </span>
-          </div>
+      <div className="p-2.5 sm:px-4 sm:py-3 space-y-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <PanTypeBadge item={item} compact />
+          <h3 title={item.title} className="flex-1 min-w-0 truncate text-[14px] sm:text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
+            {item.display_title || item.title}
+          </h3>
+          <span title={item.datetime} className="shrink-0 text-[10.5px] sm:text-xs tabular-nums text-[var(--text-tertiary)]">{date}</span>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <MacButton
-            variant="primary"
-            size="sm"
-            onClick={() => onToggleInspect(item)}
-            className="h-8"
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            {isExpanded ? '收起' : '查看片源'}
-            <span
-              className={`inline-flex transition-transform duration-150 ${
-                isExpanded ? 'rotate-90' : ''
-              }`}
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </span>
-          </MacButton>
-
-          <button
-            type="button"
-            onClick={() => onCopy(item)}
-            aria-label="复制分享链接"
-            title={item.password ? `复制链接与提取码 (${item.password})` : '复制分享链接'}
-            className={`h-8 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium border transition-colors cursor-pointer whitespace-nowrap shrink-0 active:scale-95 ${
-              isCopied
-                ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                : 'subtle-chip border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {isCopied ? (
-              <span className="inline-flex items-center gap-1">
-                <Check className="w-3.5 h-3.5" />
-                已复制
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1">
-                <Copy className="w-3.5 h-3.5" />
-                <span className="sr-only">复制链接</span>
-              </span>
-            )}
+        <div className="flex items-center gap-2 min-w-0 text-[11px] sm:text-xs leading-tight">
+          <span title={detail} className="flex-1 min-w-0 truncate text-[var(--text-secondary)]">{detail}</span>
+          <span title={item.source} className="max-w-[40%] shrink-0 truncate text-right text-[var(--text-tertiary)]">{source}</span>
+        </div>
+        <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+          {metrics.map(({label, value}) => (
+            <div key={label} className="h-[50px] sm:h-[54px] min-w-0 rounded-lg bg-slate-900/[0.045] dark:bg-white/[0.06] flex flex-col items-center justify-center gap-1 px-1" title={value}>
+              <span className="text-[10px] sm:text-[11px] text-[var(--text-tertiary)] leading-none">{label}</span>
+              <span className="max-w-full truncate text-[12px] sm:text-[14px] font-medium text-[var(--text-primary)] tabular-nums leading-tight">{value}</span>
+            </div>
+          ))}
+          <button type="button" aria-expanded={isExpanded} onClick={() => onToggleInspect(item)}
+            className="h-[50px] sm:h-[54px] min-w-0 rounded-lg flex flex-col items-center justify-center gap-1 px-1 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/18 focus-visible:outline-2 focus-visible:outline-[#2563EB] transition-colors cursor-pointer">
+            {isInspecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4" />}
+            <span className="text-[11px] sm:text-xs font-medium leading-none">{isExpanded ? '收起片源' : '查看片源'}</span>
           </button>
         </div>
       </div>
-
       {isExpanded && (
-        <div className="border-t border-[var(--border-hairline)] bg-white/65 dark:bg-white/[0.04] px-4 py-3">
+        <div className="border-t border-[var(--border-hairline)] bg-white/65 dark:bg-white/[0.04] px-3 sm:px-4 py-3">
+          <div className="flex items-start gap-2 mb-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-medium text-[var(--text-secondary)] break-words">{item.title}</p>
+              <div className="mt-1 flex flex-wrap gap-x-2 text-[11px] text-[var(--text-tertiary)]">
+                {item.password && <span>提取码 {item.password}</span>}
+                {!!item.unit_size_bytes && (item.episode_count || 0) > 1 && <span>均 {formatCompactBytes(item.unit_size_bytes)}/集</span>}
+              </div>
+            </div>
+            <button type="button" onClick={() => onCopy(item)}
+              className="h-8 shrink-0 inline-flex items-center justify-center gap-1.5 px-2.5 rounded-lg subtle-chip text-[12px] text-[var(--text-secondary)] cursor-pointer">
+              {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {isCopied ? '已复制' : '复制链接'}
+            </button>
+          </div>
           {isInspecting ? (
             <div className="flex items-center gap-2 py-3 text-[12px] text-[var(--text-secondary)]">
               <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
@@ -469,8 +438,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     )
   );
 
-  const { width } = useViewport();
-  const isNarrow = width < 640;
 
   const inputRef = useRef<HTMLInputElement>(null);
   const searchBarRef = useRef<HTMLDivElement>(null);
@@ -1521,7 +1488,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     <SearchResultCard
                       key={item.url}
                       item={item}
-                      isNarrow={isNarrow}
                       isExpanded={isExpanded}
                       isInspecting={isExpanded && inspectingURL === item.url}
                       files={inspectedFiles[item.url] ?? EMPTY_FILES}

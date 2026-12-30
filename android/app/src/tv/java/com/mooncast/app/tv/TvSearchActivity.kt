@@ -87,6 +87,7 @@ class TvSearchActivity : AppCompatActivity() {
     private lateinit var dirGrid: VerticalGridView
     private lateinit var dirActions: View
     private lateinit var dirRetry: Button
+    private lateinit var dirCopy: Button
     private lateinit var collectButton: Button
     private var collecting = false
     private lateinit var dirPlay: Button
@@ -222,6 +223,14 @@ class TvSearchActivity : AppCompatActivity() {
         dirGrid = findViewById(R.id.search_dir_grid)
         dirActions = findViewById(R.id.search_dir_actions)
         dirRetry = findViewById(R.id.search_dir_retry)
+        dirCopy = findViewById(R.id.search_dir_copy)
+        dirCopy.setOnClickListener {
+            val item = dirItem ?: return@setOnClickListener
+            val share = item.url + if (item.password.isBlank()) "" else "\n提取码: ${item.password}"
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("分享链接", share))
+            dirCopy.text = "已复制"
+        }
         collectButton = findViewById(R.id.search_dir_collect)
         collectButton.setOnClickListener { dirItem?.let(::confirmCollection) }
         dirPlay = findViewById(R.id.search_dir_play)
@@ -440,9 +449,10 @@ class TvSearchActivity : AppCompatActivity() {
             results.layoutParams = lp
         }
         val available = parentW - results.paddingStart - results.paddingEnd
-        val minWidth = resources.getDimensionPixelSize(R.dimen.tv_result_min_card_width)
+        val minWidth = if (hasSearched) (380 * resources.displayMetrics.density).toInt()
+            else resources.getDimensionPixelSize(R.dimen.tv_result_min_card_width)
         val spacing = results.horizontalSpacing
-        val cols = ((available + spacing) / (minWidth + spacing)).coerceIn(1, if (resultsOnly) 3 else 2)
+        val cols = ((available + spacing) / (minWidth + spacing)).coerceIn(1, if (resultsOnly && !hasSearched) 3 else 2)
         if (resultColumns != cols) {
             resultColumns = cols
             results.setNumColumns(cols)
@@ -638,6 +648,7 @@ class TvSearchActivity : AppCompatActivity() {
         suggestJob?.cancel()
         setQueryText(kw)
         hasSearched = true
+        constrainResultsWidth()
         candidatesClear()
         doSearch(kw)
     }
@@ -835,18 +846,14 @@ class TvSearchActivity : AppCompatActivity() {
 
     private fun SearchItem.toCard(): SearchCard = SearchCard(
         id = "$url|$password|$title",
-        title = title.ifBlank { datetime },
-        meta = buildString {
-            if (displayTags.isNotEmpty()) append(displayTags.joinToString(" · "))
-            val site = friendlySource(source)
-            if (site.isNotBlank()) {
-                if (isNotEmpty()) append(" · ")
-                append(site)
-            }
-            if (isBlank()) append(datetime)
+        title = displayTitle.ifBlank { title.ifBlank { datetime } },
+        meta = if (source.startsWith("tg:", ignoreCase = true)) source else friendlySource(source),
+        poster = null,
+        badge = when {
+            panType.equals("115", true) || url.contains("115.com") || url.contains("115cdn.com") || url.contains("anxia.com") -> "115"
+            panType.equals("quark", true) || url.contains("quark.cn") -> "夸克"
+            else -> badgeOf(source)
         },
-        poster = TvTitleIndex.posterFor(title) ?: initialPoster.takeIf { resultsOnly && it.isNotBlank() },
-        badge = when { url.contains("115.com") || url.contains("115cdn.com") -> "115"; url.contains("quark.cn") -> "夸克"; else -> badgeOf(source) },
         item = this
     )
 
@@ -868,6 +875,7 @@ class TvSearchActivity : AppCompatActivity() {
 
     private fun refreshHot() {
         if (hasSearched) return
+        constrainResultsWidth()
         refreshButton.text = if (query.isBlank()) "输入片名" else "搜索"
         val hot = TvTitleIndex.hotItems()
         resultTitle.text = getString(R.string.tv_search_hot_title)
@@ -1114,6 +1122,7 @@ class TvSearchActivity : AppCompatActivity() {
         dirFiles = emptyList()
         dirAdapter.submit(emptyList())
         dirTitle.text = item.title.ifBlank { "目录" }
+        dirCopy.text = "复制链接"
         dirStatus.text = "正在读取目录…"
         dirStatus.visibility = View.VISIBLE
         dirGrid.visibility = View.GONE
@@ -1153,7 +1162,7 @@ class TvSearchActivity : AppCompatActivity() {
                 (dirOverlay as ViewGroup).descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 dirRetry.requestFocus()
             } else {
-                dirStatus.text = "共 ${videos.size} 个文件 · 确认播放，末行向下可加入影库"
+                dirStatus.text = "共 ${videos.size} 个文件 · 确认播放，末行向下可复制链接或加入影库"
                 dirActions.visibility = View.VISIBLE
                 dirRetry.visibility = View.GONE
                 dirPlay.visibility = View.GONE
@@ -1221,9 +1230,11 @@ class TvSearchActivity : AppCompatActivity() {
     }
 
     private fun handleDirectoryKey(event: KeyEvent): Boolean {
-        if (collectButton.hasFocus()) {
+        if (collectButton.hasFocus() || dirCopy.hasFocus() || dirRetry.hasFocus() || dirPlay.hasFocus()) {
             if (event.keyCode != KeyEvent.KEYCODE_DPAD_UP) return false
-            if (event.action == KeyEvent.ACTION_DOWN) focusDirFile(dirGrid.selectedPosition.coerceAtLeast(0))
+            if (event.action == KeyEvent.ACTION_DOWN && dirGrid.isShown && dirAdapter.itemCount > 0) {
+                focusDirFile(dirGrid.selectedPosition.coerceAtLeast(0))
+            }
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && dirAdapter.itemCount > 0 && dirGrid.visibility == View.VISIBLE) {
@@ -1236,7 +1247,7 @@ class TvSearchActivity : AppCompatActivity() {
                     else {
                         val start = pos / dirColumns * dirColumns
                         if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && start + dirColumns >= count) {
-                            collectButton.requestFocus()
+                            if (collectButton.isShown) collectButton.requestFocus() else dirCopy.requestFocus()
                             return true
                         }
                         val end = (start + dirColumns - 1).coerceAtMost(count - 1)
