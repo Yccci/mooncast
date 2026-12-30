@@ -51,18 +51,7 @@ const AUTO_FILL_DELAY_MS = 300;
 const MAX_HISTORY_ITEMS = 20;
 const EMPTY_FILES: ShareFileItem[] = [];
 
-const SEARCH_STAGE_STEPS = [
-  { label: '搜索', text: '正在搜索片源…' },
-  { label: '检查', text: '正在检查片源…' },
-  { label: '整理', text: '正在整理结果…' },
-] as const;
-
-const SKELETON_TITLE_WIDTHS = [
-  'w-4/5 sm:w-80',
-  'w-3/4 sm:w-72',
-  'w-5/6 sm:w-96',
-  'w-2/3 sm:w-64',
-] as const;
+const SEARCH_STAGE_TEXT = ['正在搜索片源…', '正在检查片源…', '正在整理结果…'] as const;
 
 type SearchResultFilter = 'all' | 'smooth' | '4k' | 'hdr' | 'dolby' | 'latest';
 
@@ -395,7 +384,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [searching, setSearching] = useState(false);
   const [searchProgress, setSearchProgress] = useState<SearchProgress | null>(null);
   const searchStage = searchProgress?.stage === 'organize' ? 2 : searchProgress?.stage === 'check' ? 1 : 0;
-  const progressText = SEARCH_STAGE_STEPS[searchStage].text;
+  const progressText = SEARCH_STAGE_TEXT[searchStage];
   const progressDetail = searchProgress && searchProgress.stage !== 'search'
     ? `候选 ${searchProgress.total} · 已检查 ${searchProgress.checked} · 有效 ${searchProgress.valid} · 过滤 ${searchProgress.invalid}`
     : '';
@@ -404,8 +393,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [hasMore, setHasMore] = useState(false);
   const [items, setItems] = useState<SearchItem[]>([]);
   const [stats, setStats] = useState<SearchStats | null>(null);
-  // Show progress only until the first results arrive or the search ends.
-  const initialProgressActive = (searching || autoFilling) && items.length === 0;
+  // All search phases, including background pagination, share the search bar.
+  const searchBusy = searching || autoFilling || loadingMore;
   const [expandedURL, setExpandedURL] = useState<string | null>(null);
   const [inspectingURL, setInspectingURL] = useState<string | null>(null);
   const [inspectedFiles, setInspectedFiles] = useState<Record<string, ShareFileItem[]>>({});
@@ -1234,7 +1223,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           >
             {/* Compact Top Search Bar + History Dropdown */}
             <div ref={searchBarRef} className="relative z-30">
-              <div className="bento-card rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+              <div className="bento-card rounded-2xl p-3 relative flex flex-wrap items-center gap-x-2.5 gap-y-1.5 sm:gap-x-3">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -1242,9 +1231,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     inputRef.current?.blur();
                     runSearch(query, false);
                   }}
-                  className="flex-1 min-w-[200px] flex items-center gap-2.5 px-2"
+                  className="flex-1 min-w-0 flex items-center gap-2.5 px-2"
                 >
-                  {searching ? (
+                  {searchBusy ? (
                     <Loader2 className="w-4 h-4 text-[#2563EB] animate-spin shrink-0" />
                   ) : (
                     <Search className="w-4 h-4 text-[#2563EB] shrink-0" />
@@ -1262,15 +1251,15 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   />
                 </form>
 
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="hidden sm:inline text-[12px] text-[var(--text-secondary)]" aria-live="polite">
-                    {items.length} 个片源
-                  </span>
-                  {autoFilling && (
-                    <span className="hidden sm:inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
-                      <Loader2 className="w-3 h-3 animate-spin" /> {progressText}
-                    </span>
-                  )}
+                <div className="order-last sm:order-none w-full sm:w-auto sm:max-w-[55%] min-w-0 flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 px-2 sm:px-0 text-[11px] sm:text-[12px] text-[var(--text-secondary)] tabular-nums" role="status" aria-live="polite">
+                  {searchBusy && <>
+                    <span className="font-medium text-[#2563EB] dark:text-[#60A5FA] whitespace-nowrap">{progressText}</span>
+                    {progressDetail && <span className="min-w-0 break-words">{progressDetail}</span>}
+                  </>}
+                  <span className="whitespace-nowrap">{items.length} 个片源</span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
                   <MacButton size="sm" onClick={() => runSearch(query, true)} disabled={searching}>
                     <RefreshCw className={`w-3.5 h-3.5 ${searching ? 'animate-spin' : ''}`} />
                     刷新
@@ -1280,10 +1269,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </MacButton>
                 </div>
 
-                <div className="flex sm:hidden w-full items-center gap-2 px-2 text-[12px] text-[var(--text-secondary)]" aria-live="polite">
-                  <span>{items.length} 个片源</span>
-                  {autoFilling && <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> {progressText}</span>}
-                </div>
+                {searchBusy && (
+                  <div className="pointer-events-none absolute inset-x-3 bottom-0.5 h-[2px] rounded-full overflow-hidden bg-slate-900/[0.06] dark:bg-white/[0.08]" aria-hidden="true">
+                    <div className="absolute inset-y-0 left-0 rounded-full bg-[#2563EB]/30 transition-[width] duration-300" style={{ width: `${searchStage * 100 / 3}%` }} />
+                    <div className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-gradient-to-r from-transparent via-[#3B82F6] to-sky-400 search-flow-bar" />
+                  </div>
+                )}
               </div>
 
               {/* Search History Dropdown */}
@@ -1345,85 +1336,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 )}
               </AnimatePresence>
             </div>
-
-            {initialProgressActive && (
-              <div className="space-y-3">
-                <div className="bento-card rounded-2xl p-4 sm:px-5 sm:py-4 space-y-3" role="status" aria-live="polite">
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
-                      <span className="text-[13px] sm:text-[13.5px] font-medium text-[var(--text-primary)] truncate">
-                        {progressText}
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-3 sm:inline-flex items-center gap-1.5 w-full sm:w-auto shrink-0">
-                      {SEARCH_STAGE_STEPS.map((step, idx) => {
-                        const isDone = idx < searchStage;
-                        const isCurrent = idx === searchStage;
-                        return (
-                          <span
-                            key={step.label}
-                            className={`inline-flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors duration-300 ${
-                              isDone
-                                ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 border-emerald-500/25'
-                                : isCurrent
-                                ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] border-[#2563EB]/25'
-                                : 'subtle-chip text-[var(--text-tertiary)] border-[var(--border-hairline)]'
-                            }`}
-                          >
-                            {isDone ? (
-                              <Check className="w-3 h-3 shrink-0" />
-                            ) : (
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  isCurrent ? 'bg-[#2563EB] animate-pulse' : 'bg-current opacity-40'
-                                }`}
-                              />
-                            )}
-                            <span>{step.label}</span>
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {progressDetail && <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">{progressDetail}</p>}
-                  <div className="relative h-1.5 w-full rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] overflow-hidden" aria-label="已完成阶段">
-                    <div
-                      className="absolute inset-y-0 left-0 rounded-full bg-[#2563EB]/25 transition-[width] duration-700 ease-out"
-                      style={{ width: `${searchStage * 100 / 3}%` }}
-                    />
-                    <div className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-gradient-to-r from-transparent via-[#3B82F6] to-sky-400 search-flow-bar" />
-                  </div>
-                </div>
-
-                <div className="space-y-2.5" aria-hidden="true">
-                  {SKELETON_TITLE_WIDTHS.map((titleWidth, idx) => (
-                    <div
-                      key={idx}
-                      className="bento-card rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 flex-1 space-y-2.5 animate-pulse">
-                        <div
-                          className={`h-4 sm:h-[18px] max-w-full rounded-lg bg-slate-900/[0.08] dark:bg-white/[0.1] ${titleWidth}`}
-                        />
-                        <div className="flex items-center flex-wrap gap-1.5">
-                          <div className="h-5 w-14 rounded-md bg-emerald-500/12" />
-                          <div className="h-5 w-20 rounded-md bg-violet-500/12" />
-                          <div className="h-5 w-12 rounded-md bg-[#2563EB]/12" />
-                          <div className="h-5 w-16 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08]" />
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0 animate-pulse">
-                        <div className="h-8 flex-1 sm:flex-none sm:w-24 rounded-xl bg-[#2563EB]/14" />
-                        <div className="h-8 flex-1 sm:flex-none sm:w-24 rounded-xl bg-slate-900/[0.06] dark:bg-white/[0.08]" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {!searching && !autoFilling && items.length === 0 && (
               <div className="bento-card rounded-3xl py-10 text-center text-[14px] text-[var(--text-secondary)] space-y-3">
@@ -1492,31 +1404,13 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               </div>
             )}
 
-            {items.length > 0 && (
+            {items.length > 0 && hasMore && !autoFilling && !searching && (
               <div className="pt-2 flex flex-col items-center justify-center gap-2">
-                {hasMore && !autoFilling && !searching && (
-                  <div ref={loadMoreSentinelRef} className="w-full h-1" aria-hidden="true" />
-                )}
-                {autoFilling ? (
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full subtle-chip border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)]">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB]" />
-                    <span>{progressText}{progressDetail ? ` · ${progressDetail}` : ''}</span>
-                  </div>
-                ) : loadingMore ? (
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full subtle-chip border border-[var(--border-hairline)] text-[12.5px] text-[var(--text-secondary)] shadow-sm">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
-                    <span>{progressText}{progressDetail ? ` · ${progressDetail}` : ''}</span>
-                  </div>
-                ) : hasMore ? (
+                <div ref={loadMoreSentinelRef} className="w-full h-1" aria-hidden="true" />
+                {!loadingMore && (
                   <MacButton variant="secondary" size="sm" onClick={() => loadMore()}>
                     加载更多资源
                   </MacButton>
-                ) : (
-                  !searching && (
-                    <div className="py-2 text-[12px] text-[var(--text-tertiary)] text-center">
-                      已展示全部有效影视资源（共 {items.length} 条）
-                    </div>
-                  )
                 )}
               </div>
             )}
