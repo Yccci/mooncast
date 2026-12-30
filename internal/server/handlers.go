@@ -2229,6 +2229,7 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 		HistoryID  int64  `json:"history_id"`
 		MediaKey   string `json:"media_key"`
 		ClientType string `json:"client_type"`
+		CachedOnly bool `json:"cached_only"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "validation", "请求格式无效")
@@ -2256,7 +2257,74 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 		_ = h.db.RepairWatchHistoryShare(r.Context(), beforeSource, *item)
 	}
 
-	// 1. 优先尝试直接用记录里的 quark_fid 播放（影库文件或未过期临时缓存）
+	shareURL := strings.TrimSpace(item.ShareURL)
+	sharePwd := strings.TrimSpace(item.SharePwd)
+	var directory []quark.ShareFileItem
+	var savedMap map[string]database.SavedPreviewFile
+	directoryReady := false
+	isLibrary := strings.HasPrefix(item.MediaKey,"lib:") || strings.HasPrefix(item.MediaKey,"library:")
+	if !isLibrary && shareURL != "" {
+		if body.CachedOnly {
+			savedMap = h.lifecycle.VerifiedHistoryTransfers(r.Context(), claims.UserID, shareURL, sharePwd)
+			found := false
+			for sfid, saved := range savedMap {
+				if saved.FID == item.QuarkFID {
+					found = true
+					item.ShareFID = sfid
+				}
+				directory = append(directory, quark.ShareFileItem{FID:sfid,FileName:saved.FileName,RelPath:saved.RelPath,Size:saved.Size,IsVideo:true})
+			}
+			if !found {
+				writeJSONError(w,http.StatusConflict,"cached_unavailable","当前剧集没有仍可用的已转存文件，请重新选择片源")
+				return
+			}
+			directoryReady = true
+		} else {
+			var complete bool
+			directory,savedMap,complete = h.lifecycle.CompleteHistoryDirectory(r.Context(),claims.UserID,shareURL,sharePwd)
+			if complete && item.ShareFID!="" && savedMap[item.ShareFID].FID!="" {
+				item.QuarkFID = savedMap[item.ShareFID].FID
+			}
+			if !complete {
+				savedMap=nil
+				var ierr error
+				directory,ierr=h.lifecycle.HistoryDirectory(r.Context(),claims.UserID,shareURL,sharePwd)
+				if ierr!=nil {
+					if isDeadQuarkShareError(ierr) {
+						h.pansou.MarkLinkInvalid(shareURL,sharePwd,ierr.Error())
+						writeRawJSON(w,http.StatusGone,map[string]any{"code":410,"error":"share_invalid_need_switch","message":"原分享链接已失效，请重新选择片源","history":item})
+					} else {
+						writeJSONError(w,http.StatusBadGateway,"upstream_transient","原分享目录检查失败，请稍后重试")
+					}
+					return
+				}
+			}
+			if item.ShareFID=="" {
+				item.ShareFID=uniqueHistoryShareFID(directory,item.EpisodeName)
+			}
+			if complete && item.ShareFID!="" && savedMap[item.ShareFID].FID!="" {
+				item.QuarkFID=savedMap[item.ShareFID].FID
+			}
+			if item.ShareFID=="" || !historyDirectoryContainsVideo(directory,item.ShareFID) {
+				for _, file := range directory {
+					if file.IsDir {
+						writeJSONError(w,http.StatusBadGateway,"upstream_transient","原分享目录未完整解析，请稍后重试")
+						return
+					}
+				}
+			}
+			if item.ShareFID=="" || !historyDirectoryContainsVideo(directory,item.ShareFID) {
+				writeRawJSON(w,http.StatusGone,map[string]any{"code":410,"error":"share_invalid_need_switch","message":"原分享中未找到上次观看的剧集，请重新选择片源","history":item})
+				return
+			}
+			directoryReady=true
+		}
+	} else if !isLibrary && (strings.HasPrefix(item.MediaKey,"preview:") || strings.HasPrefix(item.MediaKey,"share:")) {
+		writeRawJSON(w,http.StatusGone,map[string]any{"code":410,"error":"share_invalid_need_switch","message":"原分享信息已丢失，请重新选择片源","history":item})
+		return
+	}
+
+	// 1. 通过续播检查后，优先使用仍可播放的转存文件。
 	if item.QuarkFID != "" {
 		if playResp, perr := h.play.ResolvePlay(r.Context(), item.QuarkFID, clientType, r.UserAgent()); perr == nil {
 			var subs []lifecycle.CloudSubtitle
@@ -2321,6 +2389,15 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 			if libID > 0 {
 				resp["library_item_id"] = libID
 			}
+			if directoryReady {
+				if beforeSource.QuarkFID == item.QuarkFID && beforeSource.ShareFID != item.ShareFID {
+					_ = h.db.RepairWatchHistoryShare(r.Context(), beforeSource, *item)
+				}
+				resp["share_directory_ready"] = true
+				resp["share_files"] = historySiblingFiles(directory,item.ShareFID)
+				resp["share_fid_map"] = savedMap
+				resp["cached_only"] = body.CachedOnly
+			}
 			h.rememberPlayMeta(item.QuarkFID, playAuditMeta{
 				Title:      item.Title,
 				FileName:   firstNonEmptyString(playResp.FileName, item.EpisodeName),
@@ -2337,29 +2414,16 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. 缓存已被清理：自动补全原分享映射（支持从 media_key=share:... 及历史 preview_sessions 回溯）并无感重新转存
-	shareURL := strings.TrimSpace(item.ShareURL)
-	sharePwd := strings.TrimSpace(item.SharePwd)
-	shareFID := strings.TrimSpace(item.ShareFID)
-	if shareURL == "" {
-		shareURL = extractShareURLFromMediaKey(item.MediaKey)
+	// 2. 缓存被清理：复用已经解析的目录，按原始文件 ID 重建。
+	if body.CachedOnly {
+		writeJSONError(w,http.StatusConflict,"cached_unavailable","已转存文件暂不可播放，请重新选择片源")
+		return
 	}
+	shareFID := strings.TrimSpace(item.ShareFID)
 	if shareURL != "" {
-		if shareFID == "" && strings.TrimSpace(item.EpisodeName) != "" {
-			if insp, ierr := h.lifecycle.InspectShare(r.Context(), shareURL, sharePwd); ierr == nil && insp != nil {
-				if matchedFID := matchShareFileByEpisodeName(insp.Files, item.EpisodeName); matchedFID != "" {
-					shareFID = matchedFID
-				}
-			} else if ierr != nil && isDeadQuarkShareError(ierr) {
-				h.pansou.MarkLinkInvalid(shareURL, sharePwd, ierr.Error())
-				writeRawJSON(w, http.StatusGone, map[string]any{
-					"code":    410,
-					"error":   "share_invalid_need_switch",
-					"message": "原资源缓存已清理且分享链接已失效，已为您准备智能换源推荐",
-					"history": item,
-				})
-				return
-			}
+		if shareFID=="" {
+			writeRawJSON(w,http.StatusGone,map[string]any{"code":410,"error":"share_invalid_need_switch","message":"无法定位上次观看的原始文件，请重新选择片源","history":item})
+			return
 		}
 		var fileIDs []string
 		if shareFID != "" {
@@ -2392,6 +2456,9 @@ func (h *Handler) resumeHistory(w http.ResponseWriter, r *http.Request) {
 				"session":   prep.Session,
 				"play":      prep.Play,
 				"subtitles": prep.Subtitles,
+				"share_directory_ready": directoryReady,
+				"share_files": historySiblingFiles(directory,item.ShareFID),
+				"share_fid_map": savedMap,
 			})
 			return
 		}

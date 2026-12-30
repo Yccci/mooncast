@@ -324,6 +324,7 @@ func (s *Service) PreparePreview(ctx context.Context, req PrepareRequest) (*Prep
 	if err != nil {
 		return nil, fmt.Errorf("share_inspect_failed: %w", err)
 	}
+	s.rememberShareDirectory(ctx, req.UserID, req.ShareURL, req.SharePwd, items)
 	var chosen []quark.ShareFileItem
 	chosenMap := map[string]bool{}
 	if len(req.FileIDs) > 0 {

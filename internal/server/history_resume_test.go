@@ -183,3 +183,18 @@ func TestMergeHistoryShare(t *testing.T) {
 	mergeHistoryShare(&item, session)
 	if item.ShareFID != "" { t.Fatal("wrong source mapping") }
 }
+
+func TestHistoryDirectorySiblingSelection(t *testing.T) {
+	files := []quark.ShareFileItem{
+		{FID:"a",FileName:"E01.mkv",RelPath:"S1/E01.mkv",IsVideo:true,ShareFidToken:"secret"},
+		{FID:"b",FileName:"E02.mkv",RelPath:"S1/E02.mkv",IsVideo:true},
+		{FID:"c",FileName:"E01.mkv",RelPath:"S2/E01.mkv",IsVideo:true},
+		{FID:"s",FileName:"E01.srt",RelPath:"S1/E01.srt",IsSubtitle:true},
+	}
+	if uniqueHistoryShareFID(files,"E01.mkv")!="" {t.Fatal("ambiguous file name accepted")}
+	if uniqueHistoryShareFID(files,"E02.mkv")!="b" {t.Fatal("unique file name not found")}
+	if !historyDirectoryContainsVideo(files,"a") || historyDirectoryContainsVideo(files,"s") {t.Fatal("video identity incorrect")}
+	got:=historySiblingFiles(files,"a")
+	if len(got)!=3 || got[0].FID!="a" || got[0].ShareFidToken!="" {t.Fatalf("wrong directory or token disclosure: %+v",got)}
+	if len(historySiblingFiles(files,"unknown"))!=0 {t.Fatal("guessed an unrelated directory")}
+}

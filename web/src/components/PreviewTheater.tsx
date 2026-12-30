@@ -111,6 +111,8 @@ export interface TheaterInput {
   shareUrl?: string;
   sharePwd?: string;
   shareFid?: string;
+  shareDirectoryReady?: boolean;
+  cachedOnly?: boolean;
   preferredSubtitleName?: string;
   preferredSubtitleFid?: string;
 }
@@ -441,7 +443,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
   const shareRefreshTarget = useRef({ name: playData.file_name, fid: currentFid, map: sessionState?.share_fid_map });
   shareRefreshTarget.current = { name: playData.file_name, fid: currentFid, map: sessionState?.share_fid_map };
   useEffect(() => {
-    if (input.mode !== 'preview' || !effectiveShareUrl) return;
+    if (input.mode !== 'preview' || !effectiveShareUrl || input.cachedOnly || (input.shareDirectoryReady && directoryRetry === 0)) return;
     let cancelled = false;
     setDirectoryState('loading');
     api.inspectShare(effectiveShareUrl, effectiveSharePwd).then((res) => {
@@ -468,7 +470,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       }
     }).catch(() => { if (!cancelled) setDirectoryState('failed'); });
     return () => { cancelled = true; };
-  }, [input.mode, effectiveShareUrl, effectiveSharePwd, input.shareFid, input.play.file_id, directoryRetry]);
+  }, [input.mode, effectiveShareUrl, effectiveSharePwd, input.shareFid, input.play.file_id, input.shareDirectoryReady, input.cachedOnly, directoryRetry]);
 
   // If library playback, fetch Quark cloud subtitles in that library folder automatically
   useEffect(() => {
@@ -524,7 +526,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
         };
       });
       // A file removed from the share may still be playable in the current cache.
-      for (const saved of sessionState?.files || []) {
+      for (const saved of input.cachedOnly ? [] : sessionState?.files || []) {
         if (!saved.is_video || result.some(ep => ep.savedFid === saved.fid)) continue;
         const shareFid = Object.entries(sessionState?.share_fid_map || {}).find(([, file]) => file.fid === saved.fid)?.[0];
         if (shareFid && result.some(ep => ep.shareFid === shareFid)) continue;
@@ -552,7 +554,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       return [{ key: currentFid, label: playData.file_name, fileName: playData.file_name, savedFid: currentFid, shareFid: currentFid === input.play.file_id ? input.shareFid : undefined }];
     }
     return [];
-  }, [input.mode, input.episodes, input.shareFid, input.play.file_id, currentFid, playData.file_name, shareEpisodes, savedNameToFid, sessionState?.files, sessionState?.share_fid_map]);
+  }, [input.mode, input.episodes, input.shareFid, input.play.file_id, currentFid, playData.file_name, shareEpisodes, savedNameToFid, sessionState?.files, sessionState?.share_fid_map, input.cachedOnly]);
 
   const currentEpIdx = useMemo(() => {
     const byFid = episodeList.findIndex((e) => e.savedFid && e.savedFid === currentFid);
@@ -1773,6 +1775,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
 
   const switchViaPreviewShare = useCallback(
     async (shareFid: string, fileName: string) => {
+      if (input.cachedOnly) throw new Error('已转存文件不可用，请返回重新选择片源');
       let res: PrepareResponse;
       if (sessionState?.id) {
         try {
@@ -1810,7 +1813,7 @@ export const PreviewTheater: React.FC<PreviewTheaterProps> = ({
       pendingResumeRef.current = 0;
       flashOSD(`已切换：${fileName}`);
     },
-    [sessionState?.id, effectiveShareUrl, effectiveSharePwd, input.title, flashOSD, resetQualityAttempts]
+    [sessionState?.id, effectiveShareUrl, effectiveSharePwd, input.title, input.cachedOnly, flashOSD, resetQualityAttempts]
   );
 
   // Episode switcher (supports both already-saved FIDs and lazy on-demand share folder episodes!)

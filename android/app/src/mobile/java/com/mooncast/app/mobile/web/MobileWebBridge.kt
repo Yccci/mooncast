@@ -80,7 +80,9 @@ class MobileWebBridge(
                 shareUrl = payload.optString("shareUrl", ""),
                 sharePwd = payload.optString("sharePwd", ""),
                 preferredSubtitleFid = payload.optString("preferredSubtitleFid", ""),
-                preferredSubtitleName = payload.optString("preferredSubtitleName", "")
+                preferredSubtitleName = payload.optString("preferredSubtitleName", ""),
+                shareDirectoryReady = payload.optBoolean("shareDirectoryReady", false),
+                cachedOnly = payload.optBoolean("cachedOnly", false)
             )
             val hasPlayableTarget = args.fid.isNotBlank() ||
                 episodes.getOrNull(args.currentIndex)?.let { it.fid.isNotBlank() || it.shareFid.isNotBlank() } == true

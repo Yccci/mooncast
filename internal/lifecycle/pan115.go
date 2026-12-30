@@ -32,6 +32,7 @@ func (s *Service) prepare115(ctx context.Context, req PrepareRequest) (*PrepareR
 		return nil, fmt.Errorf("share_inspect_failed: %w", err)
 	}
 	items := toQuarkShareItems(pItems)
+	s.rememberShareDirectory(ctx, req.UserID, req.ShareURL, req.SharePwd, items)
 	var chosen []quark.ShareFileItem
 	chosenMap := map[string]bool{}
 	if len(req.FileIDs) > 0 {

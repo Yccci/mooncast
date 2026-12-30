@@ -235,8 +235,8 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                 api.resumeHistory(history.id, clientType = "android_mobile")
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
-                if (err is ApiException && (err.statusCode == 410 || err.statusCode == 401)) throw err
-                null
+                // A failed preflight must not fall back to opening the player.
+                if (err is ApiException && err.statusCode == 404) null else throw err
             }
             if (resumeRes != null) {
                 if (resumeRes.libraryItemId > 0L) {
@@ -275,7 +275,9 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
 
                 // A resolved saved file is enough to start playback; the player
                 // refreshes the complete original share directory asynchronously.
-                val inspected = if (effShareUrl.isNotBlank() && resumeRes.play?.fileId.isNullOrBlank()) {
+                val inspected = if (resumeRes.shareDirectoryReady) {
+                    resumeRes.shareFiles
+                } else if (effShareUrl.isNotBlank() && resumeRes.play?.fileId.isNullOrBlank()) {
                     runCatching { api.inspectShare(effShareUrl, effSharePwd, timeoutSeconds = 60L) }
                         .getOrNull().orEmpty()
                 } else {
@@ -287,7 +289,7 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                     playFileName = playFileName,
                     episodeName = effEpisodeName
                 )
-                val shareFidMap = resumeRes.session?.shareFidMap.orEmpty()
+                val shareFidMap = resumeRes.session?.shareFidMap.orEmpty() + resumeRes.shareFidMap
                 val sessionVideos = resumeRes.session?.files.orEmpty().filter { it.isVideo }
 
                 var curIdx = 0
@@ -367,7 +369,9 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                             episodes = launchEpisodes,
                             subtitles = resumeRes.subtitles,
                             shareUrl = effShareUrl,
-                            sharePwd = effSharePwd
+                            sharePwd = effSharePwd,
+                            shareDirectoryReady = resumeRes.shareDirectoryReady,
+                            cachedOnly = resumeRes.cachedOnly
                         )
                     )
                     return

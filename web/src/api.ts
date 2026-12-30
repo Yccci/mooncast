@@ -27,6 +27,7 @@ import type {
   QuarkTVStatus,
   SearchOutput,
   SearchProgress,
+  ShareFileItem,
   SettingsResponse,
   SkipMark,
   SubtitleBinding,
@@ -424,7 +425,7 @@ export const api = {
   getHistory: (media_key: string) =>
     request<WatchHistoryItem | null>(`/api/v1/history?media_key=${encodeURIComponent(media_key)}`),
 
-  resumeHistory: (payload: { history_id?: number; media_key?: string }) =>
+  resumeHistory: (payload: { history_id?: number; media_key?: string; cached_only?: boolean }) =>
     request<{
       mode: 'direct' | 'rebuilt';
       history: WatchHistoryItem;
@@ -432,6 +433,10 @@ export const api = {
       session?: PrepareResponse['session'];
       play: PlayResponse;
       subtitles?: CloudSubtitle[];
+      share_directory_ready?: boolean;
+      share_files?: ShareFileItem[];
+      share_fid_map?: PrepareResponse['session']['share_fid_map'];
+      cached_only?: boolean;
     }>('/api/v1/history/resume', { method: 'POST', body: JSON.stringify(payload) }),
   recommendSources: (title: string, episode_name?: string) =>
     request<{ query: string; target_episode: number; items: SearchOutput['items'] }>('/api/v1/source/recommend', {

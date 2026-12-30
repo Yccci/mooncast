@@ -1,6 +1,7 @@
 package server
 
 import (
+	"sort"
 	"context"
 	"path/filepath"
 	"regexp"
@@ -211,4 +212,40 @@ func (h *Handler) restoreHistoryShare(ctx context.Context, item *database.WatchH
 			mergeHistoryShare(item, s)
 		}
 	}
+}
+
+func historyDirectoryContainsVideo(files []quark.ShareFileItem,fid string) bool {
+	for _,f:=range files {if f.IsVideo && f.FID==fid{return true}}
+	return false
+}
+
+// Only exact unique file names may recover a missing source identity.
+func uniqueHistoryShareFID(files []quark.ShareFileItem,name string) string {
+	name=strings.TrimSpace(name)
+	if name=="" {return ""}
+	var hit string
+	for _,f:=range files {
+		if !f.IsVideo || !strings.EqualFold(f.FileName,name) {continue}
+		if hit!="" && hit!=f.FID{return ""}
+		hit=f.FID
+	}
+	return hit
+}
+
+func historySiblingFiles(files []quark.ShareFileItem,fid string) []quark.ShareFileItem {
+	var dir string
+	found:=false
+	for _,f:=range files {
+		if f.IsVideo && f.FID==fid {dir=quark.DirOfRelPath(f.RelPath);found=true;break}
+	}
+	out:=make([]quark.ShareFileItem,0)
+	if !found{return out}
+	for _,f:=range files {
+		if (f.IsVideo || f.IsSubtitle) && quark.DirOfRelPath(f.RelPath)==dir {
+			f.ShareFidToken=""
+			out=append(out,f)
+		}
+	}
+	sort.SliceStable(out,func(i,j int)bool{return out[i].RelPath<out[j].RelPath})
+	return out
 }

@@ -209,11 +209,13 @@ class MoonCastApiClient(
     suspend fun resumeHistory(
         historyId: Long,
         clientType: String,
-        timeoutSeconds: Long = 90L
+        timeoutSeconds: Long = 90L,
+        cachedOnly: Boolean = false
     ): ResumeHistoryResponse = withContext(Dispatchers.IO) {
         val body = JSONObject().apply {
             put("history_id", historyId)
             put("client_type", clientType)
+            put("cached_only", cachedOnly)
         }
         val obj = requestJson("POST", "/api/v1/history/resume", body, timeoutSeconds) as? JSONObject
             ?: JSONObject()
@@ -223,7 +225,25 @@ class MoonCastApiClient(
             play = obj.optJSONObject("play")?.let { parsePlayInfo(it) },
             session = obj.optJSONObject("session")?.let { parsePreviewSession(it) },
             subtitles = parseCloudSubtitles(obj.optJSONArray("subtitles") ?: JSONArray()),
-            libraryItemId = obj.optLong("library_item_id", 0L)
+            libraryItemId = obj.optLong("library_item_id", 0L),
+            shareDirectoryReady = obj.optBoolean("share_directory_ready", false),
+            shareFiles = buildList {
+                val files = obj.optJSONArray("share_files") ?: JSONArray()
+                for (i in 0 until files.length()) {
+                    val file = files.optJSONObject(i) ?: continue
+                    add(ShareFileItem(fid = file.optString("fid"), fileName = file.optString("file_name"),
+                        relPath = file.optString("rel_path"), size = file.optLong("size"),
+                        isVideo = file.optBoolean("is_video"), isSubtitle = file.optBoolean("is_subtitle")))
+                }
+            },
+            shareFidMap = buildMap {
+                val map = obj.optJSONObject("share_fid_map") ?: JSONObject()
+                for (key in map.keys()) {
+                    val file = map.optJSONObject(key) ?: continue
+                    put(key, parseSavedPreviewFile(file))
+                }
+            },
+            cachedOnly = obj.optBoolean("cached_only", false)
         )
     }
 

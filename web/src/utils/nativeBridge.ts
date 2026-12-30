@@ -44,6 +44,8 @@ export interface NativePlayerPayload {
   authToken?: string;
   preferredSubtitleFid?: string;
   preferredSubtitleName?: string;
+  shareDirectoryReady?: boolean;
+  cachedOnly?: boolean;
 }
 
 export interface NativeCallbackHandlers {

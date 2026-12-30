@@ -299,7 +299,7 @@ private fun findMatchedTvLibraryEpisodeIndex(
 }
 
 /** 继续观看：影库走详情选集，非影库优先走 /api/v1/history/resume，失败兜底 preparePreview。 */
-internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, history: WatchHistoryItem) {
+internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, history: WatchHistoryItem, cachedOnly: Boolean = false) {
     val libId = Regex("^(?:lib|library):(\\d+)$").find(history.mediaKey)
         ?.groupValues?.getOrNull(1)?.toLongOrNull()
     if (libId != null && libId > 0) {
@@ -320,11 +320,11 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
     if (fallbackShareUrl.isNotBlank() || (history.id > 0L && libId == null)) {
         if (history.id > 0L) {
             val resumeRes = try {
-                api.resumeHistory(history.id, clientType = "android_tv")
+                api.resumeHistory(history.id, clientType = "android_tv", cachedOnly = cachedOnly)
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
-                if (err is ApiException && (err.statusCode == 410 || err.statusCode == 401)) throw err
-                null
+                // A failed preflight must not fall back to opening the player.
+                if (!cachedOnly && err is ApiException && err.statusCode == 404) null else throw err
             }
             if (resumeRes != null) {
                 if (resumeRes.libraryItemId > 0L) {
@@ -363,7 +363,9 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
 
                 // A resolved saved file is enough to start playback; the player
                 // refreshes the complete original share directory asynchronously.
-                val inspected = if (effShareUrl.isNotBlank() && resumeRes.play?.fileId.isNullOrBlank()) {
+                val inspected = if (resumeRes.shareDirectoryReady) {
+                    resumeRes.shareFiles
+                } else if (effShareUrl.isNotBlank() && resumeRes.play?.fileId.isNullOrBlank()) {
                     runCatching { api.inspectShare(effShareUrl, effSharePwd, timeoutSeconds = 60L) }
                         .getOrNull().orEmpty()
                 } else {
@@ -375,7 +377,7 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                     playFileName = playFileName,
                     episodeName = effEpisodeName
                 )
-                val shareFidMap = resumeRes.session?.shareFidMap.orEmpty()
+                val shareFidMap = resumeRes.session?.shareFidMap.orEmpty() + resumeRes.shareFidMap
                 val sessionVideos = resumeRes.session?.files.orEmpty().filter { it.isVideo }
 
                 var curIdx = 0
@@ -455,7 +457,9 @@ internal suspend fun resumeHistory(context: Context, api: MoonCastApiClient, his
                             episodes = launchEpisodes,
                             subtitles = resumeRes.subtitles,
                             shareUrl = effShareUrl,
-                            sharePwd = effSharePwd
+                            sharePwd = effSharePwd,
+                            shareDirectoryReady = resumeRes.shareDirectoryReady,
+                            cachedOnly = resumeRes.cachedOnly
                         )
                     )
                     return

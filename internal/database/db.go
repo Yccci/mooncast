@@ -170,6 +170,15 @@ func (d *DB) migrate() error {
 			UNIQUE(user_id, media_key)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_watch_history_user ON watch_history(user_id, updated_at DESC);`,
+		`CREATE TABLE IF NOT EXISTS share_directory_snapshots (
+			user_id INTEGER NOT NULL,
+			share_url TEXT NOT NULL,
+			share_pwd TEXT NOT NULL DEFAULT '',
+			files_json TEXT NOT NULL,
+			complete INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY(user_id, share_url, share_pwd)
+		);`,
 		`CREATE TABLE IF NOT EXISTS user_search_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id INTEGER NOT NULL,

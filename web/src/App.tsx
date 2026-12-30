@@ -175,6 +175,8 @@ function buildNativePlayerPayload(input: TheaterInput): NativePlayerPayload {
     serverOrigin: window.location.origin,
     preferredSubtitleFid: input.preferredSubtitleFid,
     preferredSubtitleName: input.preferredSubtitleName,
+    shareDirectoryReady: input.shareDirectoryReady,
+    cachedOnly: input.cachedOnly,
   };
 }
 
@@ -226,6 +228,23 @@ export function App() {
       notify(msg, 'error');
     } finally {
       setLoadingRecs(false);
+    }
+  };
+
+  const handlePlayCachedHistory = async () => {
+    if (!switchTarget || switchingUrl) return;
+    const history = switchTarget;
+    setSwitchingUrl('cached-only');
+    try {
+      const res = await api.resumeHistory({ history_id: history.id, cached_only: true });
+      const { resolveHistoryTheaterInput } = await import('./utils/historyPlay');
+      const input = await resolveHistoryTheaterInput(history, res);
+      setSwitchTarget(null);
+      launchTheater(input);
+    } catch (err: unknown) {
+      notify(err instanceof Error ? err.message : '已转存文件暂不可播放', 'error');
+    } finally {
+      setSwitchingUrl(null);
     }
   };
 
@@ -835,6 +854,7 @@ export function App() {
                   </button>
                 </div>
 
+                <p className="px-4 md:px-5 pt-3 text-[12px] text-[var(--text-secondary)]">原片源已失效或无法恢复上次剧集，请选择其他片源；也可以尝试仅播放已转存文件。</p>
                 {/* Body */}
                 <div className="flex-1 min-h-0 overflow-y-auto px-4 md:px-5 py-3 space-y-2.5">
                   {loadingRecs ? (
@@ -958,6 +978,10 @@ export function App() {
                   >
                     <Search className="w-3.5 h-3.5" />
                     前往搜片页手动搜源
+                  </button>
+                  <button type="button" disabled={Boolean(switchingUrl)} onClick={handlePlayCachedHistory}
+                    className="min-h-[44px] px-4 py-2 rounded-full subtle-chip subtle-chip-hover text-[13px] font-medium cursor-pointer disabled:opacity-50">
+                    {switchingUrl === 'cached-only' ? '正在检查缓存…' : '播放已转存'}
                   </button>
                   <button
                     type="button"

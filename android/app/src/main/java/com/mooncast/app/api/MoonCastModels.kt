@@ -258,7 +258,9 @@ data class PlayerLaunchArgs(
     val shareUrl: String = "",
     val sharePwd: String = "",
     val preferredSubtitleFid: String = "",
-    val preferredSubtitleName: String = ""
+    val preferredSubtitleName: String = "",
+    val shareDirectoryReady: Boolean = false,
+    val cachedOnly: Boolean = false
 ) : Serializable
 
 data class SubtitleBinding(
@@ -304,5 +306,9 @@ data class ResumeHistoryResponse(
     val play: PlayInfo? = null,
     val session: PreviewSessionInfo? = null,
     val subtitles: List<CloudSubtitle> = emptyList(),
-    val libraryItemId: Long = 0L
+    val libraryItemId: Long = 0L,
+    val shareDirectoryReady: Boolean = false,
+    val shareFiles: List<ShareFileItem> = emptyList(),
+    val shareFidMap: Map<String, SavedPreviewFile> = emptyMap(),
+    val cachedOnly: Boolean = false
 )

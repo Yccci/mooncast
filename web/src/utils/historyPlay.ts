@@ -11,7 +11,7 @@ export function isHistoryFinished(h: WatchHistoryItem): boolean {
 }
 
 /**
- * 统一组装历史续播参数，分享目录由播放器在起播后异步恢复。
+ * 统一组装历史续播参数，优先使用服务端已经验活的选集目录。
  */
 export async function resolveHistoryTheaterInput(
   h: WatchHistoryItem,
@@ -45,7 +45,7 @@ export async function resolveHistoryTheaterInput(
   }
 
   const isLibrary = Boolean(libEpisodes?.length || libItemId);
-  // The player refreshes the source directory asynchronously after launch.
+  // Older servers omit the verified directory; retain player-side fallback.
   const mode: 'preview' | 'library' = isLibrary
     ? 'library'
     : res.session || shareUrl
@@ -59,7 +59,11 @@ export async function resolveHistoryTheaterInput(
     mediaKey: h.media_key,
     posterPath: h.poster_path,
     resumeSec: h.position_sec,
-    session: res.session,
+    session: res.session ? { ...res.session, share_fid_map: { ...res.session.share_fid_map, ...res.share_fid_map } } : undefined,
+    shareEpisodes: res.share_files?.filter(f => f.is_video),
+    shareSubtitles: res.share_files?.filter(f => f.is_subtitle),
+    shareDirectoryReady: res.share_directory_ready,
+    cachedOnly: res.cached_only,
     play: res.play,
     episodes: libEpisodes,
     cloudSubtitles: cloudSubs,

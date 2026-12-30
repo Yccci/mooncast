@@ -13,6 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import com.mooncast.app.R
 import com.mooncast.app.tv.widget.TvWallFocus
 import com.mooncast.app.api.WatchHistoryItem
+import com.mooncast.app.api.ApiException
 import com.mooncast.app.tv.adapter.TvContinueAdapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -207,7 +208,7 @@ class TvHistoryFragment : Fragment() {
         }
     }
 
-    private fun onHistoryClicked(item: WatchHistoryItem) {
+    private fun onHistoryClicked(item: WatchHistoryItem, cachedOnly: Boolean = false) {
         if (!isAdded) return
         if (resuming) {
             requireContext().tvToast(getString(R.string.tv_preparing))
@@ -217,11 +218,22 @@ class TvHistoryFragment : Fragment() {
         updateHeader()
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                resumeHistory(requireContext(), host.services.api, item)
+                resumeHistory(requireContext(), host.services.api, item, cachedOnly)
             } catch (err: Throwable) {
                 if (err is CancellationException) throw err
                 if (isAdded) {
-                    requireContext().tvToast(err.message ?: "继续播放失败")
+                    if (!cachedOnly && err is ApiException && err.statusCode == 410) {
+                        androidx.appcompat.app.AlertDialog.Builder(requireContext())
+                            .setTitle("原片源不可用")
+                            .setMessage(err.message ?: "原分享链接已失效，请重新选择片源")
+                            .setNegativeButton("取消", null)
+                            .setNeutralButton("播放已转存") { _, _ -> onHistoryClicked(item, true) }
+                            .setPositiveButton("重新搜片") { _, _ ->
+                                TvSearchActivity.start(requireContext(), TvHistoryTitles.display(item), item.posterPath)
+                            }.show()
+                    } else {
+                        requireContext().tvToast(err.message ?: "继续播放失败")
+                    }
                 }
             } finally {
                 resuming = false

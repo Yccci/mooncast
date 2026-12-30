@@ -327,6 +327,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         }
         setupBackHandling()
         loadEpisodeAt(currentIndex, pendingSeekMs, isExplicitSwitch = false)
+        shareDirectoryReady = launchArgs.shareDirectoryReady
         backfillShareEpisodesIfNeeded()
         startBackgroundJobs()
     }
@@ -660,7 +661,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var shareDirectoryReady = false
 
     private fun backfillShareEpisodesIfNeeded() {
-        if (launchArgs.mode != "preview" || launchArgs.shareUrl.isBlank() || shareDirectoryReady || shareDirectoryJob?.isActive == true) return
+        if (launchArgs.mode != "preview" || launchArgs.shareUrl.isBlank() || launchArgs.cachedOnly || shareDirectoryReady || shareDirectoryJob?.isActive == true) return
         shareDirectoryJob = lifecycleScope.launch {
             val videos = runCatching { api.inspectShare(launchArgs.shareUrl, launchArgs.sharePwd, timeoutSeconds = 60L) }
                 .onFailure { if (it is CancellationException) throw it }
@@ -942,6 +943,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 }
                 if (gen != episodeLoadGen) return@runCatching null
 
+                if (info == null && launchArgs.cachedOnly) throw IllegalStateException("已转存文件不可用，请返回重新选择片源")
                 if (info == null && plan.effectiveShareFid.isNotBlank()) {
                     val rebuildPreview: suspend () -> com.mooncast.app.api.PreparePreviewResult = {
                         api.preparePreview(
