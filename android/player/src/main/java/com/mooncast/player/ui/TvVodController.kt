@@ -70,7 +70,7 @@ class TvVodController(
     private var controlBottomInset: Int = -1
 
     private val primaryViews: List<View> by lazy {
-        listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnIntro, btnOutro, btnQuality, btnSpeed,
+        listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnQuality, btnSpeed, btnIntro, btnOutro,
             btnSubtitle, btnAudio, btnDanmaku, btnSettings)
     }
     init {
