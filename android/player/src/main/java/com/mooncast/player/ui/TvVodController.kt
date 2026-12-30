@@ -39,6 +39,7 @@ class TvVodController(
         .let { overlay.findViewById(R.id.tv_root) }
 
     private val btnSettings: TextView = root.findViewById(R.id.player_settings)
+    private val btnSkipSettings: TextView = root.findViewById(R.id.btn_skip_settings)
     private val btnQuality: TextView = root.findViewById(R.id.btn_quality)
     private val btnSubtitle: TextView = root.findViewById(R.id.btn_subtitle)
     private val btnDanmaku: TextView? = root.findViewById(R.id.btn_danmaku)
@@ -62,7 +63,7 @@ class TvVodController(
 
     private val primaryViews: List<View> by lazy {
         listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnQuality, btnSpeed,
-            btnSubtitle, btnAudio, btnDanmaku, btnSettings)
+            btnSubtitle, btnAudio, btnDanmaku, btnSkipSettings, btnSettings)
     }
     init {
         txtTitle = root.findViewById(R.id.txt_title)
@@ -319,6 +320,7 @@ class TvVodController(
         btnNext?.setOnClickListener { callbacks?.onNext() }
         btnSpeed?.setOnClickListener { showSpeedPicker() }
         btnSettings.setOnClickListener { showPlayerSettings() }
+        btnSkipSettings.setOnClickListener { callbacks?.onSkipSettings() }
         btnQuality.setOnClickListener { callbacks?.onQuality() }
         btnSubtitle.setOnClickListener { showTracks(TrackKind.TEXT) }
         btnDanmaku?.setOnClickListener { callbacks?.onDanmakuToggle() }

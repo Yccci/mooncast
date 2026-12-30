@@ -525,12 +525,11 @@ abstract class BasePlayerController(
             if (tvControls) item("音画同步") { actions.onAudioDelay() }
             item("字幕设置") { showSubtitleTools() }
 
-            if (tvControls) section("弹幕与跳过")
+            if (tvControls) section("弹幕")
             item("弹幕显示") { actions.onDanmakuSettings() }
             if (tvControls) {
                 item("更换弹幕源") { actions.onDanmakuSource() }
                 item("集数校准") { actions.onDanmakuOffset() }
-                item("跳过片头片尾") { actions.onSkipSettings() }
             }
 
             section("播放器与诊断")
