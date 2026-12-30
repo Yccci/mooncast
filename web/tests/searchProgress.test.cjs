@@ -8,7 +8,12 @@ const src = fs.readFileSync(path.join(__dirname, '../src/utils/searchProgress.ts
 const js = ts.transpileModule(src, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const exportsObj = {};
 vm.runInNewContext(js, {exports:exportsObj, TextDecoder, DOMException});
-const {readSearchProgressResponse:read} = exportsObj;
+const {readSearchProgressResponse:read, formatSearchSummary} = exportsObj;
+test('completed search keeps the actual candidate, valid and filtered counts', () => {
+  assert.equal(formatSearchSummary({total:42,verified_count:5,filtered_invalid:2}), '候选 42 · 有效（已验证） 5 · 已过滤 2');
+  assert.equal(formatSearchSummary({total:0,verified_count:0,filtered_invalid:0}), '候选 0 · 有效（已验证） 0 · 已过滤 0');
+  assert.equal(formatSearchSummary({total:42}), '候选 42');
+});
 function stream(lines, chunkSize=7) {
   const bytes = new TextEncoder().encode(lines);
   let i=0;

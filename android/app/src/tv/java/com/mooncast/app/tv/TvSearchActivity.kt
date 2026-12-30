@@ -75,6 +75,8 @@ class TvSearchActivity : AppCompatActivity() {
     private lateinit var progressSteps: List<TextView>
     private lateinit var progressBar: android.widget.ProgressBar
     private var searchPhase = 0
+    // Keep real server counters after fast check/organize events complete.
+    private var lastSearchCounts: String? = null
     private lateinit var results: VerticalGridView
     private lateinit var empty: TextView
     private lateinit var toast: TextView
@@ -673,6 +675,7 @@ class TvSearchActivity : AppCompatActivity() {
         resultCount.text = getString(R.string.tv_search_counting)
         progressRow.visibility = View.VISIBLE
         searchPhase = -1
+        lastSearchCounts = null
         updateSearchPhase(0)
         hideToast()
 
@@ -700,8 +703,13 @@ class TvSearchActivity : AppCompatActivity() {
                 }
             }
             if (gen != generation || result.exceptionOrNull() is CancellationException) return@launch
-            if (result.isSuccess) updateSearchPhase(2)
-            progressRow.visibility = View.GONE
+            if (result.isSuccess) {
+                updateSearchPhase(3)
+                // Older JSON-only servers do not provide stage counters.
+                progressRow.visibility = if (lastSearchCounts != null) View.VISIBLE else View.GONE
+            } else {
+                progressRow.visibility = View.GONE
+            }
             searching = false
             refreshButton.text = "刷新结果"
             result.onFailure { err ->
@@ -716,7 +724,7 @@ class TvSearchActivity : AppCompatActivity() {
                 if (resultsOnly) refreshButton.requestFocus()
                 updateFocusChain()
                 if (result.isSuccess) {
-                    statusLine.text = getString(R.string.tv_search_status_empty, effective)
+                    statusLine.text = listOfNotNull(getString(R.string.tv_search_status_empty, effective), lastSearchCounts).joinToString(" · ")
                     resultCount.text = getString(R.string.tv_search_count_none)
                     empty.visibility = View.VISIBLE
                     empty.text = getString(R.string.tv_no_result)
@@ -726,7 +734,10 @@ class TvSearchActivity : AppCompatActivity() {
             allResults = list.sortedByDescending { it.verified }
             empty.visibility = View.GONE
             val sourceCount = list.map { it.source }.filter { it.isNotBlank() }.distinct().size
-            statusLine.text = "${sourceCount} 个来源 · ${list.count { it.verified }} 个链接已验证"
+            statusLine.text = if (lastSearchCounts != null)
+                "搜索完成 · ${sourceCount} 个来源 · $lastSearchCounts"
+            else
+                "搜索完成 · ${sourceCount} 个来源 · ${list.count { it.verified }} 个链接已验证"
             barHint.text = getString(R.string.tv_search_bar_done, list.size)
             TvTitleIndex.remember(this@TvSearchActivity, list.map { it.title })
             buildSourceChips()
@@ -766,11 +777,14 @@ class TvSearchActivity : AppCompatActivity() {
             }
             progressBar.progress = stage
         }
+        if (stage == 1 || stage == 2) {
+            lastSearchCounts = "候选 $total · 已检查 $checked · 有效 $valid · 已过滤 $invalid"
+        }
         statusLine.text = when (stage) {
             0 -> "正在搜索各资源来源…"
-            1 -> if (total > 0) "已检查 $checked / $total · 有效 $valid · 已过滤 $invalid"
-                 else "正在检查分享链接…"
-            else -> "正在整理搜索结果…"
+            1 -> "正在检查分享链接… · $lastSearchCounts"
+            2 -> "正在整理搜索结果… · $lastSearchCounts"
+            else -> listOfNotNull("搜索完成", lastSearchCounts).joinToString(" · ")
         }
     }
 

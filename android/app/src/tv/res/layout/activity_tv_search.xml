@@ -425,7 +425,7 @@
                     android:layout_marginTop="@dimen/tv_search_status_line_gap"
                     android:ellipsize="end"
                     android:includeFontPadding="false"
-                    android:maxLines="1"
+                    android:maxLines="2"
                     android:textColor="@color/tv_search_muted"
                     android:textSize="@dimen/tv_discovery_meta_size"
                     tools:text="搜索 · 搜索中 18/31 来源 · 9 个命中 · 4 失败" />

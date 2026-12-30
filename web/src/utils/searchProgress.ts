@@ -1,4 +1,13 @@
-import type { SearchProgress } from '../types';
+import type { SearchProgress, SearchStats } from '../types';
+
+// The final response is authoritative. Never estimate checks from the number
+// of returned items: unchecked links may also appear in the result list.
+export function formatSearchSummary(stats: SearchStats): string {
+  const parts = [`候选 ${stats.total}`];
+  if (typeof stats.verified_count === 'number') parts.push(`有效（已验证） ${stats.verified_count}`);
+  if (typeof stats.filtered_invalid === 'number') parts.push(`已过滤 ${stats.filtered_invalid}`);
+  return parts.join(' · ');
+}
 
 interface SearchResponse {
   status: number;

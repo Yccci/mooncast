@@ -19,6 +19,7 @@ import { copyToClipboard } from '../utils/clipboard';
 import type { DoubanItem, NavTab, PrepareResponse, SearchItem, SearchProgress, SearchStats, ShareFileItem, UserMe } from '../types';
 import { MacButton } from './MacControls';
 import { DiscoveryDetail } from './DiscoveryDetail';
+import { formatSearchSummary } from '../utils/searchProgress';
 import { PanTypeBadge } from './PanTypeBadge';
 import { ShareFileBrowser, type ShareFolderContext } from './ShareFileBrowser';
 import { useBackHandler } from '../utils/backHandler';
@@ -434,6 +435,15 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [hasMore, setHasMore] = useState(false);
   const [items, setItems] = useState<SearchItem[]>([]);
   const [stats, setStats] = useState<SearchStats | null>(null);
+  // Keep the progress card in place when the first batch arrives. Fast server
+  // stages can coalesce into a single React render; the final counts stay visible.
+  const initialProgressActive = (searching || autoFilling) && items.length === 0;
+  const progressFinished = !initialProgressActive && stats !== null;
+  const visibleSearchStage = progressFinished ? SEARCH_STAGE_STEPS.length : searchStage;
+  const visibleProgressText = progressFinished
+    ? hasMore || autoFilling || loadingMore ? '本批结果已就绪' : '搜索完成'
+    : progressText;
+  const visibleProgressDetail = progressFinished && stats ? formatSearchSummary(stats) : progressDetail;
   const [expandedURL, setExpandedURL] = useState<string | null>(null);
   const [inspectingURL, setInspectingURL] = useState<string | null>(null);
   const [inspectedFiles, setInspectedFiles] = useState<Record<string, ShareFileItem[]>>({});
@@ -1376,25 +1386,23 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               </AnimatePresence>
             </div>
 
-            {(searching || autoFilling) && items.length === 0 && (
+            {(initialProgressActive || progressFinished) && (
               <div className="space-y-3">
                 <div className="bento-card rounded-2xl p-4 sm:px-5 sm:py-4 space-y-3" role="status" aria-live="polite">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="relative flex h-2.5 w-2.5 shrink-0">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#2563EB] opacity-65" />
-                        <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#2563EB]" />
-                      </span>
-                      <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
+                      {progressFinished
+                        ? <Check className="w-4 h-4 text-emerald-500 shrink-0" />
+                        : <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />}
                       <span className="text-[13px] sm:text-[13.5px] font-medium text-[var(--text-primary)] truncate">
-                        {progressText}
+                        {visibleProgressText}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-3 sm:inline-flex items-center gap-1.5 w-full sm:w-auto shrink-0">
                       {SEARCH_STAGE_STEPS.map((step, idx) => {
-                        const isDone = idx < searchStage;
-                        const isCurrent = idx === searchStage;
+                        const isDone = idx < visibleSearchStage;
+                        const isCurrent = idx === visibleSearchStage;
                         return (
                           <span
                             key={step.label}
@@ -1422,17 +1430,19 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </div>
                   </div>
 
-                  {progressDetail && <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">{progressDetail}</p>}
-                  <div className="relative h-1.5 w-full rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] overflow-hidden" aria-label="已完成阶段">
-                    <div
-                      className="absolute inset-y-0 left-0 rounded-full bg-[#2563EB]/25 transition-[width] duration-700 ease-out"
-                      style={{ width: `${searchStage * 100 / 3}%` }}
-                    />
-                    <div className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-gradient-to-r from-transparent via-[#3B82F6] to-sky-400 search-flow-bar" />
-                  </div>
+                  {visibleProgressDetail && <p className="text-[12px] text-[var(--text-secondary)] tabular-nums">{visibleProgressDetail}</p>}
+                  {!progressFinished && (
+                    <div className="relative h-1.5 w-full rounded-full bg-slate-900/[0.06] dark:bg-white/[0.08] overflow-hidden" aria-label="已完成阶段">
+                      <div
+                        className="absolute inset-y-0 left-0 rounded-full bg-[#2563EB]/25 transition-[width] duration-700 ease-out"
+                        style={{ width: `${visibleSearchStage * 100 / 3}%` }}
+                      />
+                      <div className="absolute inset-y-0 left-0 w-1/3 rounded-full bg-gradient-to-r from-transparent via-[#3B82F6] to-sky-400 search-flow-bar" />
+                    </div>
+                  )}
                 </div>
 
-                <div className="space-y-2.5" aria-hidden="true">
+                {initialProgressActive && <div className="space-y-2.5" aria-hidden="true">
                   {SKELETON_TITLE_WIDTHS.map((titleWidth, idx) => (
                     <div
                       key={idx}
@@ -1455,7 +1465,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       </div>
                     </div>
                   ))}
-                </div>
+                </div>}
               </div>
             )}
 
