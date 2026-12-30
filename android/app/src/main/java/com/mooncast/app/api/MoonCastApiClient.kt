@@ -395,7 +395,7 @@ class MoonCastApiClient(
                             tags = tags,
                             score = o.optDouble("score", 0.0),
                             verified = o.optBoolean("verified", false),
-                            fileCount = o.optInt("file_count", 0)
+                            episodeLabel = o.optString("episode_label", "")
                         )
                     )
                 }

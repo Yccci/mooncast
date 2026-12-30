@@ -166,7 +166,7 @@ export interface SearchItem {
   tags: string[];
   score: number;
   episode_count?: number;
-  file_count?: number;
+  episode_label?: string;
   season_span?: number;
   share_size?: number;
   unit_size_bytes?: number;

@@ -415,15 +415,9 @@ func (c *Client) SaveShareFilesBySubDir(ctx context.Context, shareCode, receiveC
 
 // CheckSharePublic 不依赖管理员 Cookie 的分享验活（搜片过滤用）。
 func CheckSharePublic(ctx context.Context, httpClient *http.Client, shareURL, password string) (ok bool, reason string, shareSize int64) {
-	ok, reason, shareSize, _ = CheckSharePublicWithFileCount(ctx, httpClient, shareURL, password)
-	return
-}
-
-// CheckSharePublicWithFileCount also returns a confirmed file count if available.
-func CheckSharePublicWithFileCount(ctx context.Context, httpClient *http.Client, shareURL, password string) (ok bool, reason string, shareSize int64, fileCount int) {
 	code, urlPwd, err := ParseShareURL(shareURL)
 	if err != nil {
-		return false, "无效 115 分享链接", 0, 0
+		return false, "无效 115 分享链接", 0
 	}
 	password = NormalizeReceiveCode(password)
 	if password == "" {
@@ -442,24 +436,24 @@ func CheckSharePublicWithFileCount(ctx context.Context, httpClient *http.Client,
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cdnAPIBase+"/webapi/share/snap?"+q.Encode(), nil)
 	if err != nil {
-		return false, "构造请求失败", 0, 0
+		return false, "构造请求失败", 0
 	}
 	req.Header.Set("User-Agent", clientUA)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Referer", "https://115cdn.com/s/"+code+"?password="+password+"&")
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return false, "请求超时或网络波动", 0, 0
+		return false, "请求超时或网络波动", 0
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	_ = resp.Body.Close()
 	var env apiEnvelope
 	if json.Unmarshal(body, &env) != nil {
-		return false, "115 分享接口返回异常", 0, 0
+		return false, "115 分享接口返回异常", 0
 	}
 	if !env.ok() {
 		msg := env.errMsg("115 分享无效")
-		return false, msg, 0, 0
+		return false, msg, 0
 	}
 	var parsed struct {
 		Data struct {
@@ -474,26 +468,5 @@ func CheckSharePublicWithFileCount(ctx context.Context, httpClient *http.Client,
 	for _, it := range parsed.Data.List {
 		total += anyToInt64(it.Size)
 	}
-	// A snap count is a top-level item count, not a recursive file count.
-	// Only use it if all entries were returned and each is explicitly a file.
-	var snapshot struct {
-		Data shareSnapData `json:"data"`
-	}
-	count := 0
-	if json.Unmarshal(body, &snapshot) == nil {
-		count = confirmedFlatFileCount(snapshot.Data)
-	}
-	return true, "", total, count
-}
-
-func confirmedFlatFileCount(data shareSnapData) int {
-	if data.Count <= 0 || data.Count != len(data.List) {
-		return 0
-	}
-	for _, row := range data.List {
-		if row.isDir() || strings.TrimSpace(string(row.FID)) == "" || string(row.FID) == "0" {
-			return 0
-		}
-	}
-	return data.Count
+	return true, "", total
 }

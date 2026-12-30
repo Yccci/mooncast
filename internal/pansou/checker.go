@@ -39,7 +39,6 @@ type cachedCheckResult struct {
 	reason    string
 	shareSize int64
 	itemCap   int
-	fileCount int
 	expiresAt time.Time
 }
 
@@ -118,11 +117,7 @@ func (c *QuarkLinkChecker) setCachedWithSize(pwdID, password string, state Check
 	c.setCachedWithMeta(pwdID, password, state, reason, shareSize, 0)
 }
 
-func (c *QuarkLinkChecker) setCachedWithMeta(pwdID, password string, state CheckState, reason string, shareSize int64, itemCap int, fileCounts ...int) {
-	fileCount := 0
-	if len(fileCounts) > 0 && fileCounts[0] > 0 {
-		fileCount = fileCounts[0]
-	}
+func (c *QuarkLinkChecker) setCachedWithMeta(pwdID, password string, state CheckState, reason string, shareSize int64, itemCap int) {
 	var ttl time.Duration
 	switch state {
 	case checkStateOK:
@@ -151,32 +146,9 @@ func (c *QuarkLinkChecker) setCachedWithMeta(pwdID, password string, state Check
 		reason:    reason,
 		shareSize: shareSize,
 		itemCap:   itemCap,
-		fileCount: fileCount,
 		expiresAt: now.Add(ttl),
 	}
 	c.mu.Unlock()
-}
-
-// confirmedFileCount reads the provider's confirmed file count, not an episode estimate.
-func (c *QuarkLinkChecker) confirmedFileCount(rawURL, password string) int {
-	key := cacheKey(canonicalShareKey(rawURL), password)
-	c.mu.RLock()
-	entry, ok := c.cache[key]
-	c.mu.RUnlock()
-	if !ok || entry.state != checkStateOK || !time.Now().Before(entry.expiresAt) {
-		return 0
-	}
-	return entry.fileCount
-}
-
-func confirmedShareFileCount(filesOnly, topCount, listed int, hasDir bool) int {
-	if filesOnly >= 0 {
-		return filesOnly
-	}
-	if !hasDir && topCount > 0 && topCount == listed {
-		return topCount
-	}
-	return 0
 }
 
 // CacheCount 返回当前未过期的验活缓存条目数。
@@ -255,9 +227,9 @@ func (c *QuarkLinkChecker) check115(ctx context.Context, rawURL, password string
 	if state, reason, shareSize, itemCap, hit := c.getCached(pwdID, password); hit {
 		return state, reason, shareSize, itemCap
 	}
-	ok, reason, shareSize, fileCount := pan115.CheckSharePublicWithFileCount(ctx, c.http, rawURL, password)
+	ok, reason, shareSize := pan115.CheckSharePublic(ctx, c.http, rawURL, password)
 	if ok {
-		c.setCachedWithMeta(pwdID, password, checkStateOK, "", shareSize, 0, fileCount)
+		c.setCachedWithSize(pwdID, password, checkStateOK, "", shareSize)
 		return checkStateOK, "", shareSize, 0
 	}
 	low := strings.ToLower(reason)
@@ -543,8 +515,7 @@ func (c *QuarkLinkChecker) CheckOneWithMeta(ctx context.Context, rawURL, passwor
 		}
 	}
 
-	fileCount := confirmedShareFileCount(filesOnly, share.FileNum, len(detailResp.Data.List), hasDir)
-	c.setCachedWithMeta(pwdID, password, checkStateOK, "链接有效", effectiveSize, capItems, fileCount)
+	c.setCachedWithMeta(pwdID, password, checkStateOK, "链接有效", effectiveSize, capItems)
 	return checkStateOK, "链接有效", effectiveSize, capItems
 }
 
@@ -711,9 +682,6 @@ func (c *QuarkLinkChecker) VerifyBatch(ctx context.Context, pool []SearchItem, s
 			if itemCaps[i] > 0 {
 				reconcileEpisodeCap(&it, itemCaps[i])
 			}
-			if it.Verified {
-				it.FileCount = c.confirmedFileCount(it.URL, it.Password)
-			}
 			if it.ShareSize > 0 {
 				applyShareSizeBoost(&it)
 			}
@@ -832,9 +800,6 @@ func (c *QuarkLinkChecker) FilterAndVerify(ctx context.Context, items []SearchIt
 			}
 			if itemCaps[i] > 0 {
 				reconcileEpisodeCap(&it, itemCaps[i])
-			}
-			if it.Verified {
-				it.FileCount = c.confirmedFileCount(it.URL, it.Password)
 			}
 			if it.ShareSize > 0 {
 				applyShareSizeBoost(&it)
