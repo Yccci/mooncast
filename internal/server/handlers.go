@@ -920,8 +920,7 @@ func (h *Handler) collectPreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-func (h *Handler) resolvePlay(w http.ResponseWriter, r *http.Request) {
-	fid := chi.URLParam(r, "fid")
+func (h *Handler) canPlay(w http.ResponseWriter, r *http.Request, fid string) bool {
 	claims := GetClaims(r.Context())
 	if claims == nil || claims.Role != "admin" {
 		var uid int64
@@ -931,19 +930,50 @@ func (h *Handler) resolvePlay(w http.ResponseWriter, r *http.Request) {
 		ok, err := h.db.HasFIDAccess(r.Context(), fid, uid, GetVisitorID(r.Context()))
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
-			return
+			return false
 		}
 		if !ok {
 			writeJSONError(w, http.StatusForbidden, "forbidden", "无权访问该播放资源")
-			return
+			return false
 		}
 	}
+	return true
+}
+
+func (h *Handler) seekFrame(w http.ResponseWriter, r *http.Request) {
+	fid := chi.URLParam(r, "fid")
+	if !h.canPlay(w, r, fid) {
+		return
+	}
+	q := r.URL.Query()
+	at, err := strconv.ParseInt(q.Get("ms"), 10, 64)
+	tier := q.Get("tier")
+	if err != nil || at < 0 || at >= 86400000 || (tier != "" && tier != "high" && tier != "low") {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	pic, err := h.play.SeekFrame(r.Context(), fid, tier, at)
+	if err != nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=600")
+	w.Write(pic)
+}
+
+func (h *Handler) resolvePlay(w http.ResponseWriter, r *http.Request) {
+	fid := chi.URLParam(r, "fid")
+	if !h.canPlay(w, r, fid) {
+		return
+	}
+	claims := GetClaims(r.Context())
 	clientType := r.URL.Query().Get("client")
 	if clientType == "" {
 		clientType = "web"
 	}
 	nativeClient := clientType == "apk" || clientType == "android" || clientType == "tv" || clientType == "desktop"
-	trustedDirect := GetClaims(r.Context()) != nil && nativeClient
+	trustedDirect := claims != nil && nativeClient
 	var res *quark.PlayResponse
 	var err error
 	if trustedDirect {

@@ -137,6 +137,7 @@ func NewRouter(h *Handler) http.Handler {
 				guest.Post("/preview/{id}/subtitle", h.fetchShareSubtitle)
 				guest.Delete("/preview/{id}", h.destroyPreview)
 				guest.Get("/play/{fid}", h.resolvePlay)
+				guest.Get("/play/{fid}/frame", h.seekFrame)
 
 				// 在线字幕搜索、采纳与缓存推荐
 				guest.Get("/subtitles/online/search", h.searchOnlineSubtitles)

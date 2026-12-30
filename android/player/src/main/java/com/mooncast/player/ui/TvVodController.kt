@@ -274,6 +274,7 @@ class TvVodController(
         if (!hudVisible) setHudVisible(true)
         if (!seeking) onSeekStart()
         pendingKey = event.keyCode
+        callbacks?.previewFrame(seekBar, target, duration)
         val formatted = formatTime(target)
         txtGesture.text = (if (deltaMs > 0) "▶  " else "◀  ") + formatted
         txtGesture.isVisible = true
@@ -286,6 +287,7 @@ class TvVodController(
 
     private fun finishKeySeek(commit: Boolean) {
         if (preview.target == null) return
+        callbacks?.hidePreview()
         val target = preview.finish(commit)
         handler.removeCallbacks(commitSeek)
         pendingKey = KeyEvent.KEYCODE_UNKNOWN

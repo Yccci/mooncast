@@ -54,6 +54,7 @@ type playResult[T any] struct {
 }
 
 type playCache[T any] struct {
+	capacity int
 	mu sync.Mutex
 	items map[string]playResult[T]
 	group singleflight.Group
@@ -83,11 +84,13 @@ func (c *playCache[T]) getFor(ctx context.Context, key string, ttl time.Duration
 		if err != nil { return nil, err }
 		c.mu.Lock()
 		if c.items == nil { c.items = make(map[string]playResult[T]) }
-		if len(c.items) >= 256 {
+		limit := c.capacity
+		if limit <= 0 { limit = 256 }
+		if len(c.items) >= limit {
 			for k, v := range c.items {
 				if time.Now().After(v.expires) { delete(c.items, k) }
 			}
-			if len(c.items) >= 256 {
+			if len(c.items) >= limit {
 				for k := range c.items { delete(c.items, k); break }
 			}
 		}

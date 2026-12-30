@@ -191,9 +191,11 @@ class MobileVodController(
                         if (deltaMs >= 0) R.drawable.ic_widget_forward else R.drawable.ic_widget_rewind
                     )
                     seekToPreview(targetMs)
+                    callbacks?.previewFrame(seekBar, targetMs, player.getDurationMs())
                 }
 
                 override fun onSeekConfirm(targetMs: Long) {
+                    callbacks?.hidePreview()
                     player.seekTo(targetMs)
                     gestureCapsule.isVisible = false
                 }
