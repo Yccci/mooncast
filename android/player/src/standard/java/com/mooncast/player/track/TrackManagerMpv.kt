@@ -30,8 +30,9 @@ fun TrackManager.collectFromMpv(mpv: MPVLib): List<TrackItem> {
         val lang = mpv.getPropertyString("track-list/$i/lang").orEmpty()
         val codec = mpv.getPropertyString("track-list/$i/codec").orEmpty()
         val selected = mpv.getPropertyBoolean("track-list/$i/selected") == true
+        val layout = mpv.getPropertyString("track-list/$i/demux-channels").orEmpty()
         val channels = mpv.getPropertyInt("track-list/$i/demux-channel-count")
-            ?: parseChannelLayout(mpv.getPropertyString("track-list/$i/demux-channels"))
+            ?: parseChannelLayout(layout)
         val bitrate = mpv.getPropertyInt("track-list/$i/demux-bitrate") ?: 0
         val width = mpv.getPropertyInt("track-list/$i/demux-w") ?: 0
         val height = mpv.getPropertyInt("track-list/$i/demux-h") ?: 0
@@ -78,7 +79,15 @@ fun TrackManager.collectFromMpv(mpv: MPVLib): List<TrackItem> {
             bitrateBps = bitrate,
             selected = selected,
             supported = true,
-            isDefault = mpv.getPropertyBoolean("track-list/$i/default") == true
+            isDefault = mpv.getPropertyBoolean("track-list/$i/default") == true,
+            codecProfile = if (kind == TrackKind.AUDIO) runCatching {
+                mpv.getPropertyString("track-list/$i/codec-profile").orEmpty()
+            }.getOrDefault("") else "",
+            sampleRateHz = if (kind == TrackKind.AUDIO) runCatching {
+                mpv.getPropertyInt("track-list/$i/demux-samplerate")?.coerceAtLeast(0) ?: 0
+            }.getOrDefault(0) else 0,
+            bitDepth = if (kind == TrackKind.AUDIO) pcmSourceBitDepth(codec) else 0,
+            channelLayout = if (kind == TrackKind.AUDIO) layout else ""
         )
     }
     return result
@@ -116,3 +125,8 @@ private fun parseChannelLayout(layout: String?): Int {
         else -> Regex("""(\d+)""").find(lower)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 }
+
+// PCM codec names specify source precision. A decoder's sample format does not.
+private fun pcmSourceBitDepth(codec: String): Int =
+    Regex("^pcm_[su](8|16|24|32)(?:le|be)?(?:_planar)?$", RegexOption.IGNORE_CASE)
+        .matchEntire(codec)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0

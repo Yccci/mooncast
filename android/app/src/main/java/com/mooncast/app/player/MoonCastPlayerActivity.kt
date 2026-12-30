@@ -62,6 +62,8 @@ import com.mooncast.player.engine.PlayerHttp
 import com.mooncast.player.engine.ResolvedStream
 import com.mooncast.player.engine.StreamRedirectResolver
 import com.mooncast.player.track.AudioTrackPolicy
+import com.mooncast.player.track.AudioOutputDetector
+import com.mooncast.player.track.AudioQualityRanking
 import com.mooncast.player.ui.BasePlayerController
 import com.mooncast.player.ui.EpisodeItem
 import com.mooncast.player.ui.EpisodeSheet
@@ -538,7 +540,8 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     if (tracks.none { it.kind == pending.kind }) return@let
                     pendingSelectTrack = null
                     val match = if (pending.kind == TrackKind.AUDIO) {
-                        AudioTrackPolicy.matchRemembered(tracks.filter { it.supported }, AudioTrackPolicy.remember(pending))
+                        AudioTrackPolicy.matchRemembered(tracks.filter { it.supported }, AudioTrackPolicy.remember(pending),
+                            AudioOutputDetector.detect(this@MoonCastPlayerActivity, prefs.hdmiPassthrough && !pcmFallback))
                     } else tracks.firstOrNull {
                         it.kind == pending.kind && (it.id == pending.id || it.displayName == pending.displayName)
                     }
@@ -1333,35 +1336,25 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         return launchArgs.mediaKey
     }
 
-    private fun stereoOutputOnly(): Boolean {
-        if (!BuildConfig.IS_TV) return false
-        return runCatching {
-            val outputs = getSystemService(android.media.AudioManager::class.java)
-                .getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
-            outputs.isNotEmpty() && outputs.all { device ->
-                val maxChannels = device.channelCounts.maxOrNull() ?: return@all false
-                maxChannels in 1..2 && device.type in setOf(
-                    android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
-                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                )
-            }
-        }.getOrDefault(false)
-    }
-
     private fun maybeApplyAudioPreference(tracks: List<TrackItem>) {
         if (appliedAutoAudioPref || pendingSelectTrack?.kind == TrackKind.AUDIO) return
         if (tracks.none { it.kind == TrackKind.AUDIO && it.supported }) return
         appliedAutoAudioPref = true
+        val output = AudioOutputDetector.detect(this, prefs.hdmiPassthrough && !pcmFallback)
         val target = AudioTrackPolicy.choose(
             tracks,
             prefs.getAudioTrackMemory(audioMemoryKey()),
             prefs.getScopedAudioPreference(launchArgs.mediaKey),
             prefs.preferredAudioKeyword,
-            stereoOutput = stereoOutputOnly()
+            output = output
         )
-        if (target != null && !target.selected) engine?.selectTrack(target)
+        if (target != null) {
+            val quality = AudioQualityRanking.describe(target)
+            DiagnosticLog.i("play", "auto audio: codec=${quality.identity} channels=${target.channels} " +
+                "rate=${target.sampleRateHz} output=${output.route} outputChannels=${output.maxChannels} " +
+                "passthrough=${output.passthroughCodecs}")
+            if (!target.selected) engine?.selectTrack(target)
+        }
     }
 
     override fun onManualTrackSelected(track: TrackItem) {

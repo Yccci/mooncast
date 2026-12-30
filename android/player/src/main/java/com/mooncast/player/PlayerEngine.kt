@@ -16,7 +16,13 @@ data class TrackItem(
     val selected: Boolean = false,
     val supported: Boolean = true,
     val isDefault: Boolean = false,
-    val isAuxiliary: Boolean = false
+    val isAuxiliary: Boolean = false,
+    // Source metadata; zero/empty means unavailable, not low quality.
+    val audioMimeType: String = "",
+    val codecProfile: String = "",
+    val sampleRateHz: Int = 0,
+    val bitDepth: Int = 0,
+    val channelLayout: String = ""
 )
 
 data class ExternalSubSource(

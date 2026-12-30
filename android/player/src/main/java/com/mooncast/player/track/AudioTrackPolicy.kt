@@ -54,47 +54,54 @@ object AudioTrackPolicy {
         return listOf("dubbed", " dub", "配音", "国配", "粤配", "台配").any { name.contains(it) }
     }
 
-    private fun quality(track: TrackItem): Int = when (codec(track)) {
-        "TrueHD", "DTS-HD", "FLAC", "PCM" -> 4
-        "Atmos", "DDP", "DTS", "Opus" -> 3
-        "AC3", "AAC", "Vorbis" -> 2
-        "MP3" -> 1
-        else -> 0
-    }
-
-    private fun best(tracks: List<TrackItem>): TrackItem? = tracks.maxWithOrNull(
-        compareBy<TrackItem> { quality(it) }
-            .thenBy { it.channels }
-            .thenBy { it.bitrateBps }
-            .thenBy { it.isDefault }
-            .thenBy { it.selected }
-    )
+    private fun best(tracks: List<TrackItem>, output: AudioOutputProfile): TrackItem? =
+        AudioQualityRanking.best(tracks, output)
 
     // Stable fingerprint: no engine-specific ID or track index; separator is stripped from labels.
     private const val SEP = '\u241f'
     private fun safe(value: String) = value.map { if (it == SEP || it.code < 32) ' ' else it }.joinToString("")
     private fun label(track: TrackItem) = safe(normalized(track.rawLabel))
-    fun remember(track: TrackItem): String =
+    private fun legacyMemory(track: TrackItem): String =
         listOf(language(track), label(track), codec(track), track.channels.toString()).map(::safe).joinToString(SEP.toString())
 
-    fun matchRemembered(tracks: List<TrackItem>, memory: String): TrackItem? {
+    fun remember(track: TrackItem): String =
+        legacyMemory(track) + SEP + AudioQualityRanking.describe(track).identity
+
+    fun matchRemembered(tracks: List<TrackItem>, memory: String,
+                        output: AudioOutputProfile = AudioOutputProfile()): TrackItem? {
         val parts = memory.split(SEP)
-        if (parts.size != 4) return null
+        if (parts.size !in 4..5) return null
         val candidates = tracks.filter { it.kind == TrackKind.AUDIO && it.supported }
-        return candidates.firstOrNull { remember(it) == memory }
-            ?: best(candidates.filter { !auxiliary(it) && parts[0].isNotBlank() && language(it) == parts[0] })
+        candidates.firstOrNull {
+            if (parts.size == 4) legacyMemory(it) == memory else remember(it) == memory
+        }?.let { return it }
+        if (parts.size == 5) {
+            // Profile availability and codec spelling may change across engines.
+            val sameIdentity = candidates.filter {
+                language(it) == parts[0] && label(it) == parts[1] &&
+                    it.channels.toString() == parts[3] &&
+                    AudioQualityRanking.describe(it).identity == parts[4]
+            }
+            sameIdentity.singleOrNull()?.let { return it }
+            if (parts[1].isNotBlank()) {
+                candidates.filter {
+                    language(it) == parts[0] && label(it) == parts[1] &&
+                        it.channels.toString() == parts[3] && legacyMemory(it) == parts.take(4).joinToString(SEP.toString())
+                }.singleOrNull()?.let { return it }
+            }
+        }
+        return best(candidates.filter { !auxiliary(it) && parts[0].isNotBlank() && language(it) == parts[0] }, output)
     }
 
     fun choose(tracks: List<TrackItem>, memory: String, scopedLanguage: String, global: String,
-               stereoOutput: Boolean = false): TrackItem? {
+               stereoOutput: Boolean = false,
+               output: AudioOutputProfile = AudioOutputProfile()): TrackItem? {
         val playable = tracks.filter { it.kind == TrackKind.AUDIO && it.supported }
         if (playable.isEmpty()) return null
-        matchRemembered(playable, memory)?.let { return it }
+        val effectiveOutput = if (stereoOutput) output.copy(maxChannels = 2) else output
+        matchRemembered(playable, memory, effectiveOutput)?.let { return it }
         val normal = playable.filterNot(::auxiliary).ifEmpty { playable }
-        fun forOutput(candidates: List<TrackItem>): TrackItem? {
-            if (stereoOutput) best(candidates.filter { it.channels == 2 })?.let { return it }
-            return best(candidates)
-        }
+        fun forOutput(candidates: List<TrackItem>): TrackItem? = best(candidates, effectiveOutput)
         fun preferred(keyword: String): TrackItem? {
             if (keyword.isBlank() || keyword == ORIGINAL) return null
             return forOutput(normal.filter { language(it) == canonical(keyword) })

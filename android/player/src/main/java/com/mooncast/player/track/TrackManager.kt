@@ -184,7 +184,18 @@ class TrackManager {
             selected = selected,
             supported = supported,
             isDefault = format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
-            isAuxiliary = format.roleFlags and (C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO) != 0
+            isAuxiliary = format.roleFlags and (C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO) != 0,
+            audioMimeType = if (kind == TrackKind.AUDIO) mime else "",
+            codecProfile = if (kind == TrackKind.AUDIO) codec else "",
+            sampleRateHz = if (kind == TrackKind.AUDIO) format.sampleRate.coerceAtLeast(0) else 0,
+            // pcmEncoding describes raw PCM only, not the original bit depth of a compressed track.
+            bitDepth = if (kind == TrackKind.AUDIO && mime == "audio/raw") when (format.pcmEncoding) {
+                C.ENCODING_PCM_8BIT -> 8
+                C.ENCODING_PCM_16BIT -> 16
+                C.ENCODING_PCM_24BIT -> 24
+                C.ENCODING_PCM_32BIT -> 32
+                else -> 0
+            } else 0
         )
     }
 
