@@ -345,6 +345,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
             val tv = TvVodController(this, hudContainer)
             hud = tv
             tvHud = tv
+            refreshSkipMarks()
         } else {
             hud = MobileVodController(this, hudContainer)
         }
@@ -913,6 +914,7 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
         introChecked = false
         outroChecked = false
+        if (BuildConfig.IS_TV) refreshSkipMarks()
         uiHandler.removeCallbacks(skipTick)
         resetDanmakuEpisode(launchArgs.title.ifBlank { currentTitle },
             ep?.fileName?.takeIf { it.isNotBlank() }
@@ -1944,37 +1946,53 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
 
     private fun tvNotice(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
-    private fun showSkipMarks() {
-        val player = engine ?: return
-        val duration = player.getDurationMs()
-        val pos = player.getCurrentPositionMs()
-        val generation = episodeLoadGen
-        if (seriesKey.isBlank() || duration <= 0L) {
-            tvNotice("请等待正片开始播放")
-            return
+    private fun refreshSkipMarks() {
+        if (!BuildConfig.IS_TV || !::launchArgs.isInitialized || seriesKey.isBlank()) return
+        introMs = seriesPrefs.getLong("intro:$seriesKey", 0L).coerceAtLeast(0L)
+        outroMs = seriesPrefs.getLong("outro:$seriesKey", 0L).coerceAtLeast(0L)
+        tvHud?.setSkipMarks(introMs, outroMs)
+    }
+
+    private fun updateSkipMark(intro: Boolean, clear: Boolean) {
+        if (!BuildConfig.IS_TV || seriesKey.isBlank()) return
+        val name = if (intro) "片头" else "片尾"
+        val key = if (intro) "intro:$seriesKey" else "outro:$seriesKey"
+        val value: Long
+        if (clear) {
+            value = 0L
+        } else {
+            val player = engine
+            val duration = player?.getDurationMs() ?: 0L
+            if (player == null || duration <= 0L || !episodeStreamStarted ||
+                episodeLoadJob?.isActive == true || streamLoadJob?.isActive == true) {
+                tvNotice("请等待正片开始播放")
+                return
+            }
+            val pos = player.getCurrentPositionMs().coerceIn(0L, duration)
+            value = (if (intro) pos else duration - pos) / 1000L * 1000L
+            val other = seriesPrefs.getLong(if (intro) "outro:$seriesKey" else "intro:$seriesKey", 0L)
+                .coerceAtLeast(0L)
+            if (value <= 0L) {
+                tvNotice("请定位到${if (intro) "片头结束" else "片尾开始"}的位置")
+                return
+            }
+            if (value >= duration / 2 || other >= duration / 2 - value) {
+                tvNotice("片头片尾合计须少于全片的一半")
+                return
+            }
         }
-        val intro = seriesPrefs.getLong("intro:$seriesKey", 0L)
-        val outro = seriesPrefs.getLong("outro:$seriesKey", 0L)
-        MaterialAlertDialogBuilder(this)
-            .setTitle("本剧自动跳过 · 片头 ${intro / 1000} 秒 · 片尾 ${outro / 1000} 秒")
-            .setItems(arrayOf("片头结束于 ${pos / 1000} 秒", "片尾剩余 ${(duration - pos) / 1000} 秒时播下一集", "清除本剧标记")) { _, index ->
-                if (generation != episodeLoadGen) return@setItems
-                val start = when (index) { 0 -> pos; 1 -> intro; else -> 0L }
-                val end = when (index) { 0 -> outro; 1 -> duration - pos; else -> 0L }
-                if (start < 0 || end < 0 || start + end >= duration / 2) {
-                    tvNotice("片头片尾合计须少于全片的一半")
-                    return@setItems
-                }
-                seriesPrefs.edit().putLong("intro:$seriesKey", start).putLong("outro:$seriesKey", end).apply()
-                introChecked = true
-                outroChecked = true
-                scheduleSkip()
-                tvNotice(if (index == 2) "已清除标记" else "已保存，下次播放生效")
-            }.show()
+        seriesPrefs.edit().putLong(key, value).apply()
+        // Setting a marker must not jump the episode that the user is marking.
+        // Leave the other marker's current-episode state untouched.
+        if (intro) introChecked = true else outroChecked = true
+        refreshSkipMarks()
+        scheduleSkip()
+        tvNotice(if (clear) "已解除$name" else "已设置$name ${value / 1000} 秒，下次播放生效")
     }
 
     override fun onDanmakuSettings() = showDanmakuSettings()
-    override fun onSkipSettings() = showSkipMarks()
+    override fun onIntroMark(clear: Boolean) = updateSkipMark(intro = true, clear = clear)
+    override fun onOutroMark(clear: Boolean) = updateSkipMark(intro = false, clear = clear)
     override fun onDanmakuSource() = chooseSource()
 
     override fun onDanmakuOffset() {

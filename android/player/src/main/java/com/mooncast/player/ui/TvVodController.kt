@@ -39,7 +39,8 @@ class TvVodController(
         .let { overlay.findViewById(R.id.tv_root) }
 
     private val btnSettings: TextView = root.findViewById(R.id.player_settings)
-    private val btnSkipSettings: TextView = root.findViewById(R.id.btn_skip_settings)
+    private val btnIntro: TextView = root.findViewById(R.id.btn_intro)
+    private val btnOutro: TextView = root.findViewById(R.id.btn_outro)
     private val btnQuality: TextView = root.findViewById(R.id.btn_quality)
     private val btnSubtitle: TextView = root.findViewById(R.id.btn_subtitle)
     private val btnDanmaku: TextView? = root.findViewById(R.id.btn_danmaku)
@@ -50,7 +51,14 @@ class TvVodController(
 
     override val tvControls: Boolean get() = true
     private var lastPrimary: View? = null
-    private var danmakuDownAt: Long? = null
+    private var longActionView: View? = null
+    private var longActionDownAt = 0L
+    private var longActionKey = KeyEvent.KEYCODE_UNKNOWN
+
+    private fun cancelLongAction() {
+        longActionView = null
+        longActionKey = KeyEvent.KEYCODE_UNKNOWN
+    }
     var onSeekCommitted: (() -> Unit)? = null
     private val seekTarget = TvSeekTarget()
     private var pendingKey = KeyEvent.KEYCODE_UNKNOWN
@@ -62,7 +70,7 @@ class TvVodController(
     private var controlBottomInset: Int = -1
 
     private val primaryViews: List<View> by lazy {
-        listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnSkipSettings, btnQuality, btnSpeed,
+        listOfNotNull(btnPrev, btnPlay, btnNext, btnEpisode, btnIntro, btnOutro, btnQuality, btnSpeed,
             btnSubtitle, btnAudio, btnDanmaku, btnSettings)
     }
     init {
@@ -92,6 +100,7 @@ class TvVodController(
     /** 记录操作条焦点，焦点在操作条上时不抢遥控器方向键与确认键。 */
     private fun bindActionFocus() {
         val listener = View.OnFocusChangeListener { view, focused ->
+            if (!focused && longActionView === view) cancelLongAction()
             if (focused && view in primaryViews) lastPrimary = view
             actionFocused = focused || primaryViews.any { it.isFocused }
             if (focused && !hudVisible) setHudVisible(true)
@@ -146,18 +155,26 @@ class TvVodController(
             return false
         }
         val confirm = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
-        if (!confirm && event.action == KeyEvent.ACTION_DOWN) danmakuDownAt = null
-        if (confirm && btnDanmaku?.isFocused == true && hudVisible) {
-            if (event.action == KeyEvent.ACTION_DOWN) {
-                if (event.repeatCount == 0) danmakuDownAt = event.eventTime
-            } else {
-                val start = danmakuDownAt
-                danmakuDownAt = null
-                if (!event.isCanceled && start != null) {
-                    if (event.eventTime - start >= android.view.ViewConfiguration.getLongPressTimeout()) {
-                        btnDanmaku.performLongClick()
-                    } else btnDanmaku.performClick()
-                }
+        if (!confirm && event.action == KeyEvent.ACTION_DOWN) cancelLongAction()
+        // Long-press actions commit on key-up, never perform the short action first.
+        // This also works on remotes that do not deliver KEY_LONG_PRESS.
+        val longButton = if (hudVisible) listOfNotNull(btnIntro, btnOutro, btnDanmaku)
+            .firstOrNull { it.isFocused && it.isEnabled } else null
+        if (confirm && event.action == KeyEvent.ACTION_UP && longActionKey == event.keyCode) {
+            val target = longActionView
+            val held = event.eventTime - longActionDownAt
+            cancelLongAction()
+            if (!event.isCanceled && target != null && target === longButton) {
+                if (held >= android.view.ViewConfiguration.getLongPressTimeout()) target.performLongClick()
+                else target.performClick()
+            }
+            return true
+        }
+        if (confirm && longButton != null) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                longActionView = longButton
+                longActionDownAt = event.eventTime
+                longActionKey = event.keyCode
             }
             return true
         }
@@ -301,7 +318,7 @@ class TvVodController(
     }
 
     fun cancelKeySeek() {
-        danmakuDownAt = null
+        cancelLongAction()
         finishKeySeek(false)
         handler.removeCallbacks(hideGesture)
         hideGesture.run()
@@ -320,7 +337,16 @@ class TvVodController(
         btnNext?.setOnClickListener { callbacks?.onNext() }
         btnSpeed?.setOnClickListener { showSpeedPicker() }
         btnSettings.setOnClickListener { showPlayerSettings() }
-        btnSkipSettings.setOnClickListener { callbacks?.onSkipSettings() }
+        btnIntro.setOnClickListener { callbacks?.onIntroMark(false) }
+        btnIntro.setOnLongClickListener {
+            callbacks?.onIntroMark(true)
+            true
+        }
+        btnOutro.setOnClickListener { callbacks?.onOutroMark(false) }
+        btnOutro.setOnLongClickListener {
+            callbacks?.onOutroMark(true)
+            true
+        }
         btnQuality.setOnClickListener { callbacks?.onQuality() }
         btnSubtitle.setOnClickListener { showTracks(TrackKind.TEXT) }
         btnDanmaku?.setOnClickListener { callbacks?.onDanmakuToggle() }
@@ -330,6 +356,16 @@ class TvVodController(
         }
         btnAudio.setOnClickListener { showTracks(TrackKind.AUDIO) }
         btnEpisode.setOnClickListener { callbacks?.onEpisode() }
+    }
+
+    fun setSkipMarks(introMs: Long, outroMs: Long) {
+        fun update(button: TextView, name: String, value: Long) {
+            button.text = if (value > 0L) "$name ${formatTime(value)}" else name
+            button.contentDescription = if (value > 0L) "${button.text}，短按重设，长按解除"
+                else "$name，短按设置"
+        }
+        update(btnIntro, "片头", introMs)
+        update(btnOutro, "片尾", outroMs)
     }
 
     override fun setDanmakuLabel(on: Boolean) {

@@ -51,7 +51,8 @@ abstract class BasePlayerController(
         fun onSubtitleSearch() {}
         fun onDanmakuToggle() {}
         fun onDanmakuSettings() {}
-        fun onSkipSettings() {}
+        fun onIntroMark(clear: Boolean) {}
+        fun onOutroMark(clear: Boolean) {}
         fun onDanmakuSource() {}
         fun onDanmakuOffset() {}
         fun onAudioDelay() {}
