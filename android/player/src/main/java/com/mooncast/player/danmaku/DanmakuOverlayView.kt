@@ -66,7 +66,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var timelineResets = 0L
     private var staleDrops = 0L
     private var lastResetReason = "-"
-    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    // 1:1 位图贴图不需要双线性过滤，省掉每帧上百次采样开销。
+    private val bitmapPaint = Paint()
     private val bitmaps = DanmakuBitmapQueue<TextBitmap> { it.bitmap.allocationByteCount }
     private val mainHandler = Handler(Looper.getMainLooper())
     private var rasterizer: Rasterizer? = null
