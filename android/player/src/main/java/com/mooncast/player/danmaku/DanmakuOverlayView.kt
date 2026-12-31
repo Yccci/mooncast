@@ -87,7 +87,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
     }
 
-    private var targetFps = 60
+    private val targetFps = 60
     private val pacer = FramePacer()
     private var framePending = false
     private var sampleStart = 0L
@@ -111,14 +111,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
         lastFrameNs = 0L
         sampleStart = 0L
         measuredFps = 0
-    }
-
-    fun setFrameRate(fps: Int) {
-        val rate = if (fps == 30) 30 else 60
-        if (targetFps == rate) return
-        targetFps = rate
-        stopAnimation()
-        invalidate()
     }
 
     override fun onDetachedFromWindow() {

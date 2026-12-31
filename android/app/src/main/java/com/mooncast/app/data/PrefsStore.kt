@@ -178,10 +178,6 @@ class PrefsStore(context: Context) {
         get() = plainPrefs.getBoolean(KEY_DANMAKU_ENABLED, true)
         set(value) = plainPrefs.edit().putBoolean(KEY_DANMAKU_ENABLED, value).apply()
 
-    var tvDanmakuFps: Int
-        get() = if (plainPrefs.getInt("tv_danmaku_fps", 60) == 30) 30 else 60
-        set(value) = plainPrefs.edit().putInt("tv_danmaku_fps", value).apply()
-
     var danmakuDensity: Int
         get() = plainPrefs.getInt(KEY_DANMAKU_DENSITY, 1).coerceIn(0, 4)
         set(value) = plainPrefs.edit().putInt(KEY_DANMAKU_DENSITY, value.coerceIn(0, 4)).apply()

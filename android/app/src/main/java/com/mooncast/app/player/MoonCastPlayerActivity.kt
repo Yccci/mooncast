@@ -2084,7 +2084,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private fun applyDanmakuOverlayPrefs() {
         syncDanmakuTick()
         danmakuOverlay?.setOverlayEnabled(prefs.danmakuEnabled)
-        if (BuildConfig.IS_TV) danmakuOverlay?.setFrameRate(prefs.tvDanmakuFps)
         danmakuOverlay?.setStyle(
             prefs.danmakuFontScale,
             prefs.danmakuArea,
@@ -2124,27 +2123,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
-        if (BuildConfig.IS_TV) {
-            val rates = android.widget.RadioGroup(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (fps in listOf(60, 30)) {
-                rates.addView(android.widget.RadioButton(this).apply {
-                    id = android.view.View.generateViewId()
-                    text = getString(com.mooncast.player.R.string.player_danmaku_fps, fps)
-                    textSize = bodySize
-                    minHeight = dp(48)
-                    buttonTintList = tint
-                    setTextColor(ink)
-                    isChecked = prefs.tvDanmakuFps == fps
-                    setOnCheckedChangeListener { _, checked ->
-                        if (checked) {
-                            prefs.tvDanmakuFps = fps
-                            danmakuOverlay?.setFrameRate(fps)
-                        }
-                    }
-                })
-            }
-            root.addView(rates)
-        }
         val sliderLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
