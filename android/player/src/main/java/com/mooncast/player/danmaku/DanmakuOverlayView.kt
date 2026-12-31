@@ -14,6 +14,9 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import android.os.SystemClock
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
 
 private val spaces = Regex("\\s+")
 
@@ -64,9 +67,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var staleDrops = 0L
     private var lastResetReason = "-"
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val textBounds = Rect()
-    private var openingBitmap: TextBitmap? = null
-    private var openingBitmapTried = false
+    private val bitmaps = DanmakuBitmapQueue<TextBitmap> { it.bitmap.allocationByteCount }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var rasterizer: Rasterizer? = null
+    private var inFlight: DanmakuBitmapQueue.Entry<TextBitmap>? = null
+    private var bitmapMode = false
     private var paused = true
     private var buffering = false
     private val lanes = ScrollLanes()
@@ -118,8 +123,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         lastFrameNs = 0L
         stopAnimation()
         clearLive()
-        openingBitmap = null
-        openingBitmapTried = false
+        releaseRasterizer()
         super.onDetachedFromWindow()
     }
 
@@ -163,47 +167,118 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val baseSpeed: Float,
         var expiresAt: Long,
         val row: Int,
-        var cached: CachedText? = null,
-        var bitmap: TextBitmap? = null,
-        var bitmapTried: Boolean = false
+        val index: Int,
+        var image: DanmakuBitmapQueue.Entry<TextBitmap>? = null,
+        var cached: CachedText? = null
     )
 
     private data class TextBitmap(val bitmap: Bitmap, val left: Int, val top: Int)
 
-    // Retain only live text, with an allocation budget. Never recycle a bitmap that
-    // may still be referenced by a submitted hardware frame; let Android release it.
-    private fun clearLive() { live.clear() }
+    private fun cancelBitmaps() {
+        rasterizer?.handler?.removeCallbacksAndMessages(null)
+        inFlight = null
+        // Submitted hardware frames may still hold bitmap references. Never recycle them here.
+        bitmaps.clear()
+    }
+
+    private fun clearLive() {
+        live.clear()
+        cancelBitmaps()
+    }
 
     private fun clearTextCaches() {
         for (item in live) {
             item.cached = null
-            item.bitmap = null
-            item.bitmapTried = false
+            item.image = null
         }
-        openingBitmap = null
-        openingBitmapTried = false
+        cancelBitmaps()
     }
 
-    private fun buildTextBitmap(text: String, color: Int, opacity: Int, baseline: Float): TextBitmap? {
-        textPaint.color = color
-        textPaint.alpha = opacity
+    private fun prefetch() {
+        if (!bitmapMode || !isAttachedToWindow || !overlayEnabled || paused || buffering ||
+            resetPending || awaitingSeek() || bitmaps.full) return
+        val comment = comments.getOrNull(cursor) ?: return
+        // Moving items start offscreen. Wait until a lane is assigned instead of
+        // rasterizing the backlog that the rate limiter will eventually discard.
+        if (!shouldPrefetchBitmap(comment.mode, comment.time - playbackTime,
+                live.size, densityMax[style.density])) return
+        if (comment.text.isBlank() || comment.duplicateKey in recent) return
+        bitmaps.request(cursor, comment.text, rgb(comment.color), false)
+        pumpBitmaps()
+    }
+
+    private fun releaseRasterizer() {
+        rasterizer?.thread?.quit()
+        rasterizer = null
+    }
+
+    // Each worker owns its paints and scratch storage, even across detach/reattach.
+    private class Rasterizer {
+        val thread = HandlerThread("DanmakuBitmap").apply { start() }
+        val handler = Handler(thread.looper)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFakeBoldText = true }
+        val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            isFakeBoldText = true
+            style = Paint.Style.STROKE
+            color = Color.BLACK
+        }
+        val bounds = Rect()
+        val target = Canvas()
+    }
+
+    // One outstanding allocation per view. Only the UI thread owns the queue.
+    private fun pumpBitmaps() {
+        if (inFlight != null || !isAttachedToWindow) return
+        val entry = bitmaps.next() ?: return
+        val worker = rasterizer ?: Rasterizer().also { rasterizer = it }
+        val budget = bitmaps.available
+        val baseline = rowH()
+        val size = textPaint.textSize
+        val stroke = strokePaint.strokeWidth
+        val strokeAlpha = strokePaint.alpha
+        val opacity = if (entry.index == -1) 255 else (style.opacity * 255f).toInt().coerceIn(50, 255)
+        inFlight = entry
+        worker.handler.post {
+            worker.fill.textSize = size
+            worker.fill.color = entry.color
+            worker.fill.alpha = opacity
+            worker.outline.textSize = size
+            worker.outline.strokeWidth = stroke
+            worker.outline.alpha = strokeAlpha
+            val width = entry.measuredWidth ?: worker.fill.measureText(entry.text)
+            val result = worker.buildTextBitmap(entry.text, baseline, width, budget)
+            mainHandler.post deliver@{
+                if (inFlight !== entry) return@deliver
+                inFlight = null
+                bitmaps.complete(entry, result, width)
+                if (result != null && entry.visible && !framePending && bitmaps[entry.index] === entry) invalidate()
+                pumpBitmaps()
+            }
+        }
+    }
+
+    private fun Rasterizer.buildTextBitmap(
+        text: String, baseline: Float, width: Float, budget: Int
+    ): TextBitmap? {
+        val textBounds = bounds
+        val textPaint = fill
+        val strokePaint = outline
         textPaint.getTextBounds(text, 0, text.length, textBounds)
         val pad = ceil(strokePaint.strokeWidth / 2f + 2f).toInt()
         val left = min(0, textBounds.left) - pad
-        val top = floor(baseline + min(textPaint.ascent(), textBounds.top.toFloat())).toInt() - pad
-        val right = ceil(max(textPaint.measureText(text), textBounds.right.toFloat())).toInt() + pad
-        val bottom = ceil(baseline + max(textPaint.descent(), textBounds.bottom.toFloat())).toInt() + pad
+        // Keep the ink and stroke padding, without uploading empty font line spacing.
+        val top = floor(baseline + textBounds.top).toInt() - pad
+        val right = ceil(max(width, textBounds.right.toFloat())).toInt() + pad
+        val bottom = ceil(baseline + textBounds.bottom).toInt() + pad
         val w = right - left
         val h = bottom - top
         if (w !in 1..4096 || h !in 1..512) return null
         val bytes = w.toLong() * h * 4
-        val used = live.sumOf { it.bitmap?.bitmap?.allocationByteCount?.toLong() ?: 0L } +
-            (openingBitmap?.bitmap?.allocationByteCount?.toLong() ?: 0L)
-        if (bytes > 1024L * 1024 || used + bytes > 8L * 1024 * 1024) return null
+        if (bytes > 1024L * 1024 || bytes > budget) return null
         return try {
             val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             bitmap.density = Bitmap.DENSITY_NONE
-            val target = Canvas(bitmap)
+            target.setBitmap(bitmap)
             target.drawText(text, -left.toFloat(), baseline - top, strokePaint)
             target.drawText(text, -left.toFloat(), baseline - top, textPaint)
             TextBitmap(bitmap, left, top)
@@ -211,6 +286,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
             null
         } catch (_: IllegalArgumentException) {
             null
+        } finally {
+            target.setBitmap(null)
         }
     }
 
@@ -221,7 +298,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     private fun drawComment(canvas: Canvas, item: Live, baseline: Float, opacity: Int) {
-        if (android.os.Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated) {
+        if (android.os.Build.VERSION.SDK_INT >= 29 && !bitmapMode) {
             val node = (item.cached ?: CachedText().also { item.cached = it }).node
             if (!node.hasDisplayList()) {
                 node.setPosition(0, 0, item.width.toInt() + 1, baseline.toInt() + 1)
@@ -239,11 +316,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
             node.translationY = item.y
             canvas.drawRenderNode(node)
         } else {
-            if (!item.bitmapTried) {
-                item.bitmapTried = true
-                item.bitmap = buildTextBitmap(item.text, item.color or Color.BLACK, opacity, baseline)
+            var image = item.image
+            if (image == null) {
+                image = bitmaps.request(item.index, item.text, item.color, true, item.width - 8f)
+                item.image = image
+                if (item.x >= width + 8f) return
             }
-            val cached = item.bitmap
+            val cached = image.value
             if (cached != null) {
                 canvas.drawBitmap(cached.bitmap, item.x + cached.left, item.y + cached.top, bitmapPaint)
             } else {
@@ -284,8 +363,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     /** Not part of the timed comment list, so seeks never replay the announcement. */
     fun showOpeningNotice(message: String) {
         openingText = message
-        openingBitmap = null
-        openingBitmapTried = false
+        bitmaps.remove(-1)
         openingX = Float.NaN
         openingWidth = 0f
         invalidate()
@@ -293,8 +371,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     fun clearOpeningNotice() {
         openingText = null
-        openingBitmap = null
-        openingBitmapTried = false
+        bitmaps.remove(-1)
         openingX = Float.NaN
         openingWidth = 0f
         invalidate()
@@ -339,6 +416,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val due = !paused && !buffering && !awaitingSeek() &&
             cursor < comments.size && comments[cursor].time <= playbackTime
         if (isPaused) stopAnimation()
+        prefetch()
         if (changed || resetPending || (!framePending && (due || (!paused && now >= nextExpiry)))) invalidate()
     }
 
@@ -351,6 +429,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             clearLive()
             stopAnimation()
             clearOpeningNotice()
+            releaseRasterizer()
         }
         invalidate()
     }
@@ -411,6 +490,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (!overlayEnabled || (comments.isEmpty() && openingText == null) || width <= 0 || height <= 0) return
         val nowNs = System.nanoTime()
+        bitmapMode = android.os.Build.VERSION.SDK_INT < 29 || !canvas.isHardwareAccelerated
+        val oldCursor = cursor
         val dt = if (lastFrameNs == 0L) 0f else min(0.10f, (nowNs - lastFrameNs) / 1_000_000_000f)
         lastFrameNs = nowNs
         if (resetPending) resetAt(playbackTime)
@@ -428,10 +509,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
             var index = live.lastIndex
             while (index >= 0) {
                 val item = live[index]
-                if (scroll(item.mode)) {
+                val expired = if (scroll(item.mode)) {
                     item.x -= item.baseSpeed * style.speed * dt
-                    if (item.x + item.width < -8f) live.removeAt(index)
-                } else if (nowMs >= item.expiresAt) live.removeAt(index)
+                    item.x + item.width < -8f
+                } else nowMs >= item.expiresAt
+                if (expired) {
+                    bitmaps.remove(item.index)
+                    live.removeAt(index)
+                }
                 index--
             }
             // Let the notice enter first; other lanes can then carry normal comments.
@@ -453,13 +538,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         openingText?.let { message ->
             if (!openingX.isNaN()) {
                 val color = Color.rgb(255, 221, 112)
-                if (android.os.Build.VERSION.SDK_INT < 29 || !canvas.isHardwareAccelerated) {
-                    if (!openingBitmapTried) {
-                        openingBitmapTried = true
-                        openingBitmap = buildTextBitmap(message, color, 255, rowH)
-                    }
-                }
-                val cached = openingBitmap
+                val cached = if (bitmapMode) bitmaps.request(-1, message, color, true).value else null
                 if (cached != null) {
                     canvas.drawBitmap(cached.bitmap, openingX + cached.left, 8f + cached.top, bitmapPaint)
                 } else {
@@ -469,6 +548,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
                     canvas.drawText(message, openingX, 8f + rowH, textPaint)
                 }
             }
+        }
+        if (bitmapMode) {
+            if (oldCursor != cursor) bitmaps.discardSkipped(cursor)
+            if (bitmaps.hasPending) pumpBitmaps()
+            if (oldCursor != cursor || renderCount == 0L) prefetch()
         }
         scheduleExpiry(if (paused || moving) Long.MAX_VALUE else nextExpiry)
         if (!paused && moving) {
@@ -497,10 +581,11 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     private fun spawn(nowMs: Long) {
         if (cursor >= comments.size || comments[cursor].time > playbackTime) return
+        val cap = densityMax[style.density]
+        if (nowMs < nextSpawnMs || live.size >= cap) return
         val rowH = rowH()
         val rows = max(0, ((height * style.area - 8f) / rowH).toInt())
         val allRows = max(0, ((height - 16f) / rowH).toInt())
-        val cap = densityMax[style.density]
         val rate = densityRate[style.density]
         // Smooth pacing: both the per-second rate and the live cap constrain the interval.
         // The cursor is also a bounded-time pending queue; never replay a large backlog.
@@ -510,14 +595,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val previousCursor = cursor
         // Binary search keeps a large clock gap from causing a long main-thread scan.
         var lo = cursor
-        var hi = comments.size
+        var hi = if (comments[cursor].time < oldest) comments.size else cursor
         while (lo < hi) {
             val mid = (lo + hi) ushr 1
             if (comments[mid].time < oldest) lo = mid + 1 else hi = mid
         }
         cursor = lo
         staleDrops += (cursor - previousCursor).toLong()
-        if (nowMs < nextSpawnMs || live.size >= cap) return
         recent.entries.removeAll { it.value < playbackTime - 3.0 }
         var attempts = 0
         while (cursor < comments.size && comments[cursor].time <= playbackTime && attempts++ < 64) {
@@ -550,13 +634,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
             val targetY = y ?: return
             if (lastMeasured != c.text) {
                 lastMeasured = c.text
-                measuredWidth = textPaint.measureText(c.text) + 8f
+                measuredWidth = (bitmaps[cursor]?.width ?: textPaint.measureText(c.text)) + 8f
             }
             val textW = measuredWidth
             cursor++
             live.add(Live(c.text, rgb(c.color), c.mode,
                 if (scroll(c.mode)) width + 8f else (width - textW) / 2f,
-                targetY, textW, speed, nowMs + 4200L, scrollRow))
+                targetY, textW, speed, nowMs + 4200L, scrollRow, cursor - 1))
             nextSpawnMs = nowMs + intervalMs
             recent[key] = playbackTime
             return
