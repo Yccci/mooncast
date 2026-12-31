@@ -220,6 +220,7 @@ class MobileVodController(
 
                 override fun onSeekConfirm(targetMs: Long) {
                     player.seekTo(targetMs)
+                    callbacks?.onSeekCommitted(targetMs)
                     gestureCapsule.isVisible = false
                 }
 

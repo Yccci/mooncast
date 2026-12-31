@@ -59,7 +59,6 @@ class TvVodController(
         longActionView = null
         longActionKey = KeyEvent.KEYCODE_UNKNOWN
     }
-    var onSeekCommitted: (() -> Unit)? = null
     private val seekTarget = TvSeekTarget()
     private var pendingKey = KeyEvent.KEYCODE_UNKNOWN
     private val commitSeek = Runnable { finishKeySeek(true) }
@@ -310,8 +309,10 @@ class TvVodController(
         seeking = false
         invalidateProgressTime()
         if (target != null) {
-            engine?.seekTo(target)
-            onSeekCommitted?.invoke()
+            engine?.let {
+                it.seekTo(target)
+                callbacks?.onSeekCommitted(target)
+            }
         }
         if (commit) handler.postDelayed(hideGesture, 400L) else hideGesture.run()
         scheduleHide()
@@ -325,7 +326,6 @@ class TvVodController(
     }
 
     override fun release() {
-        onSeekCommitted = null
         cancelKeySeek()
         controlBottom?.animate()?.cancel()
         super.release()

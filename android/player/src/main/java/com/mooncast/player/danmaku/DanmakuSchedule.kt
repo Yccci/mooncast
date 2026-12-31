@@ -81,3 +81,69 @@ internal class FramePacer {
         return true
     }
 }
+
+/** The sparsest setting needs a slightly longer pending window, not a higher live cap. */
+internal fun pendingWindowSec(density: Int): Double = if (density == 0) 3.0 else 1.5
+
+internal data class ClockSample(val positionSec: Double, val reason: String? = null)
+
+/**
+ * Compare media progress with elapsed monotonic time. Normal scheduling delays and
+ * small clock corrections must not clear live comments. Explicit seeks wait for the
+ * engine to report its target instead of accepting a stale pre-seek position.
+ */
+internal class DanmakuPlaybackClock {
+    private var initialized = false
+    private var position = 0.0
+    private var lastMs = 0L
+    private var moving = false
+    private var lastSpeed = 1f
+    private var target: Double? = null
+    private var seekAt = 0L
+
+    fun reset() {
+        initialized = false
+        target = null
+    }
+
+    fun awaitingSeek() = target != null
+
+    fun seek(targetSec: Double, nowMs: Long) {
+        target = targetSec.coerceAtLeast(0.0)
+        seekAt = nowMs
+    }
+
+    fun sample(rawSec: Double, nowMs: Long, playing: Boolean, speed: Float): ClockSample {
+        if (!rawSec.isFinite() || rawSec < 0.0) return ClockSample(position)
+        val pending = target
+        if (pending != null) {
+            val age = (nowMs - seekAt).coerceAtLeast(0L)
+            // A short forward seek can legitimately report a slightly later position.
+            val tolerance = 0.35 + if (playing) age / 1000.0 * speed.coerceAtLeast(0.25f) else 0.0
+            if (abs(rawSec - pending) > tolerance && age < 2000L) return ClockSample(position)
+            target = null
+            return accept(rawSec, nowMs, playing, speed, if (age >= 2000L) "seek-timeout" else "seek")
+        }
+        if (!initialized) return accept(rawSec, nowMs, playing, speed)
+        val elapsed = (nowMs - lastMs).coerceAtLeast(0L) / 1000.0
+        val allowed = if (moving || playing) elapsed * maxOf(lastSpeed, speed, 0.25f) else 0.0
+        val delta = rawSec - position
+        val reason = when {
+            delta < -0.75 -> "backward-discontinuity"
+            delta > allowed + 1.5 -> "forward-discontinuity"
+            else -> null
+        }
+        return accept(if (reason == null) maxOf(position, rawSec) else rawSec,
+            nowMs, playing, speed, reason)
+    }
+
+    private fun accept(value: Double, nowMs: Long, playing: Boolean, speed: Float,
+                       reason: String? = null): ClockSample {
+        initialized = true
+        position = value
+        lastMs = nowMs
+        moving = playing
+        lastSpeed = speed
+        return ClockSample(position, reason)
+    }
+}

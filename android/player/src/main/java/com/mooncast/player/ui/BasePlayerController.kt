@@ -59,6 +59,7 @@ abstract class BasePlayerController(
         fun tvDiagnostics(): List<String> = emptyList()
         fun onPrev() {}
         fun onNext() {}
+        fun onSeekCommitted(targetMs: Long) {}
     }
 
     protected val handler = Handler(Looper.getMainLooper())
@@ -474,7 +475,11 @@ abstract class BasePlayerController(
         seeking = false
         lastPositionSecond = -1L
         val duration = engine?.getDurationMs() ?: 0L
-        engine?.seekTo(duration * progress / 1000L)
+        val target = duration * progress / 1000L
+        engine?.let {
+            it.seekTo(target)
+            callbacks?.onSeekCommitted(target)
+        }
         scheduleHide()
     }
 

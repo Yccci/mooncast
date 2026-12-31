@@ -1,7 +1,9 @@
 package com.mooncast.player.danmaku
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.Color
 import android.graphics.Paint
 import android.util.AttributeSet
@@ -9,6 +11,8 @@ import android.view.View
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import android.os.SystemClock
 
 private val spaces = Regex("\\s+")
@@ -55,6 +59,14 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var comments: List<DanmakuComment> = emptyList()
     private var cursor = 0
     private var playbackTime = 0.0
+    private val playbackClock = DanmakuPlaybackClock()
+    private var timelineResets = 0L
+    private var staleDrops = 0L
+    private var lastResetReason = "-"
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val textBounds = Rect()
+    private var openingBitmap: TextBitmap? = null
+    private var openingBitmapTried = false
     private var paused = true
     private var buffering = false
     private val lanes = ScrollLanes()
@@ -96,6 +108,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (framePending) android.view.Choreographer.getInstance().removeFrameCallback(animation)
         framePending = false
         pacer.reset()
+        lastFrameNs = 0L
         sampleStart = 0L
         measuredFps = 0
     }
@@ -112,6 +125,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
         scheduleExpiry(Long.MAX_VALUE)
         lastFrameNs = 0L
         stopAnimation()
+        clearLive()
+        openingBitmap = null
+        openingBitmapTried = false
         super.onDetachedFromWindow()
     }
 
@@ -123,7 +139,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     fun diagnostics(): String {
         val avg = renderNanos / renderCount.coerceAtLeast(1L) / 1000
-        return "弹幕：$measuredFps/$targetFps FPS · 在屏 ${live.size} 条 · 绘制均值 $avg μs · 峰值 ${longestNanos / 1000} μs"
+        val renderer = if (android.os.Build.VERSION.SDK_INT >= 29 && isHardwareAccelerated) "RenderNode" else "Bitmap"
+        return "弹幕：$measuredFps/$targetFps FPS · 在屏 ${live.size} 条 · 绘制均值 $avg μs · 峰值 ${longestNanos / 1000} μs" +
+            " · $renderer · 时间轴重置 $timelineResets ($lastResetReason) · 过期丢弃 $staleDrops"
     }
 
     fun sampleDelayMs(speed: Float): Long =
@@ -153,10 +171,58 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val baseSpeed: Float,
         var expiresAt: Long,
         val row: Int,
-        var cached: CachedText? = null
+        var cached: CachedText? = null,
+        var bitmap: TextBitmap? = null,
+        var bitmapTried: Boolean = false
     )
 
-    // Only retain display lists for live comments. No per-comment bitmap allocation.
+    private data class TextBitmap(val bitmap: Bitmap, val left: Int, val top: Int)
+
+    // Retain only live text, with an allocation budget. Never recycle a bitmap that
+    // may still be referenced by a submitted hardware frame; let Android release it.
+    private fun clearLive() { live.clear() }
+
+    private fun clearTextCaches() {
+        for (item in live) {
+            item.cached = null
+            item.bitmap = null
+            item.bitmapTried = false
+        }
+        openingBitmap = null
+        openingBitmapTried = false
+    }
+
+    private fun buildTextBitmap(text: String, color: Int, opacity: Int, baseline: Float): TextBitmap? {
+        textPaint.color = color
+        textPaint.alpha = opacity
+        textPaint.getTextBounds(text, 0, text.length, textBounds)
+        val pad = ceil(strokePaint.strokeWidth / 2f + 2f).toInt()
+        val left = min(0, textBounds.left) - pad
+        val top = floor(baseline + min(textPaint.ascent(), textBounds.top.toFloat())).toInt() - pad
+        val right = ceil(max(textPaint.measureText(text), textBounds.right.toFloat())).toInt() + pad
+        val bottom = ceil(baseline + max(textPaint.descent(), textBounds.bottom.toFloat())).toInt() + pad
+        val w = right - left
+        val h = bottom - top
+        if (w !in 1..4096 || h !in 1..512) return null
+        val bytes = w.toLong() * h * 4
+        val used = live.sumOf { it.bitmap?.bitmap?.allocationByteCount?.toLong() ?: 0L } +
+            (openingBitmap?.bitmap?.allocationByteCount?.toLong() ?: 0L)
+        if (bytes > 1024L * 1024 || used + bytes > 8L * 1024 * 1024) return null
+        return try {
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            bitmap.density = Bitmap.DENSITY_NONE
+            val target = Canvas(bitmap)
+            target.drawText(text, -left.toFloat(), baseline - top, strokePaint)
+            target.drawText(text, -left.toFloat(), baseline - top, textPaint)
+            TextBitmap(bitmap, left, top)
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    // Android 10+ keeps the existing hardware display-list path.
     @android.annotation.TargetApi(29)
     private class CachedText {
         val node = android.graphics.RenderNode("Danmaku").apply { clipToBounds = false }
@@ -181,10 +247,19 @@ class DanmakuOverlayView @JvmOverloads constructor(
             node.translationY = item.y
             canvas.drawRenderNode(node)
         } else {
-            textPaint.color = item.color or Color.BLACK
-            textPaint.alpha = opacity
-            canvas.drawText(item.text, item.x, item.y + baseline, strokePaint)
-            canvas.drawText(item.text, item.x, item.y + baseline, textPaint)
+            if (!item.bitmapTried) {
+                item.bitmapTried = true
+                item.bitmap = buildTextBitmap(item.text, item.color or Color.BLACK, opacity, baseline)
+            }
+            val cached = item.bitmap
+            if (cached != null) {
+                canvas.drawBitmap(cached.bitmap, item.x + cached.left, item.y + cached.top, bitmapPaint)
+            } else {
+                textPaint.color = item.color or Color.BLACK
+                textPaint.alpha = opacity
+                canvas.drawText(item.text, item.x, item.y + baseline, strokePaint)
+                canvas.drawText(item.text, item.x, item.y + baseline, textPaint)
+            }
         }
     }
 
@@ -200,19 +275,25 @@ class DanmakuOverlayView @JvmOverloads constructor(
         renderCount = 0L
         renderNanos = 0L
         longestNanos = 0L
+        timelineResets = 0L
+        staleDrops = 0L
+        lastResetReason = "-"
+        if (items.isEmpty()) playbackClock.reset()
         cursor = 0
         lastMeasured = null
         nextExpiry = Long.MAX_VALUE
         recent.clear()
         comments = if (alreadySorted) items else items.sortedBy { it.time }
         resetPending = true
-        live.clear()
+        clearLive()
         invalidate()
     }
 
     /** Not part of the timed comment list, so seeks never replay the announcement. */
     fun showOpeningNotice(message: String) {
         openingText = message
+        openingBitmap = null
+        openingBitmapTried = false
         openingX = Float.NaN
         openingWidth = 0f
         invalidate()
@@ -220,16 +301,35 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     fun clearOpeningNotice() {
         openingText = null
+        openingBitmap = null
+        openingBitmapTried = false
         openingX = Float.NaN
         openingWidth = 0f
         invalidate()
     }
 
-    fun setPlayback(timeSec: Double, isPaused: Boolean, isBuffering: Boolean = false) {
+    fun awaitingSeek(): Boolean = playbackClock.awaitingSeek()
+
+    fun notifySeek(targetSec: Double) {
+        playbackClock.seek(targetSec, SystemClock.elapsedRealtime())
+        clearLive()
+        recent.clear()
+        nextSpawnMs = 0L
+        lastFrameNs = 0L
+        stopAnimation()
+        invalidate()
+    }
+
+    fun setPlayback(timeSec: Double, isPaused: Boolean, isBuffering: Boolean = false, speed: Float = 1f) {
         val changed = paused != isPaused || buffering != isBuffering
-        val seek = timeSec + 0.08 < playbackTime || timeSec - playbackTime > 1.5
-        if (seek) resetPending = true
         val now = SystemClock.elapsedRealtime()
+        val sample = playbackClock.sample(timeSec, now, !isPaused && !isBuffering, speed)
+        if (sample.reason != null) {
+            resetPending = true
+            timelineResets++
+            lastResetReason = sample.reason
+            android.util.Log.d("MoonCastDanmaku", "timeline reset: ${sample.reason}, from=$playbackTime to=${sample.positionSec}")
+        }
         if (isPaused != paused) {
             lastFrameNs = 0L
             if (isPaused) pausedAt = now
@@ -239,12 +339,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 pausedAt = 0L
             }
         }
-        playbackTime = timeSec
+        playbackTime = sample.positionSec
         if (isPaused) scheduleExpiry(Long.MAX_VALUE)
         paused = isPaused
         buffering = isBuffering
         if (!overlayEnabled || (comments.isEmpty() && openingText == null)) return
-        val due = !paused && !buffering && cursor < comments.size && comments[cursor].time <= timeSec
+        val due = !paused && !buffering && !awaitingSeek() &&
+            cursor < comments.size && comments[cursor].time <= playbackTime
         if (isPaused) stopAnimation()
         if (changed || resetPending || (!framePending && (due || (!paused && now >= nextExpiry)))) invalidate()
     }
@@ -255,7 +356,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         overlayEnabled = on
         if (!on) {
             scheduleExpiry(Long.MAX_VALUE)
-            live.clear()
+            clearLive()
             stopAnimation()
             clearOpeningNotice()
         }
@@ -275,7 +376,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             lastMeasured = null
             openingWidth = 0f
         }
-        if (style.opacity != next.opacity) for (item in live) item.cached = null
+        if (style.opacity != next.opacity || style.fontScale != next.fontScale) clearTextCaches()
         style = next
         applyPaintStyle()
         invalidate()
@@ -306,7 +407,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             if (comments[mid].time < now - 0.2) lo = mid + 1 else hi = mid
         }
         cursor = lo
-        live.clear()
+        clearLive()
         nextSpawnMs = 0L
         recent.clear()
         resetPending = false
@@ -318,7 +419,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (!overlayEnabled || (comments.isEmpty() && openingText == null) || width <= 0 || height <= 0) return
         val nowNs = System.nanoTime()
-        val dt = if (lastFrameNs == 0L) 0.016f else min(0.05f, (nowNs - lastFrameNs) / 1_000_000_000f)
+        val dt = if (lastFrameNs == 0L) 0f else min(0.10f, (nowNs - lastFrameNs) / 1_000_000_000f)
         lastFrameNs = nowNs
         if (resetPending) resetAt(playbackTime)
         val nowMs = SystemClock.elapsedRealtime()
@@ -342,9 +443,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 index--
             }
             // Let the notice enter first; other lanes can then carry normal comments.
-            if (!buffering && (openingText == null || (!openingX.isNaN() && openingX < width - 24f))) {
+            if (!buffering && !awaitingSeek() && (openingText == null || (!openingX.isNaN() && openingX < width - 24f))) {
                 spawn(nowMs)
-            } else if (!buffering) {
+            } else if (!buffering && !awaitingSeek()) {
                 // Drop elapsed comments rather than releasing them in a burst later.
                 while (cursor < comments.size && comments[cursor].time <= playbackTime) cursor++
             }
@@ -359,10 +460,22 @@ class DanmakuOverlayView @JvmOverloads constructor(
         }
         openingText?.let { message ->
             if (!openingX.isNaN()) {
-                textPaint.color = Color.rgb(255, 221, 112)
-                textPaint.alpha = 255
-                canvas.drawText(message, openingX, 8f + rowH, strokePaint)
-                canvas.drawText(message, openingX, 8f + rowH, textPaint)
+                val color = Color.rgb(255, 221, 112)
+                if (android.os.Build.VERSION.SDK_INT < 29 || !canvas.isHardwareAccelerated) {
+                    if (!openingBitmapTried) {
+                        openingBitmapTried = true
+                        openingBitmap = buildTextBitmap(message, color, 255, rowH)
+                    }
+                }
+                val cached = openingBitmap
+                if (cached != null) {
+                    canvas.drawBitmap(cached.bitmap, openingX + cached.left, 8f + cached.top, bitmapPaint)
+                } else {
+                    textPaint.color = color
+                    textPaint.alpha = 255
+                    canvas.drawText(message, openingX, 8f + rowH, strokePaint)
+                    canvas.drawText(message, openingX, 8f + rowH, textPaint)
+                }
             }
         }
         scheduleExpiry(if (paused || moving) Long.MAX_VALUE else nextExpiry)
@@ -401,7 +514,17 @@ class DanmakuOverlayView @JvmOverloads constructor(
         // The cursor is also a bounded-time pending queue; never replay a large backlog.
         val intervalMs = if (rate == Int.MAX_VALUE) 50L else
             max((1000.0 / rate).toLong(), (7500.0 / cap).toLong())
-        while (cursor < comments.size && comments[cursor].time < playbackTime - 1.5) cursor++
+        val oldest = playbackTime - pendingWindowSec(style.density)
+        val previousCursor = cursor
+        // Binary search keeps a large clock gap from causing a long main-thread scan.
+        var lo = cursor
+        var hi = comments.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (comments[mid].time < oldest) lo = mid + 1 else hi = mid
+        }
+        cursor = lo
+        staleDrops += (cursor - previousCursor).toLong()
         if (nowMs < nextSpawnMs || live.size >= cap) return
         recent.entries.removeAll { it.value < playbackTime - 3.0 }
         var attempts = 0

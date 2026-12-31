@@ -225,6 +225,12 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
     private var danmakuPendingNotice: String? = null
     private var playerStarted = false
 
+    override fun onSeekCommitted(targetMs: Long) {
+        if (!prefs.danmakuEnabled) return
+        danmakuOverlay?.notifySeek(targetMs / 1000.0)
+        syncDanmakuTick()
+    }
+
     private fun syncDanmakuTick() {
         uiHandler.removeCallbacks(danmakuTick)
         if (playerStarted && prefs.danmakuEnabled && danmakuOverlay != null) uiHandler.post(danmakuTick)
@@ -267,8 +273,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                     }
                 }
                 val motion = bufferingMotion && eng.expectsProgress() && !playing
-                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing && !motion, motion)
-                if (playing && playerStarted && overlay.hasTimeline()) {
+                overlay.setPlayback(eng.getCurrentPositionMs() / 1000.0, !playing && !motion, motion, eng.getSpeed())
+                if (playerStarted && overlay.awaitingSeek()) {
+                    uiHandler.postDelayed(this, 80L)
+                } else if (playing && playerStarted && overlay.hasTimeline()) {
                     uiHandler.postDelayed(this, overlay.sampleDelayMs(eng.getSpeed()))
                 }
             }
@@ -506,7 +514,6 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
         appliedAutoSubPref = false
         applyWindowColorMode(created.kernel)
         hud?.bind(created, this)
-        tvHud?.onSeekCommitted = { syncDanmakuTick() }
         wrapEngineListener(created)
         hud?.setTitle(displayTitle())
         hud?.setHasPrevNext(hasPrev(), hasNext())
@@ -1931,7 +1938,10 @@ class MoonCastPlayerActivity : AppCompatActivity(), BasePlayerController.Callbac
                 if (introMs + outroMs >= duration / 2) return
                 if (!introChecked) {
                     introChecked = true
-                    if (pos < introMs && pendingSeekMs < introMs) player.seekTo(introMs)
+                    if (pos < introMs && pendingSeekMs < introMs) {
+                        player.seekTo(introMs)
+                        onSeekCommitted(introMs)
+                    }
                 }
                 if (outroMs <= 0 || outroChecked || !hasNext() || player.isLooping()) return
                 if (pos >= duration - outroMs) {
