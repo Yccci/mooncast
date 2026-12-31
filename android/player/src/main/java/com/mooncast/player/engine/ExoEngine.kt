@@ -207,8 +207,11 @@ class ExoEngine(
 
         when (tier) {
             BufferTier.SMALL -> if (isLowMem) {
-                minMs = 20_000
-                maxMs = 45_000
+                // With time-priority loading the byte target is only a soft stop, so the
+                // byte overshoot is roughly minBufferMs worth of media. Keep the duration
+                // thresholds modest on low-RAM boxes instead of a deep 45s buffer.
+                minMs = 12_000
+                maxMs = 30_000
                 // Low-RAM boxes (e.g. 2GB TV boxes) need enough bytes for high-bitrate
                 // VBR spikes; 48MB could fill with <500ms buffered and stall loading.
                 targetMib = 128
@@ -223,8 +226,8 @@ class ExoEngine(
             }
 
             BufferTier.MEDIUM -> if (isLowMem) {
-                minMs = 15_000
-                maxMs = 30_000
+                minMs = 12_000
+                maxMs = 25_000
                 targetMib = 128
             } else if (totalBytes >= highRamBytes) {
                 minMs = 25_000
@@ -272,7 +275,10 @@ class ExoEngine(
                 config.bufferForPlaybackAfterRebufferMs
             )
             .setTargetBufferBytes(bufferParams.targetBytes)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            // Time thresholds must win over the byte budget. Otherwise a full allocator
+            // (e.g. after 128MB of high-bitrate samples) stops loading while less than
+            // 500ms is buffered, and playback freezes until the user seeks to flush it.
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val extractors = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
