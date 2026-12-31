@@ -209,7 +209,9 @@ class ExoEngine(
             BufferTier.SMALL -> if (isLowMem) {
                 minMs = 20_000
                 maxMs = 45_000
-                targetMib = 48
+                // Low-RAM boxes (e.g. 2GB TV boxes) need enough bytes for high-bitrate
+                // VBR spikes; 48MB could fill with <500ms buffered and stall loading.
+                targetMib = 128
             } else if (totalBytes >= highRamBytes) {
                 minMs = 45_000
                 maxMs = 90_000
@@ -223,7 +225,7 @@ class ExoEngine(
             BufferTier.MEDIUM -> if (isLowMem) {
                 minMs = 15_000
                 maxMs = 30_000
-                targetMib = 64
+                targetMib = 128
             } else if (totalBytes >= highRamBytes) {
                 minMs = 25_000
                 maxMs = 50_000
@@ -237,7 +239,7 @@ class ExoEngine(
             BufferTier.LARGE -> if (isLowMem) {
                 minMs = 8_000
                 maxMs = 18_000
-                targetMib = 64
+                targetMib = 160
             } else if (totalBytes >= highRamBytes) {
                 minMs = 12_000
                 maxMs = 25_000
